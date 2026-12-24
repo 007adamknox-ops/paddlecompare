@@ -270,6 +270,8 @@ pub struct Controller {
     learning: RefCell<solid_ui::Learning>,
     /// Last problem the render worker reported, so it is shown once.
     render_error: RefCell<String>,
+    /// The last error about saving or opening a project.
+    file_error: RefCell<SharedString>,
     /// The note that the graphics card cannot decode video was shown.
     gpu_note_shown: Cell<bool>,
     editor_timer: Timer,
@@ -326,6 +328,7 @@ impl Controller {
             sound_cancel: RefCell::new(None),
             learning: RefCell::default(),
             render_error: RefCell::default(),
+            file_error: RefCell::default(),
             gpu_note_shown: Cell::new(false),
             editor_timer: Timer::default(),
             compare_timer: Timer::default(),

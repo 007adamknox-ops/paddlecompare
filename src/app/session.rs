@@ -170,6 +170,9 @@ struct Recovery {
     project: Project,
 }
 
+/// For settings, lists and the like: a crash of the app never leaves half a
+/// file. The user's own work also has to outlast a power cut, see
+/// [`write_safely`](crate::sys::write_safely).
 pub(super) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -301,9 +304,11 @@ impl Controller {
             }
         };
         if let Err(e) = write_atomic(&file, &text) {
-            self.set_error(format!("Could not save the crash-recovery copy: {e}"));
+            self.set_file_error(format!("Could not save the crash-recovery copy: {e}"));
             return false;
         }
+        // Without waiting: this happens while the user works or watches.
+        crate::sys::send_to_disk(file);
         true
     }
 
@@ -323,7 +328,7 @@ impl Controller {
         let Some((file, r)) = offered_recovery().and_then(|f| read_recovery(&f).map(|r| (f, r)))
         else {
             self.offer_recovery();
-            self.set_error("The recovered work could not be read");
+            self.set_file_error("The recovered work could not be read");
             return;
         };
         self.open_checked(r.project, r.path, move |c| {
