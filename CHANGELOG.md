@@ -10,7 +10,8 @@ What changed for people who use PaddleCompare, newest first.
   learns what the river looks like without the boat. It used to stick to the bank
   behind the boat, most of all when the boat came towards the camera.
 - When a splash or a wave hides the boat for a moment, tracking goes on and marks
-  the points after it to check.
+  the points after it to check. It also marks points whose bow or stern lies in
+  spray instead of on the boat.
 - *Calibrate speed → Use the boat* can measure with the boat in every frame, so
   speeds are right for a boat that comes nearer or goes away.
 - Speed from the GPS of the GoPro HERO13 is read.

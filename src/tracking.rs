@@ -98,6 +98,12 @@ const HIDDEN_PULL: f64 = 4.0;
 /// Misfit added for a place that is not where the boat was heading, per boat
 /// length: it is too heavy to hop aside, but its spray and its paddler do.
 const HOP_PULL: f64 = 0.5;
+/// The bit at either end of the hull, in boat lengths, that must show some boat …
+const END: f64 = 0.14;
+/// … at least this much, or that end is not where the track says.
+const END_BOAT: f64 = 0.05;
+/// It is moved in by so many boat lengths per frame then.
+const TRIM: f64 = 0.01;
 /// Fewer visible sample weight than this share of the template = lost.
 const MIN_VISIBLE: f64 = 0.35;
 /// A boat turning towards the camera looks about a fifth as long as side-on.
@@ -235,6 +241,17 @@ impl Pose {
 
     pub fn stern(&self) -> (f64, f64) {
         self.at(-0.5, 0.0)
+    }
+
+    /// The same boat, shorter by `share` at the stern (`side` -1) or the bow (1).
+    fn trimmed(&self, side: f64, share: f64) -> Self {
+        let (cx, cy) = self.at(-0.5 * side * share, 0.0);
+        Self {
+            cx,
+            cy,
+            len: self.len * (1.0 - share),
+            ..*self
+        }
     }
 }
 
@@ -574,6 +591,23 @@ impl Looks {
         self.running.refresh(img, &self.colours, pose);
     }
 
+    /// How much of the boat's last bit is boat, at the stern (`-1.0`) or the bow
+    /// (`1.0`): that of its best row, 0 … 1. Spray and wake beyond the end are
+    /// not. `None` outside the picture.
+    fn end(&self, img: &Image<'_>, pose: &Pose, side: f64) -> Option<f64> {
+        let row = |v: f64| {
+            let along = (0..15).map(|i| side * (0.5 - END * f64::from(i) / 14.0));
+            let seen: Vec<_> = along
+                .map(|u| pose.at(u, v))
+                .filter_map(|(x, y)| img.spot(x, y))
+                .map(|spot| f64::from(self.colours.boatlike(spot)))
+                .collect();
+            (seen.len() == 15).then(|| seen.iter().sum::<f64>() / 15.0)
+        };
+        let rows = (0..8).filter_map(|r| row(-0.06 + 0.01 * f64::from(r)));
+        rows.reduce(f64::max)
+    }
+
     /// How badly the boat fits at `pose` (see [`Template::score`]), and the
     /// share of it inside the picture.
     fn misfit(&self, img: &Image<'_>, pose: &Pose, stride: usize) -> (f64, f64) {
@@ -911,6 +945,18 @@ fn follow(
             break format!("the boat left the picture at frame {next}");
         }
         let there = looks.anchor.there(&image, &looks.colours, &found);
+        // Spray and wake beyond an end make the boat look longer than it is.
+        let mut found = found;
+        let mut past_end = false;
+        if clear {
+            for side in [-1.0, 1.0] {
+                let empty = |p: &Pose| looks.end(&image, p, side).is_some_and(|e| e < END_BOAT);
+                if empty(&found) {
+                    found = found.trimmed(side, TRIM);
+                    past_end |= empty(&found);
+                }
+            }
+        }
         let doubt = limits.doubt(misfit, there);
         missing = if doubt >= 1.0 { missing + 1 } else { 0 };
         let since = if missing >= limits.patience {
@@ -946,7 +992,7 @@ fn follow(
             shaken.get_or_insert(frame);
         }
         worst = worst.max(doubt);
-        if shaken.is_some() {
+        if shaken.is_some() || past_end {
             worst = worst.max(SHAKEN_DOUBT);
         }
         let on_step = frame.abs_diff(job.start.frame).is_multiple_of(step);
@@ -1270,6 +1316,34 @@ mod tests {
         for k in &keys {
             assert_eq!(k.is_doubtful(), k.frame >= 40, "frame {}", k.frame);
         }
+    }
+
+    #[test]
+    fn an_end_that_is_not_boat_is_noticed_and_moved_in() {
+        let river = learn_bank(0.0);
+        // No foam near the ends in this one.
+        let img = bank(40, true, 0.0);
+        let moved = river.boat_in(&img, 0.5);
+        let img = Image::with_moved(&img, Some(&moved));
+        let to_px = |p: Pt| (f64::from(p.x) * 480.0, f64::from(p.y) * 160.0);
+        let (bow, stern) = nearer_ends(40);
+        let boat = Pose::from_ends(to_px(bow), to_px(stern));
+        let looks = Looks::learn(&img, &boat);
+        for side in [-1.0, 1.0] {
+            let end = |p: &Pose| looks.end(&img, p, side).expect("inside the picture");
+            assert!(end(&boat) > 0.4, "{side}: {}", end(&boat));
+            // A quarter longer than it is.
+            let long = boat.trimmed(side, -0.25);
+            assert!(end(&long) < END_BOAT, "{side}: {}", end(&long));
+            // Only the end in question moves.
+            let back = long.trimmed(side, 0.2);
+            for (a, b) in [(back.bow(), boat.bow()), (back.stern(), boat.stern())] {
+                assert!((a.0 - b.0).hypot(a.1 - b.1) < 1e-6, "{side}: {a:?} {b:?}");
+            }
+        }
+        // Outside the picture there is nothing to tell.
+        let gone = Pose { cx: 480.0, ..boat };
+        assert_eq!(looks.end(&img, &gone, 1.0), None);
     }
 
     #[test]
