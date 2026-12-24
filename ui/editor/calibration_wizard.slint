@@ -32,7 +32,7 @@ export component CalibrationWizard inherits Rectangle {
             Text { text: "Speed needs to know how many metres a distance on the video is. Pick one:"; color: Theme.subtle; wrap: word-wrap; font-size: 11px; }
             ToolButton {
                 icon: "◂▸"; text: "Use the boat (quickest)"; accent: Accent.telemetry;
-                tip: "The marked boat on this frame is the ruler. Best when the boat is side-on to the camera";
+                tip: "The marked boat is the ruler: in every frame, or as big as it is on this one";
                 clicked => { EditorBridge.calib-wizard = 2; root.refocus(); }
             }
             ToolButton {
@@ -48,14 +48,22 @@ export component CalibrationWizard inherits Rectangle {
         }
         if EditorBridge.calib-wizard == 2: VerticalLayout {
             spacing: 6px;
-            Text { text: "Go to a frame where the whole boat is side-on to the camera and its bow & stern are marked (or tracked)."; color: Theme.subtle; wrap: word-wrap; font-size: 11px; }
+            Text { text: "Go to a frame where the whole boat shows and its bow & stern are marked (or tracked)."; color: Theme.subtle; wrap: word-wrap; font-size: 11px; }
             FieldRow { label: "Boat length m"; NumberEdit { accessible-label: "Boat length in metres"; text <=> EditorBridge.calib-boat-m; } }
             Text { text: "Filled in from the boat class: K1/C1 slalom 3.5 m, wildwater K1 4.5 m, C1 4.3 m. Change it if your boat differs."; color: Theme.dim2; wrap: word-wrap; font-size: 10px; }
+            ToolButton {
+                text: "Measure with the boat in every frame"; accent: Accent.telemetry; active: true;
+                tip: "For a boat that comes nearer, goes away or passes: each frame is measured with the boat as big as it is there. The boat must go where it points, not drift sideways or spin";
+                clicked => { EditorBridge.calib-from-boat(true); root.refocus(); }
+            }
+            ToolButton {
+                text: "Measure with the boat as it is on this frame"; accent: Accent.telemetry;
+                tip: "For a boat that crosses the picture side-on, always about as far away as here. It may turn and drift";
+                clicked => { EditorBridge.calib-from-boat(false); root.refocus(); }
+            }
             HorizontalLayout {
-                spacing: 6px;
                 ToolButton { text: "‹ Back"; clicked => { EditorBridge.calib-wizard = 1; root.refocus(); } }
                 Rectangle { horizontal-stretch: 1; }
-                ToolButton { text: "Calibrate from this frame"; accent: Accent.telemetry; active: true; clicked => { EditorBridge.calib-from-boat(); root.refocus(); } }
             }
         }
         if EditorBridge.calib-wizard == 3: VerticalLayout {

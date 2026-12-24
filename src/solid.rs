@@ -22,6 +22,10 @@ const MIN_SAMPLES: usize = 7;
 /// Learned rivers kept in memory (about half a megabyte each).
 const KEEP: usize = 48;
 
+/// A spot is calm up to this distance (0–255) from its colour. The bank in real
+/// clips from a tripod stays below 4; with a camera that turns it is above 9.
+const CALM: f32 = 6.0;
+
 /// Which stretch of which video a river was learned from.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RiverKey {
@@ -47,6 +51,22 @@ pub struct Mask {
     pub width: usize,
     pub height: usize,
     pub px: Vec<u8>,
+}
+
+impl Mask {
+    /// The mask at `(x, y)`, both 0 to 1 over the picture, as 0 (river) to 1
+    /// (boat), blended between the nearest four spots.
+    pub fn at(&self, x: f64, y: f64) -> f32 {
+        let along = |t: f64, n: usize| {
+            let t = (t * n as f64 - 0.5).clamp(0.0, (n - 1) as f64);
+            let i = t as usize;
+            (i, (i + 1).min(n - 1), (t - i as f64) as f32)
+        };
+        let ((x0, x1, tx), (y0, y1, ty)) = (along(x, self.width), along(y, self.height));
+        let px = |x: usize, y: usize| f32::from(self.px[y * self.width + x]);
+        let row = |y: usize| px(x0, y) * (1.0 - tx) + px(x1, y) * tx;
+        (row(y0) * (1.0 - ty) + row(y1) * ty) / 255.0
+    }
 }
 
 /// What came of learning each clip, so one it does not work for is not tried
@@ -169,6 +189,13 @@ impl River {
         };
         blur(&mut river.restless, width, height, 2);
         Some(river)
+    }
+
+    /// Whether the camera stood still: at least a quarter of the picture then
+    /// hardly changes, such as the bank. Water always does.
+    pub fn is_steady(&self) -> bool {
+        let calm = self.restless.iter().filter(|r| **r < CALM).count();
+        calm * 4 >= self.restless.len()
     }
 
     /// Finds the boat in `frame`, a picture of the same clip at any size.
@@ -297,6 +324,18 @@ fn blur(px: &mut [f32], w: usize, h: usize, r: usize) {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn a_mask_is_read_between_its_spots() {
+        let m = Mask {
+            width: 2,
+            height: 2,
+            px: vec![0, 255, 0, 255],
+        };
+        for (x, want) in [(0.0, 0.0), (0.25, 0.0), (0.5, 0.5), (0.75, 1.0), (1.0, 1.0)] {
+            assert_eq!(m.at(x, 0.5), want, "at {x}");
+        }
+    }
 
     const W: usize = 96;
     const H: usize = 54;

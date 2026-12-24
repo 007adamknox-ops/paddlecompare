@@ -57,12 +57,11 @@ fn gps_speeds(p: &Project, clip: &ClipCut) -> Vec<SpeedSample> {
 /// camera's GPS (when the camera rode in the boat). Second value says which.
 pub fn run_speeds(p: &Project, clip: &ClipCut) -> (Vec<SpeedSample>, bool) {
     if let Some(src) = p.clip_source(clip)
-        && let Some(mapper) = p
+        && let Some(ruler) = p
             .setup_for(clip)
-            .calibration
-            .and_then(|c| c.mapper(f64::from(src.width), f64::from(src.height)))
+            .ruler(f64::from(src.width), f64::from(src.height))
     {
-        let s = speed_series(clip, src.fps, &mapper);
+        let s = speed_series(clip, src.fps, &ruler);
         if !s.is_empty() {
             return (s, false);
         }

@@ -7,8 +7,8 @@ use slint::ComponentHandle;
 
 use super::convert::counted;
 use super::jobs::Job;
-use super::{Controller, with_controller};
-use crate::model::{ClipCut, ClipId, SourceId};
+use super::{Controller, EditorSession, with_controller};
+use crate::model::{ClipCut, ClipId, SourceId, SourceVideo};
 use crate::tracking::{self, TrackEvent, TrackHandle, TrackJob};
 use crate::{AppWindow, EditorBridge};
 
@@ -19,6 +19,21 @@ pub(super) struct Tracking {
     /// `None` = the clip being cut, not saved yet.
     clip: Option<ClipId>,
     handle: TrackHandle,
+}
+
+impl EditorSession {
+    /// The part of the video that shows the tracker what the river looks like
+    /// without the boat: the clip, or as much of it as is within a minute of
+    /// `frame`. In a long recording the camera may have been moved.
+    fn around(&self, frame: u64, source: &SourceVideo) -> (u64, u64) {
+        let minute = (source.fps.as_f64() * 60.0) as u64;
+        let first = self.mark_in.filter(|&i| i <= frame).unwrap_or(0);
+        let last = (self.mark_out.filter(|&o| o >= frame)).unwrap_or(source.last_frame());
+        (
+            first.max(frame.saturating_sub(minute)),
+            last.min(frame + minute),
+        )
+    }
 }
 
 pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
@@ -137,6 +152,7 @@ impl Controller {
                     end,
                     step: self.track_step(),
                     key_at_end: true,
+                    clip: ed.around(start.frame, source),
                 },
                 format!("Tracking {name} ({left} more after this)…"),
             )
@@ -180,6 +196,7 @@ impl Controller {
                     end,
                     step: self.track_step(),
                     key_at_end: true,
+                    clip: ed.around(start.frame, source),
                 },
             )
         };
@@ -223,6 +240,7 @@ impl Controller {
                     end,
                     step: self.track_step(),
                     key_at_end: true,
+                    clip: ed.around(start.frame, source),
                 },
             )
         };
@@ -252,6 +270,7 @@ impl Controller {
             ed.draft
                 .hull_keys
                 .retain(|k| k.frame <= start.frame || k.frame >= next.frame);
+            let ed = &st.editor;
             let Some(source) = ed.active.and_then(|id| st.project.source(id)) else {
                 return;
             };
@@ -261,6 +280,7 @@ impl Controller {
                 end: next.frame - 1,
                 step: 0,
                 key_at_end: false,
+                clip: ed.around(start.frame, source),
             };
             (source.id, job)
         };

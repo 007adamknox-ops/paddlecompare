@@ -196,10 +196,17 @@ the one for S8.
 
 A second review looked at the parts for Windows, macOS, the AppImage and the
 updates, and at how projects are saved. It read the Windows and Mac code but could
-not run it; the fixes were type-checked for Windows, except the sound, and tried
-on Linux only. The faults below are fixed on the branch `review-fixes`. Each fix
-was taken out once, and the test named here then failed or, for the time limit in
-P5, never ended.
+not run it. The faults below are fixed on the branch `review-fixes`. Each fix was
+taken out once, and the test named here then failed or, for the time limit in P5,
+never ended.
+
+The fixes passed GitHub's tests on Linux, Windows and macOS (commit `33e2662`), among
+them those for a sleeping computer (P4), a dead connection (P5) and noticing that
+the sound output is gone (P6: `only_an_output_that_goes_away_breaks_the_sound_off`).
+The tests that use the whole window run on Linux only: `nothing_unsaved_is_lost_unasked`,
+`an_update_never_closes_work_unasked`, `the_sound_comes_back_after_its_output_went_away`
+and `the_app_from_import_to_reopening`. Nobody has tried the fixes by hand on Windows
+or a Mac.
 
 | ID | What was wrong | What it does now | Test |
 |---|---|---|---|
@@ -213,8 +220,22 @@ P5, never ended.
 | P8 | Uninstalling on Windows left up to 20 GB of preview files | They are deleted; settings and recovered work stay | `the_app_from_import_to_reopening` (the deleting only) |
 | P13 | Starting the release workflow by hand on a tag published | It only builds | – |
 
-**To try on Windows:** plug in headphones while a clip plays; let the computer
-sleep with a clip looping; uninstall and look for `%LOCALAPPDATA%\paddlecompare-cache`.
+**Still to try by hand on Windows:** plug in headphones while a clip plays; let the
+computer sleep with a clip looping; uninstall and look for
+`%LOCALAPPDATA%\paddlecompare-cache`, which should be gone.
+
+## Measured on real runs after 0.1.0
+
+Automatic tracking, speed and split times were compared with marks made by eye on
+two real wildwater runs, filmed from one spot with the camera standing still: 24
+tracks, 12 forwards and 12 backwards, 276 points. The faults below are fixed on the
+branch `tracking-real-runs`. The tests use drawn videos and made-up data.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| R1 | With a camera that stands still, tracking stuck to the bank behind the boat. No forward track followed the boat until it left the picture, and 35 points more than a fifth of the boat's length off were called sure | It learns the river without the boat and looks at what moved. 10 of 12 forward tracks follow the boat until it leaves the picture, and 2 such points are called sure. Split times came within 0.02 s in the 8 of 10 tracks that reach the line; before, 1 did. Backwards it still loses the boat before the end of the clip, after about a second instead of at once | `follows_a_boat_past_a_bank_that_stands_still`, `a_boat_that_vanishes_is_lost_past_a_bank_too`, `a_boat_hidden_for_a_moment_leaves_the_points_after_it_to_check`, `an_end_that_is_not_boat_is_noticed_and_moved_in` |
+| R2 | *Calibrate speed → Use the boat* measured with the boat of one frame, so the speed was far too low while the boat was far away and too high close to the camera | It can measure with the boat in every frame. The middle speed was within 1 m/s in 15 of 19 tracks, and up to 2.1 m/s off in the others | `the_boat_is_the_right_ruler_near_and_far`, `a_boat_that_is_only_a_dot_is_no_ruler`, `the_boat_as_ruler_is_saved_only_when_it_is_used`, `background_work_stays_with_its_clip_and_project` |
+| S4 | GoPro files with only the newer GPS9 data (HERO13) gave no speed. The HERO11 writes the older data too, and the HERO12 has no GPS | They are read | `reads_the_speed_of_newer_cameras`, `a_speed_written_both_ways_counts_once`, `mixed_data_without_its_types_is_ignored` |
 
 ## Known issues
 
@@ -233,7 +254,8 @@ Not approved for 0.1.0, or left over, and still open:
 | – | CI does not check the formatting | `.github/workflows/ci.yml` |
 | A3 | `LICENSE-MIT:3` names "The PaddleCompare contributors". Needs the owner's decision | Read the line |
 | G8 | Fixed colours outside `ui/theme.slint`, some on purpose over video | `grep -rn '#[0-9a-f]\{6\}' ui` |
-| S4 | GoPro files with the newer GPS9 data give no speed. Seen with a made-up sample only | Import a HERO11 or later recording and look for GPS speed |
+| S4 | Speed from the GPS of a GoPro HERO13 is read since 0.1.1, but that was tried with made-up data only, see "Measured on real runs" | Import a HERO13 recording made on the boat and look for GPS speed |
+| – | On real white water with a camera that stands still, automatic tracking was measured on two runs from one spot only. A boat less than about 30 px long in a picture 960 px wide can still be lost to the paddler or a splash; most such points are marked to check. A moving camera, trees or poles in front and other rivers were not measured on real videos | Track a boat from far away, and compare its bow and stern with the picture every ten frames |
 | S6 | Undo keeps up to 200 full copies of the project in memory | From the code: `src/app/history.rs` |
 | – | Seven crates are no longer maintained, with no fixed version: `chrono`, `pin-utils`, `zbus_names`, `zvariant`, `zvariant_derive` (through Slint), `ttf-parser` (through `ab_glyph`), and `bincode`, which is not part of the Linux build | `cargo audit` |
 | – | In a dialog, going round with Tab passes one step (two with Shift+Tab) where no button has the ring. Enter is the main button there | Open "Unsaved changes", press Tab four times |

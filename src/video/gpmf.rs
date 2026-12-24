@@ -4,7 +4,8 @@
 //! The track holds one KLV payload per second or so: 4-character key, type
 //! byte, element size, repeat count (big-endian), data padded to 4 bytes,
 //! with type 0 meaning "nested KLV". `SCAL` divides the values of the
-//! stream that follows it. Only original camera files carry the track;
+//! stream that follows it, and `TYPE` lists the types of the numbers in a
+//! sample whose own type is `?` ("mixed"). Only original camera files carry the track;
 //! copies re-saved by phones or cloud services usually lose it.
 
 /// Telemetry found in one file, timed in seconds from the start of the file.
@@ -25,22 +26,70 @@ impl Telemetry {
 /// Samples of one payload: GPS speeds and accelerations, untimed, in order.
 #[derive(Debug, Default, PartialEq)]
 pub struct Payload {
-    pub gps_speed: Vec<f64>,
+    /// `None` where the camera did not know its position.
+    pub gps_speed: Vec<Option<f64>>,
     pub accel: Vec<[f32; 3]>,
 }
 
 /// Parses one GPMF payload.
 pub fn parse_payload(data: &[u8]) -> Payload {
-    let mut out = Payload::default();
-    walk(data, &mut Vec::new(), &mut out);
-    out
+    let mut found = Found::default();
+    walk(data, &mut Stream::default(), &mut found);
+    // The HERO11 writes the same GPS readings both ways.
+    let gps_speed = if found.gps9.is_empty() {
+        found.gps5
+    } else {
+        found.gps9
+    };
+    Payload {
+        gps_speed,
+        accel: found.accel,
+    }
+}
+
+/// What [`walk`] collects.
+#[derive(Default)]
+struct Found {
+    /// Speeds as cameras up to the HERO11 write them …
+    gps5: Vec<Option<f64>>,
+    /// … and as the HERO11 and the HERO13 do. (The HERO12 has no GPS.)
+    gps9: Vec<Option<f64>>,
+    accel: Vec<[f32; 3]>,
+}
+
+/// What a stream says about the samples that follow.
+#[derive(Default)]
+struct Stream {
+    /// `SCAL`: one number to divide by for all fields, or one for each.
+    scale: Vec<f64>,
+    /// `TYPE`: the type of each field.
+    types: Vec<u8>,
+}
+
+impl Stream {
+    /// The samples of `klv`, each as its fields in their own units.
+    fn samples(&self, klv: &Klv<'_>) -> Vec<Vec<f64>> {
+        let one = [klv.kind];
+        let types = if klv.kind == b'?' {
+            &self.types[..]
+        } else {
+            &one[..]
+        };
+        let scale = |i: usize| {
+            let s = self.scale.get(i).or(self.scale.first()).copied();
+            s.filter(|s| *s != 0.0).unwrap_or(1.0)
+        };
+        (klv.data.chunks_exact(klv.size))
+            .filter_map(|sample| numbers(sample, types))
+            .map(|raw| raw.iter().enumerate().map(|(i, v)| v / scale(i)).collect())
+            .collect()
+    }
 }
 
 struct Klv<'a> {
     key: [u8; 4],
     kind: u8,
     size: usize,
-    repeat: usize,
     data: &'a [u8],
 }
 
@@ -63,7 +112,6 @@ fn entries(data: &[u8]) -> Vec<Klv<'_>> {
             key,
             kind,
             size,
-            repeat,
             data: &data[start..start + len],
         });
         at = start + padded;
@@ -71,18 +119,24 @@ fn entries(data: &[u8]) -> Vec<Klv<'_>> {
     out
 }
 
-/// Big-endian numbers of a KLV entry as f64, by type character.
-fn numbers(klv: &Klv<'_>) -> Vec<f64> {
-    let width = match klv.kind {
-        b'b' | b'B' => 1,
-        b's' | b'S' => 2,
-        b'l' | b'L' | b'f' => 4,
-        b'd' | b'j' | b'J' => 8,
-        _ => return Vec::new(),
-    };
-    klv.data
-        .chunks_exact(width)
-        .map(|c| match klv.kind {
+/// The big-endian numbers in `data`, whose types are `types` over and over.
+/// `None` if one of them is not a number or `data` ends in the middle of one.
+fn numbers(data: &[u8], types: &[u8]) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    let mut rest = data;
+    let mut types = types.iter().cycle();
+    while !rest.is_empty() {
+        let kind = *types.next()?;
+        let width = match kind {
+            b'b' | b'B' => 1,
+            b's' | b'S' => 2,
+            b'l' | b'L' | b'f' => 4,
+            b'd' | b'j' | b'J' => 8,
+            _ => return None,
+        };
+        let (c, after) = rest.split_at_checked(width)?;
+        rest = after;
+        out.push(match kind {
             b'b' => f64::from(c[0] as i8),
             b'B' => f64::from(c[0]),
             b's' => f64::from(i16::from_be_bytes([c[0], c[1]])),
@@ -90,65 +144,66 @@ fn numbers(klv: &Klv<'_>) -> Vec<f64> {
             b'l' => f64::from(i32::from_be_bytes([c[0], c[1], c[2], c[3]])),
             b'L' => f64::from(u32::from_be_bytes([c[0], c[1], c[2], c[3]])),
             b'f' => f64::from(f32::from_be_bytes([c[0], c[1], c[2], c[3]])),
-            b'd' => f64::from_be_bytes(c.try_into().unwrap_or([0; 8])),
-            b'j' => i64::from_be_bytes(c.try_into().unwrap_or([0; 8])) as f64,
-            _ => u64::from_be_bytes(c.try_into().unwrap_or([0; 8])) as f64,
-        })
-        .collect()
+            b'd' => f64::from_be_bytes(c.try_into().ok()?),
+            b'j' => i64::from_be_bytes(c.try_into().ok()?) as f64,
+            _ => u64::from_be_bytes(c.try_into().ok()?) as f64,
+        });
+    }
+    Some(out)
 }
 
-/// Walks nested KLV; `scal` holds the stream's current scale factors.
-fn walk(data: &[u8], scal: &mut Vec<f64>, out: &mut Payload) {
+/// Walks nested KLV; `stream` is what the stream said so far.
+fn walk(data: &[u8], stream: &mut Stream, out: &mut Found) {
     for klv in entries(data) {
         if klv.kind == 0 {
-            // A new nested stream starts without a scale.
-            let mut inner = Vec::new();
-            walk(klv.data, &mut inner, out);
+            walk(klv.data, &mut Stream::default(), out);
             continue;
         }
-        let per_sample = if klv.size > 0 { klv.size } else { continue };
+        if klv.size == 0 {
+            continue;
+        }
         match &klv.key {
-            b"SCAL" => *scal = numbers(&klv),
-            b"GPS5" | b"GPS9" => {
-                let values = numbers(&klv);
-                let fields = values.len() / klv.repeat.max(1);
-                for row in values.chunks_exact(fields.max(1)) {
-                    // Field 3 is the 2-D ground speed.
-                    if let Some(&raw) = row.get(3) {
-                        let scale = scal
-                            .get(3)
-                            .or(scal.first())
-                            .copied()
-                            .filter(|s| *s != 0.0)
-                            .unwrap_or(1.0);
-                        out.gps_speed.push(raw / scale);
-                    }
-                }
+            b"SCAL" => stream.scale = numbers(klv.data, &[klv.kind]).unwrap_or_default(),
+            b"TYPE" => stream.types = klv.data.to_vec(),
+            // Latitude, longitude, height, speed over the ground, speed in space.
+            b"GPS5" => {
+                let samples = stream.samples(&klv);
+                out.gps5.extend(samples.iter().map(|s| s.get(3).copied()));
+            }
+            // The same and days, seconds, precision, and whether it knew its
+            // position: 0 (no), 2 or 3 (also the height).
+            b"GPS9" => {
+                let samples = stream.samples(&klv);
+                let known = |s: &Vec<f64>| s.get(8).is_none_or(|fix| *fix >= 2.0);
+                let speed = |s: &Vec<f64>| s.get(3).copied().filter(|_| known(s));
+                out.gps9.extend(samples.iter().map(speed));
             }
             b"ACCL" => {
-                let values = numbers(&klv);
-                let fields = values.len() / klv.repeat.max(1);
-                if fields >= 3 {
-                    for row in values.chunks_exact(fields) {
-                        let s = |i: usize| {
-                            scal.get(i)
-                                .or(scal.first())
-                                .copied()
-                                .filter(|s| *s != 0.0)
-                                .unwrap_or(1.0)
-                        };
-                        out.accel.push([
-                            (row[0] / s(0)) as f32,
-                            (row[1] / s(1)) as f32,
-                            (row[2] / s(2)) as f32,
-                        ]);
-                    }
-                }
+                let samples = stream.samples(&klv);
+                let axes = |s: &Vec<f64>| Some([*s.first()?, *s.get(1)?, *s.get(2)?]);
+                let axes = samples.iter().filter_map(axes);
+                out.accel.extend(axes.map(|a| a.map(|v| v as f32)));
             }
             _ => {}
         }
-        let _ = per_sample;
     }
+}
+
+/// The payloads, each with its time and duration in seconds, as one recording.
+/// Samples are spread evenly over their payload's duration (about 1 s).
+fn timed(payloads: Vec<(f64, f64, Payload)>) -> Telemetry {
+    let mut telemetry = Telemetry::default();
+    for (t, duration, p) in payloads {
+        let duration = if duration > 0.0 { duration } else { 1.0 };
+        let spread = |n: usize, i: usize| t + duration * i as f64 / n.max(1) as f64;
+        let n = p.gps_speed.len();
+        let speeds = p.gps_speed.into_iter().enumerate();
+        (telemetry.gps_speed).extend(speeds.filter_map(|(i, v)| Some((spread(n, i), v?))));
+        let n = p.accel.len();
+        let accel = p.accel.into_iter().enumerate();
+        (telemetry.accel).extend(accel.map(|(i, v)| (spread(n, i), v)));
+    }
+    telemetry
 }
 
 /// Reads every telemetry payload in `path`. `Ok(None)` when the file has no
@@ -166,7 +221,6 @@ pub fn read(path: &std::path::Path) -> anyhow::Result<Option<Telemetry>> {
     };
     let index = stream.index();
     let tb = f64::from(stream.time_base());
-    let mut telemetry = Telemetry::default();
     let mut payloads: Vec<(f64, f64, Payload)> = Vec::new();
     for (s, packet) in ictx.packets() {
         if s.index() != index {
@@ -179,26 +233,7 @@ pub fn read(path: &std::path::Path) -> anyhow::Result<Option<Telemetry>> {
         let duration = (packet.duration() as f64 * tb).max(0.0);
         payloads.push((t, duration, parse_payload(data)));
     }
-    for (t, duration, p) in payloads {
-        // Samples spread evenly over the payload's duration (about 1 s).
-        let duration = if duration > 0.0 { duration } else { 1.0 };
-        let spread = |n: usize, i: usize| t + duration * i as f64 / n.max(1) as f64;
-        let n = p.gps_speed.len();
-        telemetry.gps_speed.extend(
-            p.gps_speed
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| (spread(n, i), v)),
-        );
-        let n = p.accel.len();
-        telemetry.accel.extend(
-            p.accel
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| (spread(n, i), v)),
-        );
-    }
-    Ok(Some(telemetry))
+    Ok(Some(timed(payloads)))
 }
 
 #[cfg(not(feature = "ffmpeg"))]
@@ -269,8 +304,67 @@ mod tests {
         );
 
         let p = parse_payload(&payload);
-        assert_eq!(p.gps_speed, vec![4.25, 4.5]);
+        assert_eq!(p.gps_speed, vec![Some(4.25), Some(4.5)]);
         assert_eq!(p.accel, vec![[1.0, 0.0, -2.0], [0.5, 1.0, 0.0]]);
+    }
+
+    /// A stream of the newer GPS data, with `(speed, fix)` in mm/s for each
+    /// sample, as the HERO13 writes it.
+    fn gps9(samples: &[(i32, u16)]) -> Vec<u8> {
+        let scal: Vec<u8> = [10_000_000i32, 10_000_000, 1000, 1000, 100, 1, 1000, 100, 1]
+            .iter()
+            .flat_map(|v| v.to_be_bytes())
+            .collect();
+        let mut data = Vec::new();
+        for &(speed, fix) in samples {
+            for v in [515_000_000, -1_000_000, 50_000, speed, 0, 9_000, 43_200_000] {
+                data.extend(v.to_be_bytes());
+            }
+            for v in [150, fix] {
+                data.extend(v.to_be_bytes());
+            }
+        }
+        let mut strm = klv(b"TYPE", b'c', 1, 9, b"lllllllSS");
+        strm.extend(klv(b"SCAL", b'l', 4, 9, &scal));
+        let repeat = u16::try_from(samples.len()).expect("few");
+        strm.extend(klv(b"GPS9", b'?', 32, repeat, &data));
+        strm
+    }
+
+    fn nested(key: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        klv(key, 0, 1, u16::try_from(body.len()).expect("len"), body)
+    }
+
+    #[test]
+    fn reads_the_speed_of_newer_cameras() {
+        let p = parse_payload(&nested(b"STRM", &gps9(&[(4_250, 3), (0, 0), (4_500, 2)])));
+        // The one in the middle did not know where it was.
+        assert_eq!(p.gps_speed, vec![Some(4.25), None, Some(4.5)]);
+        // The others keep their times.
+        let t = timed(vec![(10.0, 0.9, p)]);
+        assert_eq!(t.gps_speed.len(), 2);
+        assert!((t.gps_speed[0].0 - 10.0).abs() < 1e-9);
+        assert!((t.gps_speed[1].0 - 10.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_speed_written_both_ways_counts_once() {
+        let mut old = klv(b"SCAL", b'l', 4, 1, &1000i32.to_be_bytes());
+        let row: Vec<u8> = [0i32, 0, 0, 4_000, 0]
+            .iter()
+            .flat_map(|v| v.to_be_bytes())
+            .collect();
+        old.extend(klv(b"GPS5", b'l', 20, 1, &row));
+        let mut both = nested(b"STRM", &old);
+        both.extend(nested(b"STRM", &gps9(&[(4_100, 3)])));
+        assert_eq!(parse_payload(&both).gps_speed, vec![Some(4.1)]);
+    }
+
+    #[test]
+    fn mixed_data_without_its_types_is_ignored() {
+        let stream = gps9(&[(4_250, 3)]);
+        let without_types = &stream[klv(b"TYPE", b'c', 1, 9, b"lllllllSS").len()..];
+        assert_eq!(parse_payload(without_types), Payload::default());
     }
 
     #[test]

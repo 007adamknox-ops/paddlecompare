@@ -103,6 +103,41 @@ impl Calibration {
     }
 }
 
+/// What turns the track of a boat into its speed.
+#[derive(Debug, Clone, Copy)]
+pub enum Ruler {
+    /// How far apart two places on the picture are.
+    Places(WorldMapper),
+    /// The boat itself, in every frame of a `w × h` picture.
+    Boat { length_m: f64, w: f64, h: f64 },
+}
+
+impl Ruler {
+    /// Speed in metres per second of a boat whose `(bow, stern)` went from one
+    /// place to the other in `dt` seconds. `None` if the boat is only a dot.
+    pub fn speed(&self, from: (Pt, Pt), to: (Pt, Pt), dt: f64) -> Option<f64> {
+        let apart = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+        match *self {
+            Self::Places(mapper) => {
+                let centre = |(bow, stern): (Pt, Pt)| mapper.to_world(bow.midpoint(stern));
+                Some(apart(centre(from), centre(to)) / dt)
+            }
+            // The nearer end moves faster on the picture than the other one.
+            // For a boat that goes where it points, the geometric mean of the
+            // two over the length is right from any side, near or far: what
+            // `dx₁·dx₂ / (x₁ − x₂)²` is does not depend on the perspective.
+            Self::Boat { length_m, w, h } => {
+                let px = |p: Pt| p.to_px(w, h);
+                let length = |(bow, stern): (Pt, Pt)| apart(px(bow), px(stern));
+                let mean = (length(from) * length(to)).sqrt();
+                let bow = apart(px(from.0), px(to.0));
+                let stern = apart(px(from.1), px(to.1));
+                (mean > 2.0).then(|| length_m * (bow * stern).sqrt() / mean / dt)
+            }
+        }
+    }
+}
+
 /// Solves the 3×3 homography (h₃₃ = 1) mapping four `src` points onto `dst`
 /// by direct linear transform: two equations per correspondence, 8 unknowns.
 fn homography(src: &[[f64; 2]; 4], dst: &[[f64; 2]; 4]) -> Option<[f64; 9]> {

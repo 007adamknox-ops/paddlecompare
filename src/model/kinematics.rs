@@ -1,8 +1,8 @@
 //! Hull track interpolation, pitch/trim, calibrated speed, trigger crossings and run summaries.
 
 use super::{
-    CameraSetup, ClipCut, FrameRate, GateKind, HullKeyFrame, LineSeg, Pt, TriggerMarker,
-    WorldMapper, segment_crossing,
+    CameraSetup, ClipCut, FrameRate, GateKind, HullKeyFrame, LineSeg, Pt, Ruler, TriggerMarker,
+    segment_crossing,
 };
 
 /// Interpolated `(bow, stern)` at a (fractional) source frame, or `None` outside
@@ -155,8 +155,8 @@ pub fn smooth(values: &[f64], half: usize) -> Vec<f64> {
 /// Calibrated hull-centre speed for every frame inside the keyframed range
 /// (central difference of the track over ±1 frame), smoothed over
 /// ±[`SPEED_SMOOTHING_S`].
-pub fn speed_series(clip: &ClipCut, fps: FrameRate, mapper: &WorldMapper) -> Vec<SpeedSample> {
-    let mut samples = raw_speed_series(clip, fps, mapper);
+pub fn speed_series(clip: &ClipCut, fps: FrameRate, ruler: &Ruler) -> Vec<SpeedSample> {
+    let mut samples = raw_speed_series(clip, fps, ruler);
     let half = (SPEED_SMOOTHING_S * fps.as_f64()).round() as usize;
     let smoothed = smooth(&samples.iter().map(|s| s.mps).collect::<Vec<_>>(), half);
     for (s, v) in samples.iter_mut().zip(smoothed) {
@@ -165,22 +165,20 @@ pub fn speed_series(clip: &ClipCut, fps: FrameRate, mapper: &WorldMapper) -> Vec
     samples
 }
 
-fn raw_speed_series(clip: &ClipCut, fps: FrameRate, mapper: &WorldMapper) -> Vec<SpeedSample> {
+fn raw_speed_series(clip: &ClipCut, fps: FrameRate, ruler: &Ruler) -> Vec<SpeedSample> {
     let (Some(first), Some(last)) = (clip.hull_keys.first(), clip.hull_keys.last()) else {
         return Vec::new();
     };
     if last.frame <= first.frame || fps.num == 0 {
         return Vec::new();
     }
-    let centre = |f: f64| hull_at(&clip.hull_keys, f).map(|(b, s)| mapper.to_world(b.midpoint(s)));
+    let hull = |f: u64| hull_at(&clip.hull_keys, f as f64);
     let dt_frame = fps.frame_to_seconds(1);
     (first.frame..=last.frame)
         .filter_map(|f| {
-            let lo = (f.saturating_sub(1)).max(first.frame) as f64;
-            let hi = (f + 1).min(last.frame) as f64;
-            let (a, b) = (centre(lo)?, centre(hi)?);
-            let dt = (hi - lo) * dt_frame;
-            let mps = (b[0] - a[0]).hypot(b[1] - a[1]) / dt;
+            let lo = f.saturating_sub(1).max(first.frame);
+            let hi = (f + 1).min(last.frame);
+            let mps = ruler.speed(hull(lo)?, hull(hi)?, (hi - lo) as f64 * dt_frame)?;
             Some(SpeedSample {
                 t: fps.frame_to_seconds(f as i64 - clip.sync_frame as i64),
                 mps,
@@ -266,10 +264,10 @@ pub fn summarize(
     clip: &ClipCut,
     setup: &CameraSetup,
     fps: FrameRate,
-    mapper: Option<&WorldMapper>,
+    ruler: Option<&Ruler>,
 ) -> RunSummary {
-    let speeds = mapper
-        .map(|m| speed_series(clip, fps, m))
+    let speeds = ruler
+        .map(|r| speed_series(clip, fps, r))
         .unwrap_or_default();
     summarize_with(clip, setup, fps, &speeds)
 }
@@ -387,13 +385,66 @@ mod tests {
             meters: 10.0,
         };
         let m = cal.mapper(1000.0, 500.0).expect("valid");
-        let s = speed_series(&clip, FrameRate::new(25, 1), &m);
+        let s = speed_series(&clip, FrameRate::new(25, 1), &Ruler::Places(m));
         assert_eq!(s.len(), 101);
         assert!(
             s.iter().all(|x| (x.mps - 20.0).abs() < 1e-4),
             "{:?}",
             &s[..3]
         );
+    }
+
+    #[test]
+    fn the_boat_is_the_right_ruler_near_and_far() {
+        // A 4.5 m boat comes from 40 m away to 10 m, aimed well past the camera,
+        // at a steady 5 m/s and 50 fps.
+        let (len, mps, fps) = (4.5, 5.0, 50u32);
+        let on_picture = |along: f64| {
+            let (across, away) = (along * 0.4 - 12.0, 40.0 - along * 0.9);
+            let (x, y) = (0.5 + 0.8 * across / away, 0.5 + 0.8 * 1.5 / away);
+            Pt::new(x as f32, y as f32)
+        };
+        let unit = 0.4f64.hypot(0.9);
+        let mut clip = ClipCut::new(ClipId(1), SourceId(1));
+        clip.hull_keys = (0..=300)
+            .map(|f| {
+                let stern = f as f64 / f64::from(fps) * mps / unit;
+                let (bow, stern) = (on_picture(stern + len / unit), on_picture(stern));
+                HullKeyFrame::manual(f, bow, stern)
+            })
+            .collect();
+        let ruler = CameraSetup {
+            boat_ruler_m: Some(len),
+            ..CameraSetup::default()
+        }
+        .ruler(1000.0, 1000.0)
+        .expect("ruler");
+        let speeds = speed_series(&clip, FrameRate::new(fps, 1), &ruler);
+        assert_eq!(speeds.len(), 301);
+        for s in &speeds {
+            assert!((s.mps - mps).abs() < 0.05, "{} m/s at {} s", s.mps, s.t);
+        }
+        // The boat of one frame as the ruler is far off elsewhere.
+        let k = clip.hull_keys[150];
+        let scale = Calibration::TwoPoint {
+            a: k.stern,
+            b: k.bow,
+            meters: len,
+        };
+        let scale = Ruler::Places(scale.mapper(1000.0, 1000.0).expect("scale"));
+        let speeds = speed_series(&clip, FrameRate::new(fps, 1), &scale);
+        assert!(speeds[10].mps < 2.5 && speeds[290].mps > 10.0);
+    }
+
+    #[test]
+    fn a_boat_that_is_only_a_dot_is_no_ruler() {
+        let ruler = Ruler::Boat {
+            length_m: 3.5,
+            w: 1000.0,
+            h: 500.0,
+        };
+        let dot = |x: f32| (Pt::new(x, 0.5), Pt::new(x, 0.5));
+        assert_eq!(ruler.speed(dot(0.2), dot(0.3), 0.04), None);
     }
 
     #[test]

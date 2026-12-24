@@ -1061,7 +1061,7 @@ async fn jobs_script(dir: &Path) {
         ed.draft.hull_keys = vec![HullKeyFrame::manual(there, on_boat.bow, on_boat.bow)]
     });
     e.invoke_open_calib_wizard();
-    e.invoke_calib_from_boat();
+    e.invoke_calib_from_boat(false);
     assert!(app.status().contains("same spot"), "{}", app.status());
     app.c.edit_draft(|ed| ed.draft.hull_keys.clear());
     e.invoke_select_clip(row("Second"));
@@ -1070,9 +1070,16 @@ async fn jobs_script(dir: &Path) {
     mark();
     assert!(e.get_calib_status().contains("Not calibrated"));
     e.invoke_open_calib_wizard();
-    e.invoke_calib_from_boat();
+    e.invoke_calib_from_boat(false);
     assert!(
         e.get_calib_status().contains("3.50 m"),
+        "{}",
+        e.get_calib_status()
+    );
+    e.invoke_open_calib_wizard();
+    e.invoke_calib_from_boat(true);
+    assert!(
+        e.get_calib_status().contains("every frame"),
         "{}",
         e.get_calib_status()
     );
