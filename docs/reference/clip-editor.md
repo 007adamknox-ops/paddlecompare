@@ -18,7 +18,7 @@ The Clip Editor is where raw camera files become **clips**. A clip is a run cut 
 | 6 | **Video area** | The current frame with all overlays. Click and drag here with a tool from the right-hand panel. With no tool selected you can drag existing points (gate ends, markers, bow/stern points) to move them. Wheel to zoom, right-drag to pan, double-click to fit. When a tool is active a badge in the top-left corner names it (**COURSE** or **BOAT**, after the page the tool is on). |
 | 7 | **Split gates** on the video | Green = start, yellow = split, red = finish. The label shows the gate name and the distance from the previous gate. |
 | 8 | **River features** on the video | Mapped currents, eddies, wave trains and racing apexes. Eddies, boils and holes are filled zones; the others are lines. |
-| 9 | **Alignment markers** on the video | Purple points and lines used to line runs up on a fixed spot (here *Line 1*). |
+| 9 | **Alignment markers** on the video | Purple points and lines used to line runs up on a fixed spot (here *Rock*). |
 | 10 | **Boat track** on the video | The red line through the middle of the boat, the bow-to-stern arrow with the boat's length in metres (once calibrated), and the hull pitch angle (against the waterline if one is drawn, otherwise against the picture's horizontal). |
 | 11 | **Filmstrip** | Thumbnails across the source. Click one to jump there. |
 | 12 | **Timeline** | The whole source. Click or drag to scrub. The shaded part is the clip (In to Out). Tick marks: green = In, red = Out, blue = sync points, wide amber = 2 s pauses, yellow = gate crossings, short cyan at the top = paddle strokes, faint white = bow/stern keys placed by hand, green/amber/red = keys added by auto-tracking (how sure the tracker was). |

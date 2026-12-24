@@ -39,7 +39,7 @@ The **HUD** in the top-left corner shows the race clock and one line per paddler
 ## 4. Adjust what you see
 
 - **Opacity** slider on each layer card: make a layer more or less see-through. With three or more layers the app shares the picture evenly (100, 50, 33 %) until you move a slider; **Even opacity** brings that back.
-- **Solid boats** above the cards shows every boat at full strength and blends only the river. Best for three or more runs from the same camera spot; see [Solid boats](../reference/overlay-compare.md#solid-boats).
+- **Solid boats** above the cards shows every boat at full strength and blends only the river (it is on in the picture at the top of this page). Best for three or more runs from the same camera spot; see [Solid boats](../reference/overlay-compare.md#solid-boats).
 - **☑** on the card hides a layer without removing it.
 - The coloured **●** picks the layer's colour for its HUD line, track line and graph.
 - Blend mode **Difference** shows only what differs between the layers; useful to see exactly where two boats diverge.

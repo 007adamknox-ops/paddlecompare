@@ -6,7 +6,7 @@
 
 **You need:** the original video and one or more encodes of it (for example the same clip exported at different bitrates or with different codecs).
 
-The screenshots compare a test video (41.4 Mbit/s) with a deliberately poor H.264 encode of it (CRF 38, 0.8 Mbit/s). Two short stretches of the encode were made worse still, so that its worst frames stand out.
+The screenshots compare a run filmed at 24.8 Mbit/s with a deliberately poor H.264 encode of it (CRF 38, 3.6 Mbit/s). Two short stretches of the encode were made worse still, so that its worst frames stand out.
 
 ## 1. Make one clip per encode
 
@@ -50,7 +50,7 @@ On the **Quality** page:
 
 1. Set **A** to the original and **B** to the encode.
 2. Click **Compute**. PSNR and SSIM are worked out for every frame in the background, with progress in the status bar.
-3. When it finishes, the page shows the averages and the worst frame (for example *PSNR avg 29.70 dB · SSIM avg 0.8070*), and the timeline shows a sparkline of the metric with red ticks where quality drops.
+3. When it finishes, the page shows the averages and the worst frame (for example *PSNR avg 22.63 dB · SSIM avg 0.7296*), and the timeline shows a sparkline of the metric with red ticks where quality drops.
 
 ![Metrics panel with frame-size strips](../images/codec-metrics.png)
 
@@ -64,7 +64,7 @@ On the **Quality** page:
 
 ## 7. Read the frame strips
 
-Under the metric buttons, one strip per layer shows every frame's size as a bar: **red** = I (key) frames, **blue** = P frames, **green** = B frames. The label gives the codec, the bitrate and how often a keyframe comes (*I frame every 30*). **Here:** gives the type and size of the frames under the playhead in A and B.
+Under the metric buttons, one strip per layer shows every frame's size as a bar: **red** = I (key) frames, **blue** = P frames, **green** = B frames. The label gives the codec, the bitrate and how often a keyframe comes (*I frame every 29*). **Here:** gives the type and size of the frames under the playhead in A and B.
 
 Large red bars followed by a drop in quality before the next one is a sign the keyframe interval or bitrate is too low for the motion.
 

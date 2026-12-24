@@ -204,7 +204,7 @@ The defaults for most of these toggles are set in [Settings](settings.md).
 
 ![Side by side with drawings copied to both clips](../images/side-by-side-telestrator.jpg)
 
-*Side by side, with an arrow, an angle (100.5°) and a circle. **All clips** is on, so each drawing shows on both runs.*
+*Side by side, with an arrow, an angle (60.4°) and a circle. **All clips** is on, so each drawing shows on both runs.*
 
 ![Overlay with ghosts and speed graph](../images/ghosts.jpg)
 
@@ -212,7 +212,7 @@ The defaults for most of these toggles are set in [Settings](settings.md).
 
 ![Wipe between two runs](../images/wipe.jpg)
 
-*The **Wipe** divider: layer 1 (Ann) on the left, layer 2 (Bea) on the right.*
+*The **Wipe** divider: layer 1 (Adam) on the left, layer 2 (Fraser) on the right.*
 
 ## Keyboard shortcuts in this tab
 
