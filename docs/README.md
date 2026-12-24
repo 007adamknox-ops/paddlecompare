@@ -1,6 +1,6 @@
 # PaddleCompare — User Guide
 
-PaddleCompare is a desktop app for Linux that puts several videos on top of, or next to, each other so you can compare them frame by frame. It was built for two jobs:
+PaddleCompare is a desktop app for Linux, Windows and macOS that puts several videos on top of, or next to, each other so you can compare them frame by frame. It was built for two jobs:
 
 - **Kayak slalom and wildwater coaching.** Cut runs out of long camera files, line them up at the start (or any gate), time the splits, add slalom penalties, track the boat, measure its speed and hull pitch, draw on the video and export the result.
 - **Video compression checks.** Lay two or more encodes of the same footage over each other and inspect them with a wipe, a loupe, difference/heatmap blending and PSNR / SSIM / VMAF scores.
@@ -48,7 +48,7 @@ Step-by-step guides. Each one builds on the one before, but they can also be rea
 3. Type a name and click **Save clip**. Repeat for each run.
 4. Open **Overlay & Compare**, pick a clip on the **Layers** page and click **Add**, then add a second one.
 5. Press **Space** to play. The runs are lined up at their sync point (`t = 0`).
-6. Press **Ctrl+S** or click **Save** on the toolbar to keep the project.
+6. Press **Ctrl+S** (on a Mac **⌘S**) or click **Save** on the toolbar to keep the project.
 
 ## Where things are stored
 
@@ -62,6 +62,8 @@ Step-by-step guides. Each one builds on the one before, but they can also be rea
 | Where you were in each project (tab, clip, frame) | `~/.local/share/paddlecompare/positions.json` |
 | Proxy (preview) files | `~/.cache/paddlecompare/proxies/` |
 
+The folders above are those on Linux. On Windows, look in `%APPDATA%\paddlecompare`, and for the proxy files in `%LOCALAPPDATA%\paddlecompare-cache`. On a Mac, look in `~/Library/Application Support/paddlecompare`, and for the proxy files in `~/Library/Caches/paddlecompare`.
+
 Until December 2026 the app was called rust_video_comp. The first start under the new name renames its old folders, so settings, camera setups and unsaved work carry over.
 
 A project that sits beside its videos, or in a folder above them, can be moved or copied together with them, for example to a USB stick: it also remembers where the videos are relative to itself.
@@ -70,9 +72,9 @@ If you move only the videos, opening the project shows a banner with **Locate…
 
 ## Requirements
 
-- Fedora Linux 45 with the RPM, or any recent Linux (Ubuntu 22.04, Debian 12, Fedora 36 or newer) with the AppImage, which has FFmpeg in it.
-- Exporting **GIF** and running **VMAF** need the `ffmpeg` command-line program. The AppImage has it in it, and the RPM installs it. Sound during playback needs `pw-cat` (package `pipewire-utils` on Fedora, `pipewire-bin` on Debian and Ubuntu; most desktops have it).
-- A graphics card that decodes video (NVIDIA with its driver, or one that supports VAAPI; in the AppImage VAAPI needs libva 2.21 or newer) is optional. Without one the app draws and decodes on the processor and starts with a 720p preview. Turn off **Preview ▾ → GPU decode** if videos fail to play.
+- Fedora Linux 45 with the RPM, any recent Linux (Ubuntu 22.04, Debian 12, Fedora 36 or newer) with the AppImage, Windows, or macOS 12 or newer. All but the RPM have FFmpeg in them.
+- Exporting **GIF** and running **VMAF** need the `ffmpeg` command-line program. It comes with the app, or is installed with the RPM. On Linux, sound during playback needs `pw-cat` (package `pipewire-utils` on Fedora, `pipewire-bin` on Debian and Ubuntu; most desktops have it).
+- A graphics card that decodes video (on Linux: NVIDIA with its driver, or one that supports VAAPI; in the AppImage VAAPI needs libva 2.21 or newer) is optional. Without one the app draws and decodes on the processor and starts with a 720p preview. Turn off **Preview ▾ → GPU decode** if videos fail to play.
 
 ---
 

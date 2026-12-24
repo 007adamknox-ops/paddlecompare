@@ -1,5 +1,5 @@
-# Builds, tests and lints on Fedora 45 (with and without the FFmpeg backend) and
-# on Windows.
+# Builds, tests and lints on Fedora 45 (with and without the FFmpeg backend), on
+# Windows and on a Mac.
 name: CI
 
 on:
@@ -99,3 +99,31 @@ jobs:
         with:
           name: paddlecompare-windows
           path: dist/
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/ffmpeg
+
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup component add clippy
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked

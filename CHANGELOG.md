@@ -62,8 +62,10 @@ The first release. The points below were put right in the release audit
 
 ### Added
 
-- An AppImage: one file that runs on any recent Linux, with FFmpeg in it, and
-  updates itself.
+- Versions for Windows and for macOS 12 or newer, with an installer each. They
+  are new and have hardly been used yet.
+- An AppImage: one file that runs on any recent Linux.
+- All three have FFmpeg in them and update themselves.
 - The app tells you when there is a new version. It asks GitHub once at each
   start; *Settings → General → New versions* turns that off.
 - `paddlecompare --version` and `--help`.

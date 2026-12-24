@@ -3,6 +3,7 @@
 
 import { Button } from "std-widgets.slint";
 import { AppBridge, SettingsBridge } from "bridge.slint";
+import { Shortcut } from "widgets/keys.slint";
 import { TabStrip } from "widgets/tab_strip.slint";
 import { Theme } from "theme.slint";
 
@@ -33,16 +34,16 @@ export component Toolbar inherits Rectangle {
                 width: 0px;
                 height: 0px;
                 Menu {
-                    MenuItem { title: "New project    Ctrl+N"; activated => { AppBridge.new-project(); } }
-                    MenuItem { title: "Open…    Ctrl+O"; activated => { AppBridge.open-project(); } }
+                    MenuItem { title: "New project    " + Shortcut.ctrl("N"); activated => { AppBridge.new-project(); } }
+                    MenuItem { title: "Open…    " + Shortcut.ctrl("O"); activated => { AppBridge.open-project(); } }
                     Menu {
                         title: "Open recent";
                         enabled: AppBridge.recent-projects.length > 0;
                         for path[i] in AppBridge.recent-projects: MenuItem { title: path; activated => { AppBridge.open-recent(i); } }
                     }
                     MenuSeparator { }
-                    MenuItem { title: "Save    Ctrl+S"; activated => { AppBridge.save-project(); } }
-                    MenuItem { title: "Save as…    Ctrl+Shift+S"; activated => { AppBridge.save-project-as(); } }
+                    MenuItem { title: "Save    " + Shortcut.ctrl("S"); activated => { AppBridge.save-project(); } }
+                    MenuItem { title: "Save as…    " + Shortcut.ctrl-shift("S"); activated => { AppBridge.save-project-as(); } }
                 }
             }
         }
@@ -99,9 +100,9 @@ export component Toolbar inherits Rectangle {
             }
         }
         Divider { }
-        Button { Tooltip { text: @markdown("Save the project (Ctrl+S)"); } text: "Save"; clicked => { AppBridge.save-project(); } }
-        Button { Tooltip { text: @markdown("Undo (Ctrl+Z)"); } text: "↶"; accessible-label: "Undo"; enabled: AppBridge.can-undo; clicked => { AppBridge.undo(); } }
-        Button { Tooltip { text: @markdown("Redo (Ctrl+Shift+Z or Ctrl+Y)"); } text: "↷"; accessible-label: "Redo"; enabled: AppBridge.can-redo; clicked => { AppBridge.redo(); } }
+        Button { Tooltip { text: @markdown("Save the project (\{Shortcut.ctrl("S")})"); } text: "Save"; clicked => { AppBridge.save-project(); } }
+        Button { Tooltip { text: @markdown("Undo (\{Shortcut.ctrl("Z")})"); } text: "↶"; accessible-label: "Undo"; enabled: AppBridge.can-undo; clicked => { AppBridge.undo(); } }
+        Button { Tooltip { text: @markdown("Redo (\{Shortcut.ctrl-shift("Z")} or \{Shortcut.ctrl("Y")})"); } text: "↷"; accessible-label: "Redo"; enabled: AppBridge.can-redo; clicked => { AppBridge.redo(); } }
         Divider { }
         TabStrip {
             horizontal-stretch: 0;

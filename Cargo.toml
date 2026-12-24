@@ -72,6 +72,13 @@ libc = "0.2"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 cpal = "0.18"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+# The same versions as slint uses.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSURL"] }
+
 [target.'cfg(windows)'.dependencies]
 same-file = "1"
 # The same version as slint and cpal use.

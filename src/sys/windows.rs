@@ -1,6 +1,7 @@
 //! Windows: the Win32 and DXGI functions.
 
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
 
 use windows::Win32::Graphics::Dxgi::{
@@ -44,6 +45,9 @@ pub fn use_terminal() {
         let _ = AttachConsole(ATTACH_PARENT_PROCESS);
     }
 }
+
+/// Here the system closes windows and gives files as arguments.
+pub fn answer_the_system(_may_quit: fn() -> bool, _open: fn(Vec<PathBuf>)) {}
 
 pub fn memory() -> Memory {
     let mut status = MEMORYSTATUSEX {

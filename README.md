@@ -2,8 +2,8 @@
 
 # PaddleCompare
 
-A desktop app for Linux that lays videos over or next to each other, so
-you can compare them frame by frame. It is written in Rust with
+A desktop app for Linux, Windows and macOS that lays videos over or next to each
+other, so you can compare them frame by frame. It is written in Rust with
 [Slint](https://slint.dev), and made for two jobs:
 
 - **Kayak slalom and wildwater coaching:** cut runs out of long videos, line
@@ -24,12 +24,33 @@ a page for every screen. The same guide is in `docs/word` as Word documents.
 
 ## Install
 
-[Releases](https://github.com/007adamknox-ops/paddlecompare/releases) come with
-two kinds of download for Linux.
+Download the one for your computer from
+[Releases](https://github.com/007adamknox-ops/paddlecompare/releases). All but the
+RPM have FFmpeg in them and update themselves.
+
+The Windows and Mac versions are new. Every release is installed, opened and
+updated on test computers first, but few people have used them yet: please
+[say so](https://github.com/007adamknox-ops/paddlecompare/issues) if something
+does not work.
+
+**Windows: `PaddleCompare-win-Setup.exe`.** Windows does not know who made it and
+says it protected your PC: click *More info*, then *Run anyway*. It installs for
+you only and needs no administrator.
+
+**macOS 12 or newer: a `.pkg` file.** *About This Mac* in the Apple menu tells
+which: `PaddleCompare-osx-arm64-Setup.pkg` for an Apple chip (M1 or newer),
+`PaddleCompare-osx-x64-Setup.pkg` for an Intel processor. macOS does not know who
+made it either, and refuses to open it at first:
+
+1. Double-click the file, and close the message with *Done*.
+2. Open *System Settings → Privacy & Security*, scroll down to the message about
+   PaddleCompare and click *Open Anyway*. Before macOS 13 this is in *System
+   Preferences → Security & Privacy → General*.
+3. In the installer, *Change Install Location… → Install for me only* puts the app
+   where it can update itself without an administrator's password.
 
 **Any recent Linux (Ubuntu 22.04, Debian 12, Fedora 36 or newer): the AppImage.**
-One file with everything in it, FFmpeg included. It updates itself. Put it in a
-folder of your own, for example `~/Applications`, allow it to run (in the file
+One file with everything in it. Put it in a folder of your own, for example `~/Applications`, allow it to run (in the file
 manager under *Properties*, or as below) and double-click it:
 
 ```bash
@@ -105,5 +126,5 @@ PaddleCompare is made by Adam Knox. Its window is drawn with
 
 Either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer.
 
-The AppImage and the Windows installer also contain FFmpeg built with x264, so
-those downloads as a whole are under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).
+The AppImage and the installers for Windows and macOS also contain FFmpeg built
+with x264, so those downloads as a whole are under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).

@@ -1,6 +1,6 @@
 # Builds an installable Fedora 45 RPM (and a plain binary archive), the AppImage
-# for other Linux systems and the Windows installer, the last two with their
-# update files. Runs when a version tag is pushed:
+# for other Linux systems and the installers for Windows and macOS, the last
+# three with their update files. Runs when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
 # The release appears once all of it is there: installed copies look for the
 # newest one. Started by hand it only builds, and keeps the files with the run.
@@ -219,9 +219,78 @@ jobs:
           name: paddlecompare-windows-installer
           path: releases/
 
+  macos:
+    name: macos (${{ matrix.processor }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { processor: apple, channel: osx-arm64, runner: macos-15 }
+          - { processor: intel, channel: osx-x64, runner: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/ffmpeg
+
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup component add clippy
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: App
+        run: packaging/macos/app.sh PaddleCompare.app
+
+      - name: Packaging tool
+        run: |
+          version=$(grep -A1 '^name = "velopack"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          dotnet tool install -g vpk --version "$version"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      # With the version before at hand, the update only holds what changed.
+      - name: The version before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p releases
+          if gh release view > /dev/null 2>&1; then
+            vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" --channel ${{ matrix.channel }} --outputDir releases ||
+              echo "No Mac version to compare with: the update is a full one"
+          fi
+
+      - name: Installer
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          packaging/macos/installer.sh PaddleCompare.app "$version" releases
+          ls -l releases
+
+      - name: Install, open and update it
+        run: |
+          packaging/macos/installer.sh PaddleCompare.app 99.0.0 newer
+          packaging/macos/try-installer.sh releases newer window.png
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-window-${{ matrix.processor }}
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paddlecompare-macos-${{ matrix.processor }}
+          path: releases/
+
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [rpm, appimage, windows]
+    needs: [rpm, appimage, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -246,12 +315,22 @@ jobs:
           name: paddlecompare-appimage
           path: appimage
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: paddlecompare-macos-apple
+          path: macos-apple
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: paddlecompare-macos-intel
+          path: macos-intel
+
       - name: Release
         run: |
           version=$(grep -A1 '^name = "velopack"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
           dotnet tool install -g vpk --version "$version"
           # A draft until everything is attached.
-          for system in "win windows" "linux appimage"; do
+          for system in "win windows" "linux appimage" "osx-arm64 macos-apple" "osx-x64 macos-intel"; do
             read -r channel folder <<< "$system"
             ~/.dotnet/tools/vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
               --channel "$channel" --outputDir "$folder" --tag "$GITHUB_REF_NAME" --releaseName "PaddleCompare ${GITHUB_REF_NAME#v}" --merge

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use slint::ComponentHandle;
 
-use super::Controller;
+use super::{Controller, with_controller};
 use crate::model::Project;
 use crate::{AppBridge, AppWindow};
 
@@ -64,7 +64,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         let Some(c) = weak.upgrade() else {
             return slint::CloseRequestResponse::HideWindow;
         };
-        if c.state.borrow().dirty || c.exporting() {
+        if c.would_lose_work() {
             c.leave_for(Pending::Close);
             slint::CloseRequestResponse::KeepWindowShown
         } else {
@@ -75,7 +75,27 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     });
 }
 
+/// Whether the system may end the app at once. If not, the app asks about what
+/// would be lost and then closes by itself.
+pub fn may_quit() -> bool {
+    let mut may = true;
+    with_controller(|c| {
+        may = !c.would_lose_work();
+        if may {
+            // Nothing after the window's end is reached any more.
+            c.shutdown();
+        } else {
+            c.leave_for(Pending::Close);
+        }
+    });
+    may
+}
+
 impl Controller {
+    fn would_lose_work(&self) -> bool {
+        self.state.borrow().dirty || self.exporting()
+    }
+
     /// Closes the window for `action`, asking first about an export that would
     /// be lost and then about unsaved work.
     pub(super) fn leave_for(self: &Rc<Self>, action: Pending) {

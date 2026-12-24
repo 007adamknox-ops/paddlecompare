@@ -15,7 +15,7 @@ A multi-video motion comparison, non-destructive clip-sorting, sports performanc
 
 ## Target Environment \& Tech Stack
 
-- **OS:** Fedora Linux 45 (RPM); other Linux from Ubuntu 22.04 on (AppImage); Windows (installer)
+- **OS:** Fedora Linux 45 (RPM); other Linux from Ubuntu 22.04 on (AppImage); Windows and macOS 12 or newer, Apple and Intel (installers)
 - **Language:** Rust (2021/2024 edition, stable toolchain)
 - **GUI Framework:** `slint` (with `slint-build` in `build.rs`)
 - **File Dialogs:** `rfd` (native Linux XDG portal support)
@@ -35,11 +35,11 @@ paddlecompare/
 ├── docs/                         # User guide (README, reference, tutorials, Word copies, images); release/audit.md
 ├── Cargo.toml
 ├── build.rs
-├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg; Windows CI: the same with FFmpeg, and a folder to try (artifact)
-├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive, the AppImage (built in Ubuntu 22.04, run and updated on a plain runner) and the Windows installer (installed, updated and removed on the runner), both with Velopack's `vpk` → one GitHub release once all are there
-├── .github/actions/ffmpeg/       # The pinned FFmpeg build that comes with the Windows app and the AppImage
+├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg; Windows and macOS CI: the same with FFmpeg; Windows also makes a folder to try (artifact)
+├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive, the AppImage (built in Ubuntu 22.04, run and updated on a plain runner) the Windows installer (installed, updated and removed on the runner) and the Mac ones (one job per processor: installed, opened with a project, quit and updated, with a picture of the window as an artifact), all with Velopack's `vpk` → one GitHub release once all are there
+├── .github/actions/ffmpeg/       # The pinned FFmpeg that comes with the app everywhere but in the RPM; on a Mac it is built from the same versions and cached
 ├── .cargo/config.toml            # Windows: the C runtime is linked in
-├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user; windows/: stage.sh (app + FFmpeg in one folder), installer.sh, try-installer.sh (CI only); linux/: AppRun, appdir.sh (app + FFmpeg in one folder), appimage.sh, try-appimage.sh (CI only); THIRD-PARTY.txt goes with both
+├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user; windows/: stage.sh (app + FFmpeg in one folder), installer.sh, try-installer.sh (CI only); linux/: AppRun, appdir.sh (app + FFmpeg in one folder), appimage.sh, try-appimage.sh (CI only); macos/: ffmpeg.sh (builds FFmpeg), app.sh (.app with FFmpeg in it), installer.sh, try-installer.sh (CI only); THIRD-PARTY.txt goes with all three
 ├── ui/
 │   ├── theme.slint               # Theme global: dark / light colours (video, theatre and pop-out stay dark)
 │   ├── main.slint                # Root window: toolbar, banners, the three workspaces, status bar, dialogs
@@ -55,12 +55,12 @@ paddlecompare/
 │   ├── theatre_view.slint        # Full-window video with auto-hiding transport (theatre mode)
 │   ├── viewer_window.slint       # Pop-out comparison viewer window (second screen / TV)
 │   ├── leaderboard.slint         # Leaderboard tab: filters (group, discipline, class, name), sortable run metadata, split times, speeds, stroke rate, CSV export, per-gate time-lost chart
-│   └── widgets/                  # keys (PlayerKeys: playback/zoom keys of every view; AppKeys: window-wide keys; FocusRing: Tab/Space/Enter for our own controls), dialog (Modal: Tab stays inside, Enter, Esc), tab_strip, status_bar (jobs, MessageBar, ErrorBar),
+│   └── widgets/                  # keys (Shortcut: how labels write Ctrl or ⌘; PlayerKeys: playback/zoom keys of every view; AppKeys: window-wide keys; FocusRing: Tab/Space/Enter for our own controls), dialog (Modal: Tab stays inside, Enter, Esc), tab_strip, status_bar (jobs, MessageBar, ErrorBar),
 │                                 #   transport (sound button, loop buttons), video_canvas (zoom/pan, wipe, loupe), vector_overlay, timeline_bar, speed_graph, layer_row, mark_field, tool_bar (hover tooltips), hud_panel, shortcuts_help
 └── src/
     ├── main.rs                   # App bootstrap: allocator and worker threads, backend init, saved settings, render engine, controller install/shutdown
     ├── dirs.rs                   # The app's settings, data and cache folders on each system (renamed once from rust_video_comp)
-    ├── sys.rs                    # The computer: GPU detection, memory, low-priority background threads, returning freed frames, running ffmpeg; sys/linux.rs, sys/windows.rs, sys/other.rs hold the same functions per system
+    ├── sys.rs                    # The computer: GPU detection, memory, low-priority background threads, returning freed frames, running ffmpeg; sys/linux.rs, sys/windows.rs, sys/macos.rs hold the same functions per system (macos: also Quit from the menu or Dock, and files opened in the Finder)
     ├── app/                      # UI-thread controllers (`on!` connects bridge callbacks): editor/ (view, clips, playback, triggers, calibration), tools, handles (drag existing points),
     │                             #   compare/ (frame building, playback, layers, graph, tele, groups, metrics, encode: frame types/VMAF/worst frames),
     │                             #   clock (real-time playback), jobs (status-bar jobs with cancel, error bar, confirm dialog), view (theatre/pop-out),

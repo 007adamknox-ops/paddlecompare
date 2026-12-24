@@ -161,8 +161,9 @@ impl Controller {
         self.refresh_compare_frame();
         self.refresh_leaderboard();
         self.set_status(format!(
-            "Copied to {} (Ctrl+Z takes it back)",
-            counted(copied, "clip")
+            "Copied to {} ({} takes it back)",
+            counted(copied, "clip"),
+            crate::sys::ctrl!("Z")
         ));
     }
 

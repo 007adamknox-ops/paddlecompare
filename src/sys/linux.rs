@@ -35,6 +35,9 @@ pub fn program(name: &str) -> Command {
 /// Programs started from a terminal can write to it as they are.
 pub fn use_terminal() {}
 
+/// Here the system closes windows and gives files as arguments.
+pub fn answer_the_system(_may_quit: fn() -> bool, _open: fn(Vec<PathBuf>)) {}
+
 pub fn memory() -> Memory {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let bytes = |key: &str| {

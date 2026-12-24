@@ -2,7 +2,7 @@
 
 import { Button, ComboBox, LineEdit, StandardTableView } from "std-widgets.slint";
 import { LeaderboardBridge } from "bridge.slint";
-import { ViewKeys } from "widgets/keys.slint";
+import { Shortcut, ViewKeys } from "widgets/keys.slint";
 import { SpeedGraph } from "widgets/speed_graph.slint";
 import { Theme } from "theme.slint";
 
@@ -81,7 +81,7 @@ export component Leaderboard inherits ViewKeys {
                 }
             }
         }
-        Text { text: "Click a column header to sort · Ctrl+click a row to open the clip in the editor"; color: Theme.faint; font-size: 11px; }
+        Text { text: "Click a column header to sort · " + Shortcut.ctrl("click") + " a row to open the clip in the editor"; color: Theme.faint; font-size: 11px; }
         Text { text: "Time lost at each gate: seconds behind the best split at that gate (lower is better; 0 = fastest there)"; color: Theme.subtle; font-size: 12px; }
         SpeedGraph {
             height: 200px;

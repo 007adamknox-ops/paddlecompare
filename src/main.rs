@@ -63,6 +63,7 @@ fn main() -> Result<()> {
 
     let controller = app::Controller::install(&ui, engine)?;
     controller.look_for_updates_soon();
+    sys::answer_the_system(app::may_quit, app::open_files);
     let ended = ui.run();
     controller.shutdown();
     ended?;

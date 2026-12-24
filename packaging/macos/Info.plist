@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>PaddleCompare</string>
+	<key>CFBundleDisplayName</key>
+	<string>PaddleCompare</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.007adamknox-ops.paddlecompare</string>
+	<key>CFBundleExecutable</key>
+	<string>paddlecompare</string>
+	<key>CFBundleIconFile</key>
+	<string>paddlecompare</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<!-- app.sh puts the version from Cargo.toml here. -->
+	<key>CFBundleShortVersionString</key>
+	<string>0</string>
+	<key>CFBundleVersion</key>
+	<string>0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.sports</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<!-- Offered under "Open With", without taking these files over. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PaddleCompare project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.json</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Video</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.movie</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Shown when macOS asks whether the app may look into these folders. -->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>PaddleCompare opens the videos and projects you keep there.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>PaddleCompare opens the videos and projects you keep there.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>PaddleCompare opens the videos and projects you keep there.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>PaddleCompare opens the videos and projects you keep there.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>PaddleCompare opens the videos and projects you keep there.</string>
+</dict>
+</plist>

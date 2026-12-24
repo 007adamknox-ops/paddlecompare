@@ -66,8 +66,9 @@ use crate::{
     OverlayPath, ViewerWindow,
 };
 
-pub use project_io::command_line_answer;
+pub use project_io::{command_line_answer, open_files};
 pub use tools::Tool;
+pub use unsaved::may_quit;
 
 thread_local! {
     /// Lets worker results posted with `invoke_from_event_loop` (which must be
