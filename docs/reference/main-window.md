@@ -36,8 +36,8 @@ Banners appear under the toolbar when something needs your attention.
 
 **New version banner (blue).** Appears when there is a newer version of the app.
 
-- If you installed the app with its installer, **Download** fetches the new version while you carry on. Then **Restart now** closes the app, installs it and opens your project again; it asks first if something is not saved or a video is being exported. If you carry on instead, it is installed the next time you start the app. It never installs while a second copy of the app is open.
-- If the app came from a package, such as the RPM, **Download page** opens the web page to get it from.
+- If you installed the app with its installer, or use the AppImage, **Download** fetches the new version while you carry on. Then **Restart now** closes the app, installs it and opens your project again; it asks first if something is not saved or a video is being exported. If you carry on instead, it is installed the next time you start the app. It never installs while a second copy of the app is open.
+- If the app came from a package, such as the RPM, or the AppImage is in a folder you may not change, **Download page** opens the web page to get it from.
 
 **Not now** hides the banner until the next start. *Settings → General → New versions* turns it off.
 

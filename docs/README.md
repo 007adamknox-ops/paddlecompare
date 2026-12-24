@@ -1,6 +1,6 @@
 # PaddleCompare — User Guide
 
-PaddleCompare is a desktop app for Fedora Linux that puts several videos on top of, or next to, each other so you can compare them frame by frame. It was built for two jobs:
+PaddleCompare is a desktop app for Linux that puts several videos on top of, or next to, each other so you can compare them frame by frame. It was built for two jobs:
 
 - **Kayak slalom and wildwater coaching.** Cut runs out of long camera files, line them up at the start (or any gate), time the splits, add slalom penalties, track the boat, measure its speed and hull pitch, draw on the video and export the result.
 - **Video compression checks.** Lay two or more encodes of the same footage over each other and inspect them with a wipe, a loupe, difference/heatmap blending and PSNR / SSIM / VMAF scores.
@@ -70,9 +70,9 @@ If you move only the videos, opening the project shows a banner with **Locate…
 
 ## Requirements
 
-- Fedora Linux 45 (other Linux desktops work if FFmpeg is installed).
-- The app is built with FFmpeg support by default. Exporting **GIF** and running **VMAF** also need the `ffmpeg` command-line program installed. Sound during playback needs `pw-cat` (package `pipewire-utils`, part of a normal Fedora desktop).
-- A graphics card that decodes video (NVIDIA with its driver, or one that supports VAAPI) is optional. Without one the app draws and decodes on the processor and starts with a 720p preview. Turn off **Preview ▾ → GPU decode** if videos fail to play.
+- Fedora Linux 45 with the RPM, or any recent Linux (Ubuntu 22.04, Debian 12, Fedora 36 or newer) with the AppImage, which has FFmpeg in it.
+- Exporting **GIF** and running **VMAF** need the `ffmpeg` command-line program. The AppImage has it in it, and the RPM installs it. Sound during playback needs `pw-cat` (package `pipewire-utils` on Fedora, `pipewire-bin` on Debian and Ubuntu; most desktops have it).
+- A graphics card that decodes video (NVIDIA with its driver, or one that supports VAAPI; in the AppImage VAAPI needs libva 2.21 or newer) is optional. Without one the app draws and decodes on the processor and starts with a 720p preview. Turn off **Preview ▾ → GPU decode** if videos fail to play.
 
 ---
 

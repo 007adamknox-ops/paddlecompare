@@ -438,7 +438,7 @@ impl Controller {
 /// Why the processor decodes the video although GPU decoding is on.
 fn gpu_note() -> &'static str {
     if crate::sys::lacks_nvidia_decoder() {
-        "The graphics card can't decode video yet, so the processor does it. Install xorg-x11-drv-nvidia-cuda-libs, or turn off GPU decoding in Settings."
+        "The graphics card can't decode video yet, so the processor does it. Install the part of the NVIDIA driver for it (on Fedora xorg-x11-drv-nvidia-cuda-libs), or turn off GPU decoding in Settings."
     } else {
         "The graphics card can't decode video here, so the processor does it. To hide this note, turn off GPU decoding in Settings."
     }

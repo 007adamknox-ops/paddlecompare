@@ -111,7 +111,29 @@ fn cards() -> Vec<(String, String)> {
 /// own decoder.
 #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
 pub fn vaapi_cards() -> Vec<PathBuf> {
-    for_vaapi(cards())
+    if has_vaapi() {
+        for_vaapi(cards())
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether the system's libraries for VAAPI are there, and new enough. The
+/// FFmpeg in the AppImage is made for any Linux and only looks for them when a
+/// card is opened. If one, or a function it uses, is missing then, it ends the
+/// program. `vaMapBuffer2` is the newest of them, from libva 2.21.
+#[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+fn has_vaapi() -> bool {
+    // SAFETY: valid C strings, and libraries that do nothing when loaded. They
+    // stay loaded for FFmpeg.
+    unsafe {
+        let load = |name: &std::ffi::CStr| libc::dlopen(name.as_ptr(), libc::RTLD_LAZY);
+        let video = load(c"libva.so.2");
+        !video.is_null()
+            && !load(c"libva-drm.so.2").is_null()
+            && !load(c"libdrm.so.2").is_null()
+            && !libc::dlsym(video, c"vaMapBuffer2".as_ptr()).is_null()
+    }
 }
 
 #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]

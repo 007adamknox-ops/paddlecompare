@@ -15,7 +15,7 @@ A multi-video motion comparison, non-destructive clip-sorting, sports performanc
 
 ## Target Environment \& Tech Stack
 
-- **OS:** Fedora Linux 45
+- **OS:** Fedora Linux 45 (RPM); other Linux from Ubuntu 22.04 on (AppImage); Windows (installer)
 - **Language:** Rust (2021/2024 edition, stable toolchain)
 - **GUI Framework:** `slint` (with `slint-build` in `build.rs`)
 - **File Dialogs:** `rfd` (native Linux XDG portal support)
@@ -36,10 +36,10 @@ paddlecompare/
 ├── Cargo.toml
 ├── build.rs
 ├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg; Windows CI: the same with FFmpeg, and a folder to try (artifact)
-├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive, and the Windows installer (Velopack's `vpk`; installed, updated and removed on the runner) → one GitHub release once all are there
-├── .github/actions/windows-ffmpeg/ # The pinned FFmpeg build both workflows use on Windows
+├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive, the AppImage (built in Ubuntu 22.04, run and updated on a plain runner) and the Windows installer (installed, updated and removed on the runner), both with Velopack's `vpk` → one GitHub release once all are there
+├── .github/actions/ffmpeg/       # The pinned FFmpeg build that comes with the Windows app and the AppImage
 ├── .cargo/config.toml            # Windows: the C runtime is linked in
-├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user; windows/: stage.sh (app + FFmpeg in one folder), installer.sh, try-installer.sh (CI only)
+├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user; windows/: stage.sh (app + FFmpeg in one folder), installer.sh, try-installer.sh (CI only); linux/: AppRun, appdir.sh (app + FFmpeg in one folder), appimage.sh, try-appimage.sh (CI only); THIRD-PARTY.txt goes with both
 ├── ui/
 │   ├── theme.slint               # Theme global: dark / light colours (video, theatre and pop-out stay dark)
 │   ├── main.slint                # Root window: toolbar, banners, the three workspaces, status bar, dialogs
@@ -69,7 +69,7 @@ paddlecompare/
     │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui,
     │                             #   leaderboard (filters), project_io (+ locate moved videos, "Open with" files),
     │                             #   end_to_end (tests: the real window without a screen, import to crash recovery, background jobs), by_keyboard (test: shared controls by keyboard)
-    ├── updates.rs                # New versions: Velopack for copies from the installer (installing closes every running copy, so never with a second one open), the newest GitHub release for the rest
+    ├── updates.rs                # New versions: Velopack for copies from the installer and AppImages (installing closes every running copy, so never with a second one open; an AppImage's updates wait in the user's cache folder, not in /var/tmp), the newest GitHub release for the rest
     ├── engine.rs                 # Coalescing background render worker (editor frame / compare composite, idle prefetch)
     ├── render.rs                 # Composite spec (overlay / side-by-side / top-bottom / grid / pairs, ghosts) → decoded, stabilised, blended frame
     ├── solid.rs                  # "Solid boats": learns a clip's river (median of 25 frames + how restless each spot is), finds the boat in a frame as a mask
