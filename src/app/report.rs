@@ -14,6 +14,7 @@ use super::jobs::Job;
 use crate::export::pdf::{A4, Image, Page, save_document, text_width};
 use crate::model::kinematics::{RunSummary, summarize_with};
 use crate::model::{ClipCut, Project};
+use crate::overlay::layer_color;
 use crate::{AppWindow, CompareBridge};
 
 const INK: [u8; 3] = [20, 22, 28];
@@ -33,9 +34,11 @@ struct Run<'a> {
     color: [u8; 3],
 }
 
-/// Runs to report: the comparison layers (in layer colours), or every clip.
+/// Runs to report, fastest first: the comparison layers (in layer colours),
+/// or every clip, in the colours the leaderboard gives them.
 fn runs(p: &Project) -> Vec<Run<'_>> {
     let clips: Vec<(&ClipCut, [u8; 3])> = if p.comparison.is_empty() {
+        // Coloured once they are in order.
         p.clips.iter().map(|c| (c, ACCENT)).collect()
     } else {
         p.comparison
@@ -44,7 +47,7 @@ fn runs(p: &Project) -> Vec<Run<'_>> {
             .filter_map(|(i, l)| Some((p.clip(l.clip_id)?, p.layer_rgb(i))))
             .collect()
     };
-    clips
+    let mut runs: Vec<Run> = clips
         .into_iter()
         .filter_map(|(clip, color)| {
             let src = p.clip_source(clip)?;
@@ -56,7 +59,17 @@ fn runs(p: &Project) -> Vec<Run<'_>> {
                 color,
             })
         })
-        .collect()
+        .collect();
+    runs.sort_by(|a, b| {
+        let key = |r: &Run| r.summary.total_time.unwrap_or(f64::INFINITY);
+        key(a).total_cmp(&key(b))
+    });
+    if p.comparison.is_empty() {
+        for (i, r) in runs.iter_mut().enumerate() {
+            r.color = layer_color(i);
+        }
+    }
+    runs
 }
 
 fn who(c: &ClipCut) -> &str {
@@ -365,11 +378,7 @@ pub fn build(
         y -= ih + 16.0;
     }
 
-    let mut runs = runs(p);
-    runs.sort_by(|a, b| {
-        let key = |r: &Run| r.summary.total_time.unwrap_or(f64::INFINITY);
-        key(a).total_cmp(&key(b))
-    });
+    let runs = runs(p);
 
     // Results table.
     page.text(MARGIN, y, 11.0, true, INK, "Results");
@@ -700,6 +709,16 @@ mod tests {
         let pages = build(&p, "Demo", Some(frame), "2026-12-08");
         // Splits and strokes give the analysis page.
         assert_eq!(pages.len(), 2);
+        // Layers keep their colours, whatever the order of the times.
+        for r in runs(&p) {
+            let layer = p.comparison.iter().position(|l| l.clip_id == r.clip.id);
+            assert_eq!(r.color, layer_color(layer.expect("layer")));
+        }
+        // Without a comparison every run still has a colour of its own.
+        p.comparison.clear();
+        let colors: Vec<_> = runs(&p).iter().map(|r| r.color).collect();
+        assert_eq!(colors, [layer_color(0), layer_color(1), layer_color(2)]);
+
         let bytes = crate::export::pdf::document_bytes(&pages);
         assert!(bytes.starts_with(b"%PDF-1.4"));
         assert!(String::from_utf8_lossy(&bytes).contains("/Count 2"));

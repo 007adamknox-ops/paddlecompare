@@ -9,7 +9,7 @@ Every clip in the project as one row, with its run details, split times, penalti
 | # | Control | What it does |
 |---|---|---|
 | 1 | Summary line | How many runs there are, how many are timed, and what is missing for the rest. A run is **timed** once it has Start and Finish gate crossings. Speeds need a bow & stern track and a calibration, or distances between split gates. |
-| 2 | **Export CSV…** | Saves the table as a CSV file, with one column per split gate, that Excel, LibreOffice Calc and Google Sheets open. Only the rows shown by the filters are exported. |
+| 2 | **Export CSV…** | Saves the table as a CSV file, with one column per split gate, that Excel, LibreOffice Calc and Google Sheets open. Only the rows shown by the filters are exported. A name that starts with `=`, `+`, `-` or `@` gets an apostrophe in front, so the spreadsheet does not take it for a formula. |
 | 3 | Group filter | Only runs in one clip group (groups are made in Overlay & Compare). |
 | 4 | Discipline filter | Only Slalom, Wildwater Sprint or Wildwater Classic runs. |
 | 5 | Class filter | Only K1, C1, Kayak Cross or Other. |

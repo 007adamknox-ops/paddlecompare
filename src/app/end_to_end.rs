@@ -103,6 +103,9 @@ fn run_apart(name: &str, prepare: impl FnOnce(&Path) -> bool) {
         .env("CUDA_VISIBLE_DEVICES", "")
         .env("LIBVA_DRIVERS_PATH", dir.join("bin"))
         .env("LIBVA_DRIVER_NAME", "none")
+        // No file dialogs on the screen: without the desktop's own, the app
+        // runs `zenity`, and a test can have a stand-in for that.
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere")
         .output()
         .expect("start");
     let text = format!(
@@ -176,6 +179,30 @@ fn closing_the_window_ends_the_app_with_the_viewer_open() {
     run_apart("closing", |_| true);
 }
 
+#[test]
+fn nothing_unsaved_is_lost_unasked() {
+    run_apart("keeping", |dir| {
+        video(&dir.join("a.mp4"), "320x180", 25, 4, 440)
+    });
+}
+
+/// The sound output goes away while a video plays, as when headphones are
+/// unplugged. This stand-in lasts for some three seconds of sound, and once
+/// there is a file `broken` for none.
+#[test]
+fn the_sound_comes_back_after_its_output_went_away() {
+    run_apart("unplugging", |dir| {
+        program(
+            &dir.join("bin/pw-cat"),
+            &format!(
+                "cd '{}'\ntest -e broken && exit 1\nexec head -c 1200000 > sound-$$.raw",
+                dir.display()
+            ),
+        );
+        video(&dir.join("a.mp4"), "320x180", 25, 2, 440)
+    });
+}
+
 /// The installer's own program is a stand-in that writes down what it is told.
 #[test]
 fn an_update_never_closes_work_unasked() {
@@ -190,6 +217,32 @@ fn an_update_never_closes_work_unasked() {
         );
         true
     });
+}
+
+/// The file dialog is a stand-in that waits for the test's `answer`.
+#[test]
+fn a_project_is_saved_under_its_own_name() {
+    run_apart("saving", |dir| {
+        program(
+            &dir.join("bin/zenity"),
+            &format!(
+                "cd '{}'\ntouch asked\nwhile [ ! -f answer ]; do sleep 0.05; done\ncat answer\nrm answer asked",
+                dir.display()
+            ),
+        );
+        video(&dir.join("run.mp4"), "320x180", 25, 4, 440)
+            && video(&dir.join("shorter.mp4"), "320x180", 25, 2, 440)
+    });
+}
+
+#[test]
+fn open_lists_keep_the_keyboard() {
+    run_apart("lists", |_| true);
+}
+
+#[test]
+fn the_clip_editor_fits_in_the_smallest_window() {
+    run_apart("small_window", |_| true);
 }
 
 struct App {
@@ -241,6 +294,17 @@ impl App {
 
     fn status(&self) -> String {
         self.ui.global::<AppBridge>().get_status().into()
+    }
+
+    fn title(&self) -> String {
+        self.ui.global::<AppBridge>().get_project_name().into()
+    }
+
+    fn key(&self, key: impl Into<slint::SharedString>) {
+        let text = key.into();
+        let window = self.ui.window();
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
     }
 
     /// Opens a workspace. Without a screen Slint does not notice the change
@@ -328,9 +392,413 @@ fn jobs() {
 }
 
 #[test]
+#[ignore = "run by the_sound_comes_back_after_its_output_went_away"]
+fn unplugging() {
+    play(|dir| async move {
+        let app = start();
+        let (e, a) = (
+            app.ui.global::<EditorBridge>(),
+            app.ui.global::<AppBridge>(),
+        );
+        app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+        let video = vec![dir.join("a.mp4")];
+        app.c.spawn(move |c| c.import_paths(video));
+        until("import", || app.project().sources.len() == 1).await;
+        let outputs = || {
+            fs::read_dir(&dir)
+                .expect("dir")
+                .flatten()
+                .filter(|f| f.file_name().to_string_lossy().starts_with("sound-"))
+                .count()
+        };
+        e.set_loop_enabled(true);
+        e.invoke_toggle_play();
+        until("sound", || outputs() == 1).await;
+        until("sound on another output", || outputs() == 2).await;
+        assert!(e.get_playing() && a.get_sound_on() && a.get_error().is_empty());
+        assert!(heard(&dir));
+        // An output that never works is not tried for ever, and it is said.
+        fs::write(dir.join("broken"), "").expect("write");
+        until("the end of trying", || !a.get_sound_on()).await;
+        assert!(
+            a.get_error().contains("keeps stopping"),
+            "{}",
+            a.get_error()
+        );
+        assert!(e.get_playing(), "the picture goes on");
+        assert_eq!(outputs(), 2);
+        e.invoke_toggle_play();
+    });
+}
+
+#[test]
+#[ignore = "run by nothing_unsaved_is_lost_unasked"]
+fn keeping() {
+    play(|dir| async move { keeping_script(&dir).await });
+}
+
+async fn keeping_script(dir: &Path) {
+    let clips = |p: &Project| {
+        p.clips
+            .iter()
+            .map(|c| (c.name.clone(), c.in_frame, c.out_frame))
+            .collect::<Vec<_>>()
+    };
+    let clip = |name: &str, from, to| (name.to_owned(), from, to);
+    let kept = || {
+        let dir = crate::dirs::data().expect("folder");
+        let text = fs::read_to_string(dir.join("recovery.json")).ok()?;
+        let recovery: serde_json::Value = serde_json::from_str(&text).expect("json");
+        Some(
+            recovery["project"]["clips"]
+                .as_array()
+                .expect("clips")
+                .len(),
+        )
+    };
+    let file = dir.join("day.json");
+    let app = start();
+    let (e, a) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<AppBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let video = vec![dir.join("a.mp4")];
+    app.c.spawn(move |c| c.import_paths(video));
+    until("import", || app.project().sources.len() == 1).await;
+    app.cut(0, "Base", [0, 5, 40]);
+    app.c.state.borrow_mut().path = Some(file.clone());
+    assert!(Rc::clone(&app.c).save_project(false).await);
+    let there = || clips(&Project::load(&file).expect("load"));
+
+    // A name alone is no work, but any mark on a new clip is.
+    e.invoke_select_source(0);
+    e.set_paddler("Ann".into());
+    e.invoke_run_edited();
+    assert!(!app.c.has_unsaved_work() && !app.c.autosave());
+    e.invoke_jump_to(20);
+    e.invoke_toggle_stroke();
+    assert!(app.c.has_unsaved_work());
+    assert!(app.c.autosave());
+    assert_eq!(
+        kept(),
+        Some(2),
+        "the clip being cut is in the recovery file"
+    );
+    assert_eq!(
+        app.project().clips.len(),
+        1,
+        "but not saved behind one's back"
+    );
+    app.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(a.get_unsaved_prompt().contains("clip you are cutting"));
+    assert!(app.ui.window().is_visible());
+    a.invoke_unsaved_cancel();
+    // Started afresh, there is nothing left to keep.
+    e.invoke_new_clip();
+    assert!(!app.c.autosave() && kept().is_none());
+
+    // "Save" keeps the clip, up to the end of the video where Out is missing.
+    e.set_paddler("Ann".into());
+    e.invoke_run_edited();
+    e.invoke_jump_to(20);
+    e.invoke_set_in();
+    assert!(Rc::clone(&app.c).save_project(false).await);
+    assert!(
+        app.status().contains("without the clip"),
+        "{}",
+        app.status()
+    );
+    assert_eq!(there().len(), 1);
+    a.invoke_new_project();
+    assert!(!a.get_unsaved_prompt().is_empty());
+    a.invoke_unsaved_save();
+    until("a new project", || app.project().sources.is_empty()).await;
+    assert_eq!(there(), [clip("Base", 0, 40), clip("Ann - Run", 20, 99)]);
+
+    // "Don't save", but then the other project cannot be opened.
+    app.c.open_path(file.clone());
+    until("open", || app.project().clips.len() == 2).await;
+    app.cut(0, "An hour of work", [7, 8, 30]);
+    assert!(app.c.autosave());
+    let broken = dir.join("broken.json");
+    fs::write(&broken, "{").expect("write");
+    let open = |path: &Path| super::open_files(vec![path.to_path_buf()]);
+    let asked = || !a.get_unsaved_prompt().is_empty();
+    open(&broken);
+    until("question", asked).await;
+    a.invoke_unsaved_discard();
+    until("refusal", || !a.get_error().is_empty()).await;
+    assert_eq!(app.project().clips.len(), 3);
+    assert_eq!(kept(), Some(3), "the recovery file went too early");
+    app.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(asked(), "closed without a question");
+    a.invoke_unsaved_cancel();
+    // An answer counts for the work as it was, not for what is done later.
+    open(&file);
+    until("question", asked).await;
+    a.invoke_unsaved_discard();
+    app.cut(0, "Meanwhile", [7, 8, 30]);
+    until("another question", asked).await;
+    assert_eq!(app.project().clips.len(), 4);
+    a.invoke_unsaved_discard();
+    until("open again", || app.project().clips.len() == 2).await;
+    assert!(!asked() && kept().is_none());
+
+    // Tracking, which goes on changing the project, does not bring the
+    // question back.
+    e.invoke_select_clip(0);
+    app.c.edit_draft(|ed| {
+        ed.draft.hull_keys = vec![HullKeyFrame::manual(
+            0,
+            Pt::new(0.45, 0.5),
+            Pt::new(0.3, 0.5),
+        )]
+    });
+    e.invoke_jump_to(0);
+    e.invoke_auto_track();
+    assert!(e.get_tracking());
+    open(&file);
+    until("question", asked).await;
+    a.invoke_unsaved_discard();
+    let tracked = || !app.project().clips[0].hull_keys.is_empty();
+    until("open while tracking", || !tracked() || asked()).await;
+    assert!(!asked() && !tracked());
+
+    // The file was changed elsewhere: another window, or a folder in step
+    // with another computer.
+    let mut other = Project::load(&file).expect("load");
+    other.clips[0].name = "From the other window".into();
+    other.save(&file).expect("save");
+    app.cut(0, "From this window", [7, 8, 30]);
+    let theirs = there();
+    let replace = || !a.get_confirm_text().is_empty();
+    a.invoke_save_project();
+    until("the warning", replace).await;
+    assert!(a.get_confirm_title().contains("day.json"));
+    a.invoke_confirm_no();
+    until("answer", || app.status() == "Not saved").await;
+    assert_eq!(there(), theirs);
+    assert!(app.c.state.borrow().dirty);
+    a.invoke_save_project();
+    until("the warning again", replace).await;
+    a.invoke_confirm_yes();
+    until("saved", || !app.c.state.borrow().dirty).await;
+    assert_eq!(there(), clips(&app.project()));
+    // Its own saves are no news, nor is a file that is gone.
+    for gone in [false, true] {
+        if gone {
+            fs::remove_file(&file).expect("remove");
+        }
+        app.c.mark_dirty();
+        a.invoke_save_project();
+        until("saved again", || !app.c.state.borrow().dirty || replace()).await;
+        assert!(!replace());
+    }
+
+    // Given up on closing, nothing is offered at the next start.
+    app.cut(0, "Not wanted", [7, 8, 30]);
+    assert!(app.c.autosave());
+    assert!(!super::may_quit() && asked());
+    app.c.leave();
+    app.c.shutdown();
+    assert!(kept().is_none());
+}
+
+#[test]
 #[ignore = "run by an_update_never_closes_work_unasked"]
 fn updating() {
     play(|dir| async move { updating_script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by a_project_is_saved_under_its_own_name"]
+fn saving() {
+    play(|dir| async move { saving_script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by open_lists_keep_the_keyboard"]
+fn lists() {
+    play(|_| async move { lists_script().await });
+}
+
+#[test]
+#[ignore = "run by the_clip_editor_fits_in_the_smallest_window"]
+fn small_window() {
+    play(|_| async move { small_window_script().await });
+}
+
+async fn saving_script(dir: &Path) {
+    let app = start();
+    let (e, a) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<AppBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    // The save dialog is open once the stand-in has asked.
+    let asked = async || until("the dialog", || dir.join("asked").exists()).await;
+    let answer = |name: &str| {
+        fs::write(dir.join("part"), dir.join(name).display().to_string()).expect("answer");
+        fs::rename(dir.join("part"), dir.join("answer")).expect("answer");
+    };
+    let (first, second) = (dir.join("first.json"), dir.join("second.json"));
+    Project::new().save(&second).expect("save");
+    let path = || app.c.state.borrow().path.clone();
+
+    let run = vec![dir.join("run.mp4")];
+    app.c.spawn(move |c| c.import_paths(run));
+    until("import", || app.project().sources.len() == 1).await;
+    app.cut(0, "Run", [0, 10, 90]);
+    assert_eq!(app.title(), "Untitled •");
+    a.invoke_save_project();
+    asked().await;
+    answer("first.json");
+    until("save", || path().as_ref() == Some(&first)).await;
+    assert_eq!(app.title(), "first");
+
+    // Looking at a clip changes nothing; a penalty does, and the title says so.
+    e.invoke_select_clip(0);
+    e.invoke_open_copy();
+    assert_eq!(app.title(), "first");
+    e.invoke_add_gate_penalty(3, 2);
+    assert!(app.c.state.borrow().dirty);
+    assert_eq!(app.title(), "first •");
+
+    // An error about saving goes once a save works, or another project opens.
+    let gone = dir.join("no such folder/first.json");
+    let failed_save = async || {
+        app.c.state.borrow_mut().path = Some(gone.clone());
+        a.invoke_save_project();
+        until("failed save", || a.get_error().contains("Could not save")).await;
+        app.c.state.borrow_mut().path = Some(first.clone());
+    };
+    failed_save().await;
+    a.invoke_save_project();
+    until("save again", || app.title() == "first").await;
+    assert_eq!(a.get_error(), "");
+    failed_save().await;
+    app.c.open_path(second.clone());
+    until("open", || app.title() == "second").await;
+    assert_eq!(a.get_error(), "");
+    // One about something else stays.
+    app.c.set_error("The video could not be exported");
+    app.c.open_path(first.clone());
+    until("open the first", || app.title() == "first").await;
+    a.invoke_save_project();
+    until("save the first", || app.status().contains("Saved")).await;
+    assert!(a.get_error().contains("exported"));
+    a.invoke_dismiss_error();
+
+    // Another project is opened while the save dialog is still on screen: the
+    // name chosen there was not meant for it.
+    a.invoke_save_project_as();
+    asked().await;
+    app.c.open_path(second.clone());
+    until("open meanwhile", || app.title() == "second").await;
+    answer("copy of first.json");
+    until("an answer", || !a.get_error().is_empty()).await;
+    assert!(
+        a.get_error().contains("copy of first.json"),
+        "{}",
+        a.get_error()
+    );
+    assert!(!dir.join("copy of first.json").exists());
+    assert_eq!((app.title().as_str(), path()), ("second", Some(second)));
+
+    // A shorter video took the place of the one the clip was cut from.
+    fs::rename(dir.join("shorter.mp4"), dir.join("run.mp4")).expect("replace");
+    app.c.open_path(first);
+    until("open with a shorter video", || {
+        app.title().starts_with("first")
+    })
+    .await;
+    let p = app.project();
+    assert_eq!((p.sources[0].total_frames, p.clips[0].out_frame), (50, 49));
+    assert!(
+        a.get_notice().contains("1 clip is shorter") && a.get_notice_can_save(),
+        "{}",
+        a.get_notice()
+    );
+    assert_eq!(app.title(), "first •");
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
+async fn lists_script() {
+    use slint::platform::Key;
+    let app = start();
+    let (e, k) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+    );
+    let window = app.ui.window();
+    window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let find = |label: &str| {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, label)
+            .next()
+            .unwrap_or_else(|| panic!("no control called {label}"))
+    };
+
+    // The arrow keys go through an open list, and Esc closes it.
+    let shown = |label: &str| find(label).accessible_expanded() == Some(true);
+    let speed = k.get_speed_index();
+    for (tab, page, list) in [
+        (1, 0, "Playback speed"),
+        (1, 0, "Clip group"),
+        (1, 2, "Metric on the timeline"),
+        (0, 1, "Save new marks to"),
+    ] {
+        app.show_tab(tab);
+        k.set_side_tab(page);
+        e.set_side_tab(page);
+        wait(20).await;
+        find(list).invoke_accessible_expand_action();
+        wait(20).await;
+        assert!(shown(list), "{list}");
+        for _ in 0..2 {
+            app.key(Key::UpArrow);
+            wait(20).await;
+            assert!(shown(list), "{list} lost the keyboard");
+        }
+        app.key(Key::Escape);
+        wait(20).await;
+        assert!(!shown(list), "{list} stays open");
+    }
+    assert_eq!(k.get_speed_index(), speed - 2);
+    // The keys of the view still work afterwards.
+    app.show_tab(1);
+    wait(20).await;
+    find("Playback speed").invoke_accessible_expand_action();
+    wait(20).await;
+    app.key(Key::Escape);
+    wait(20).await;
+    app.key("b");
+    assert!(k.get_loop_enabled());
+    app.key("b");
+    app.ui.hide().expect("hide");
+}
+
+async fn small_window_script() {
+    let app = start();
+    let e = app.ui.global::<EditorBridge>();
+    // 1200 px is the narrowest the window goes.
+    let window = app.ui.window();
+    window.set_size(slint::LogicalSize::new(1200.0, 700.0));
+    // Shown beside the buttons under the video, which take the most room.
+    e.set_shuttle_label("◀ 16×".into());
+    for page in 0..4 {
+        e.set_side_tab(page);
+        wait(20).await;
+        // The last tab ends where the panel does, 8 px before the window's edge.
+        let tab = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, "Zoom")
+            .find(|t| t.accessible_role() == Some(AccessibleRole::Tab))
+            .expect("tab");
+        let end = tab.absolute_position().x + tab.size().width;
+        assert!((end - 1192.0).abs() < 1.0, "page {page} ends at {end}");
+    }
+    app.ui.hide().expect("hide");
 }
 
 async fn updating_script(dir: &Path) {
@@ -343,6 +811,18 @@ async fn updating_script(dir: &Path) {
     assert_eq!(a.get_update_stage(), 3);
     a.invoke_update_later();
     assert_eq!(a.get_update_stage(), 0);
+
+    // A download that gets stuck can be cancelled, and tried again later.
+    app.c.offer_update(crate::updates::tests::stuck(dir));
+    a.invoke_update_download();
+    let job = a.get_jobs().row_data(0).expect("job");
+    assert!(job.can_cancel && a.get_update_stage() == 0);
+    wait(300).await;
+    assert_eq!(a.get_jobs().row_count(), 1);
+    a.invoke_cancel_job(job.id);
+    until("the banner again", || a.get_update_stage() == 1).await;
+    assert_eq!(a.get_jobs().row_count(), 0);
+    assert!(a.get_error().is_empty() && app.status() == "Download cancelled");
 
     app.c
         .offer_update(crate::updates::tests::offered(dir, "0.2.0"));
@@ -378,6 +858,11 @@ async fn updating_script(dir: &Path) {
     assert!(a.get_error().contains("second time"));
     wait(300).await;
     assert!(told().is_none());
+    assert!(
+        app.c.has_unsaved_work(),
+        "given up although it did not close"
+    );
+    app.c.state.borrow_mut().dirty = false;
     drop(other);
 
     // Saved and alone: closes, and the project opens again afterwards.
@@ -576,7 +1061,7 @@ async fn jobs_script(dir: &Path) {
         ed.draft.hull_keys = vec![HullKeyFrame::manual(there, on_boat.bow, on_boat.bow)]
     });
     e.invoke_open_calib_wizard();
-    e.invoke_calib_from_boat();
+    e.invoke_calib_from_boat(false);
     assert!(app.status().contains("same spot"), "{}", app.status());
     app.c.edit_draft(|ed| ed.draft.hull_keys.clear());
     e.invoke_select_clip(row("Second"));
@@ -585,9 +1070,16 @@ async fn jobs_script(dir: &Path) {
     mark();
     assert!(e.get_calib_status().contains("Not calibrated"));
     e.invoke_open_calib_wizard();
-    e.invoke_calib_from_boat();
+    e.invoke_calib_from_boat(false);
     assert!(
         e.get_calib_status().contains("3.50 m"),
+        "{}",
+        e.get_calib_status()
+    );
+    e.invoke_open_calib_wizard();
+    e.invoke_calib_from_boat(true);
+    assert!(
+        e.get_calib_status().contains("every frame"),
         "{}",
         e.get_calib_status()
     );
@@ -1052,6 +1544,13 @@ async fn script(dir: &Path) {
     );
     app.c.shutdown();
     app.ui.hide().expect("hide");
+
+    // Uninstalling on Windows takes the previews along, and nothing else.
+    let previews = crate::dirs::cache().expect("folder");
+    assert!(previews.join("proxies").read_dir().expect("dir").count() > 0);
+    crate::video::proxy_cache::remove_all();
+    assert!(!previews.exists());
+    assert!(crate::dirs::data().expect("folder").exists());
 }
 
 /// Whether the stand-in player was given sound that is not silence.

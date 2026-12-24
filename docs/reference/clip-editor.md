@@ -108,7 +108,7 @@ Points, lines, gates and river features belong to a **camera setup**: either the
 | 25 | Tracking buttons | Shown while the tool is selected. See [below](#bow--stern-tool-options). |
 | 26 | **📏 Calibrate speed…** | A two-step wizard that sets the distance scale so speeds are in m/s and km/h. See [tutorial 4](../tutorials/04-track-boat-speed-pitch.md). |
 | 27 | **↔ 2-pt scale [7]** · **▱ Water plane [8]** · **— Waterline [9]** | The calibration tools themselves. *2-pt scale*: type the distance in metres, then drag between two marks that far apart. *Water plane*: type width × length, then click the four corners of a measured rectangle on the water (near-left, near-right, far-right, far-left); this corrects for perspective. *Waterline*: drag along a level line on the water so hull pitch is measured against it. Each tool shows a **Clear** button for what it sets. |
-| 28 | Status lines | Under the track: number of keys, frame range and pitch on this frame. Under the references: the current calibration (for example *2-point: 3.50 m · 84.8 px/m*). |
+| 28 | Status lines | Under the track: number of keys, frame range and pitch on this frame. Under the references: the current calibration (for example *2-point: 3.50 m · 84.8 px/m*, or *The boat, 3.50 m long, measured in every frame*). |
 
 ### Zoom page
 
@@ -128,7 +128,7 @@ When the **Bow & Stern** tool is selected, these appear under it:
 | **After stern, step N frames** | How far the playhead moves after each bow + stern pair. Also the spacing of auto-tracked keys. |
 | **Delete key here** · **Clear track** | Remove the key on this frame, or the clip's whole track. |
 | **◻ Clean view** | Hide other frames' points and the track line while you place points. |
-| **▶ Auto-track boat from here** | Follows the boat forwards from this frame, adding bow & stern keys. Shows progress; click again to stop. If it loses the boat, for example behind a rock, it stops and marks the points since it last fitted well to check. Once most of the boat is out of the picture, it stops too. |
+| **▶ Auto-track boat from here** | Follows the boat forwards from this frame, adding bow & stern keys. Shows progress; click again to stop. If it loses the boat, for example behind a rock, it stops and marks the points since it last fitted well to check. If a splash hides the boat for a moment, it goes on and marks the points after that to check. Works best with a camera that stands still. Once most of the boat is out of the picture, it stops too. |
 | **◀ Track back** | Follows the boat backwards from the key at or after this frame. |
 | **↻ Re-track to next key** | Tracks again from the key before this frame to the next key, replacing the keys in between. Use it after fixing a bad key. |
 | **◀ To check** · **▶ To check** · **✓ It's right** | Shown when auto-tracking was unsure about some points (amber and red on the timeline). Go to the previous (`Shift+N`) or next (`N`) one, then either click the bow and stern again, or **It's right** to keep it and go on to the next. |
@@ -141,7 +141,7 @@ The bow may leave the picture: the video area gets a border while this tool is a
 
 ![Calibration wizard, step 1](../images/calibrate-wizard-1.png) ![Calibration wizard, step 2](../images/calibrate-wizard-2.png)
 
-Step 1 asks what to measure with: **the boat** (quickest, the boat on this frame is the ruler), **two marks a known distance apart**, or **a rectangle on the water** (most accurate). Step 2 asks for the length, distance or rectangle size and tells you what to click.
+Step 1 asks what to measure with: **the boat** (quickest: the boat is the ruler, in every frame or as it is on this one), **two marks a known distance apart**, or **a rectangle on the water** (most accurate). Step 2 asks for the length, distance or rectangle size and tells you what to click.
 
 ## Keyboard shortcuts in this tab
 

@@ -228,10 +228,11 @@ impl Controller {
         let (w, h) = source.map_or((1920.0, 1080.0), |s| {
             (f64::from(s.width), f64::from(s.height))
         });
-        let calib = setup.calibration.map_or_else(
-            || "Not calibrated (speed needs calibration)".to_owned(),
-            |c| c.describe(w, h),
-        );
+        let calib = match (setup.boat_ruler_m, setup.calibration) {
+            (Some(m), _) => format!("The boat, {m:.2} m long, measured in every frame"),
+            (None, Some(c)) => c.describe(w, h),
+            (None, None) => "Not calibrated (speed needs calibration)".to_owned(),
+        };
         let keys = &ed.draft.hull_keys;
         let doubtful = keys.iter().filter(|k| k.is_doubtful()).count();
         let doubtful_here = keys.iter().any(|k| k.frame == ed.frame && k.is_doubtful());

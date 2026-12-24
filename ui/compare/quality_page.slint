@@ -31,7 +31,8 @@ export component QualityPage inherits ComparePage {
                     preferred-width: 0px;
                     model: ["Sparkline: PSNR", "Sparkline: SSIM", "Sparkline: VMAF"];
                     current-index <=> CompareBridge.metric-kind;
-                    selected => { CompareBridge.metric-kind-changed(); root.refocus(); }
+                    // Keeps the keyboard, for choosing with the arrow keys.
+                    selected => { CompareBridge.metric-kind-changed(); }
                 }
             }
             HorizontalLayout {

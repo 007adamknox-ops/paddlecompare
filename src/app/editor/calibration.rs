@@ -18,8 +18,9 @@ impl Controller {
     }
 
     /// Uses the tracked boat on this frame as the ruler: bow to stern is the
-    /// boat's length.
-    pub(super) fn calib_from_boat(&self) {
+    /// boat's length. With `every_frame`, speeds are measured with the boat as
+    /// it looks in each frame instead, so it may come nearer or go away.
+    pub(super) fn calib_from_boat(&self, every_frame: bool) {
         let meters = self.ui.upgrade().and_then(|ui| {
             crate::app::tools::parse_opt_m(&ui.global::<EditorBridge>().get_calib_boat_m())
         });
@@ -53,11 +54,20 @@ impl Controller {
             self.set_status("The bow and stern are at the same spot on this frame: pick a frame where the boat is marked right, or click them again");
             return;
         }
-        self.edit_setup(|s| s.calibration = Some(calibration));
+        self.edit_setup(|s| {
+            s.calibrate(Some(calibration));
+            s.boat_ruler_m = every_frame.then_some(meters);
+        });
         self.refresh_editor();
         self.with_ui(|ui| ui.global::<EditorBridge>().set_calib_wizard(0));
-        self.set_status(format!(
-            "Calibrated: the boat here is {meters:.2} m long. Most accurate when the boat is side-on to the camera; the water-plane method corrects for perspective"
-        ));
+        self.set_status(if every_frame {
+            format!(
+                "Calibrated: the boat is {meters:.2} m long, and measures its own speed in every frame. Right for a boat that goes where it points, not for one that drifts sideways or spins"
+            )
+        } else {
+            format!(
+                "Calibrated: the boat here is {meters:.2} m long. Only right while the boat is as far away as here, and side-on to the camera"
+            )
+        });
     }
 }

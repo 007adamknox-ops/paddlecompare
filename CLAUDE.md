@@ -61,20 +61,20 @@ paddlecompare/
 └── src/
     ├── main.rs                   # App bootstrap: allocator and worker threads, backend init, saved settings, render engine, controller install/shutdown
     ├── dirs.rs                   # The app's settings, data and cache folders on each system (renamed once from rust_video_comp)
-    ├── sys.rs                    # The computer: GPU detection, memory, low-priority background threads, returning freed frames, running ffmpeg; sys/linux.rs, sys/windows.rs, sys/macos.rs hold the same functions per system (macos: also Quit from the menu or Dock, and files opened in the Finder)
+    ├── sys.rs                    # The computer: GPU detection, memory, low-priority background threads, returning freed frames, running ffmpeg, writing a file so that a power cut cannot lose it; sys/linux.rs, sys/windows.rs, sys/macos.rs hold the same functions per system (macos: also Quit from the menu or Dock, and files opened in the Finder)
     ├── app/                      # UI-thread controllers (`on!` connects bridge callbacks): editor/ (view, clips, playback, triggers, calibration), tools, handles (drag existing points),
     │                             #   compare/ (frame building, playback, layers, graph, tele, groups, metrics, encode: frame types/VMAF/worst frames),
     │                             #   clock (real-time playback), jobs (status-bar jobs with cancel, error bar, confirm dialog), view (theatre/pop-out),
     │                             #   history (undo/redo incl. settings), session (autosave, recovery per running copy, recent, per-project position), settings (saved preferences),
-    │                             #   setups (saved camera setups), unsaved ("Save changes?"), updates_ui (new version banner, "Check now"; installing asks what closing asks), telemetry_ui (GoPro GPS speed, find strokes), thumbs (+ filmstrip), sound_ui (sound during playback),
+    │                             #   setups (saved camera setups), unsaved ("Save changes?", also about a clip being cut), updates_ui (new version banner, "Check now"; installing asks what closing asks), telemetry_ui (GoPro GPS speed, find strokes), thumbs (+ filmstrip), sound_ui (sound during playback),
     │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui, fonts (adds ui/fonts/symbols.ttf),
     │                             #   leaderboard (filters), project_io (+ locate moved videos, "Open with" files),
-    │                             #   end_to_end (tests: the real window without a screen, import to crash recovery, background jobs), by_keyboard (test: shared controls by keyboard)
+    │                             #   end_to_end (tests: the real window without a screen, import to crash recovery, background jobs), by_keyboard (test: shared controls by keyboard), readable (test: contrast of small text)
     ├── updates.rs                # New versions: Velopack for copies from the installer and AppImages (installing closes every running copy, so never with a second one open; an AppImage's updates wait in the user's cache folder, not in /var/tmp), the newest GitHub release for the rest
     ├── engine.rs                 # Coalescing background render worker (editor frame / compare composite, idle prefetch)
     ├── render.rs                 # Composite spec (overlay / side-by-side / top-bottom / grid / pairs, ghosts) → decoded, stabilised, blended frame
     ├── solid.rs                  # "Solid boats": learns a clip's river (median of 25 frames + how restless each spot is), finds the boat in a frame as a mask
-    ├── tracking.rs               # Background whole-boat tracker (forwards/backwards, scored keys; bow may leave the frame) → hull keyframes, zoom-follow
+    ├── tracking.rs               # Background whole-boat tracker (forwards/backwards, scored keys; bow may leave the frame; uses solid.rs's river when the camera stands still) → hull keyframes, zoom-follow
     ├── sound.rs                  # Sound during playback: decoded ahead, kept in step with the picture; sent to pw-cat on Linux (sound/pipewire.rs), to the sound device through cpal elsewhere (sound/device.rs)
     ├── audiosync.rs              # Sync by sound: onset curves + best-lag match between two soundtracks
     ├── autosplit.rs              # Motion-activity scan that splits long footage into runs

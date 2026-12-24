@@ -26,6 +26,8 @@ Place a few keys like this along the run, or go straight to auto-tracking.
 
 The timeline shows every key: **white** = placed by hand, **green / amber / red** = added by the tracker, by how sure it was. Check the amber and red ones: press **N** to jump to the next one, then click the bow and stern again, or **✓ It's right** if the point is good.
 
+Tracking works best when the camera stands still on a tripod or a rock: the app then learns what the river looks like without the boat, and is not misled by the bank behind it. Start on a frame where the boat is not tiny. If a splash hides the boat for a moment, the tracker goes on, but marks the points after it to check, and says from which frame.
+
 **Fixing a bad stretch:** go to a frame where the tracker went wrong, place a correct bow and stern by hand, then click **↻ Re-track to next key**. Use **∼ Smooth** to even out jitter (keys you placed by hand stay put). With no tool selected you can also drag any existing bow or stern point to move it.
 
 **Seeing your points:** **◻ Clean view** hides other frames' points and the track line while you work. Point size, opacity and the border size are in [Settings](../reference/settings.md).
@@ -40,15 +42,20 @@ Pick one of the three methods:
 
 | Method | When to use it | What to do |
 |---|---|---|
-| **Use the boat (quickest)** | The boat is side-on to the camera somewhere in the run. | Go to that frame (bow and stern must be marked or tracked). Check the **Boat length** (filled in from the boat class: K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m) and click **Calibrate from this frame**. |
+| **Use the boat (quickest)** | You have not measured anything on the river. | Go to a frame that shows the whole boat (bow and stern must be marked or tracked). Check the **Boat length** (filled in from the boat class: K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m). Then choose one of the two ways below. |
 | **Two marks a known distance apart** | You have measured two gate poles or bank markers. | Type the **Distance m**, then drag on the video from one mark to the other. |
 | **Rectangle on the water (most accurate)** | You have measured a rectangle on the water, for example between four poles. Corrects for perspective, so speeds stay right across the picture. | Type **Width × length** in metres, then click the corners in this order: near-left, near-right, far-right, far-left. |
 
+**Use the boat** has two ways to measure:
+
+- **Measure with the boat in every frame**: for a boat that comes nearer, goes away or passes the camera. Each frame is measured with the boat as big as it is there, so speeds stay right near and far. The boat must go where it points; while it drifts sideways or spins, the speed is wrong.
+- **Measure with the boat as it is on this frame**: for a boat that crosses the picture side-on, always about as far away as on this frame. It may turn and drift.
+
 ![Calibration wizard step 2, using the boat](../images/calibrate-wizard-2.png)
 
-The result is shown under the tools, for example *2-point: 3.50 m · 84.8 px/m*. The calibration belongs to the camera spot, so every clip from that spot uses it.
+The result is shown under the tools, for example *2-point: 3.50 m · 84.8 px/m*. The calibration belongs to the camera spot, so every clip from that spot uses it. With **the boat in every frame**, that goes for the boat's length too: give a clip with a longer or shorter boat its own setup (**Save to** on the **Course** page).
 
-> **GoPro GPS.** Clips from original GoPro files with GPS can use GPS speed when there is no calibration.
+> **GoPro GPS.** Clips from original GoPro files with GPS can use GPS speed when there is no calibration. It is the speed of the camera, so the camera must be on the boat. The HERO12 has no GPS, and copies saved again by a phone or another program usually lose it.
 
 ## 4. Draw the waterline for pitch
 

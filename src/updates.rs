@@ -6,31 +6,53 @@
 //! make sure that this one has nothing to lose and that there is no other.
 
 use std::ffi::OsString;
-use std::sync::mpsc;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use velopack::bundle::Manifest;
 #[cfg(not(target_os = "linux"))]
 use velopack::locator::VelopackLocatorConfig;
-use velopack::sources::{GithubSource, NoneSource};
-use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
+use velopack::sources::{GithubSource, NoneSource, UpdateSource};
+use velopack::{
+    UpdateCheck, UpdateInfo, UpdateManager, VelopackApp, VelopackAsset, VelopackAssetFeed,
+};
 
 #[cfg(target_os = "linux")]
 use appimage::place;
 
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 
+/// How long to wait for an answer, or for the next piece of a download.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 /// A version newer than this one.
 pub struct Update {
     pub version: String,
     /// `None` where the app came from a package.
     package: Option<(UpdateManager, Box<UpdateInfo>)>,
+    /// Ends a running [`fetch`](Self::fetch).
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Update {
     /// Whether [`fetch`](Self::fetch) and [`install`](Self::install) work here.
     pub fn installs_itself(&self) -> bool {
         self.package.is_some()
+    }
+
+    /// Ends [`fetch`](Self::fetch) with an error, or lets the next one run.
+    pub fn set_cancelled(&self, on: bool) {
+        self.cancelled.store(on, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
     }
 
     /// Downloads the update and checks it against its checksum. `progress`
@@ -63,8 +85,132 @@ impl Update {
         Self {
             version: version.to_owned(),
             package: None,
+            cancelled: Arc::default(),
         }
     }
+}
+
+/// The releases, for Velopack. Its own way of fetching a file cannot be
+/// stopped and waits for ever on a connection that has died.
+struct Releases<L> {
+    /// Tells which files there are.
+    list: L,
+    /// Where the files of each release are, in a folder named by its tag.
+    files: String,
+    patience: Duration,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl<L: UpdateSource> UpdateSource for Releases<L> {
+    fn get_release_feed(
+        &self,
+        channel: &str,
+        app: &Manifest,
+        user: &str,
+    ) -> Result<VelopackAssetFeed, velopack::Error> {
+        self.list.get_release_feed(channel, app, user)
+    }
+
+    fn download_release_entry(
+        &self,
+        asset: &VelopackAsset,
+        to: &Path,
+        progress: Option<Sender<i16>>,
+    ) -> Result<(), velopack::Error> {
+        let url = format!("{}/v{}/{}", self.files, asset.Version, asset.FileName);
+        let mut told = 0;
+        self.download(&url, to, |done| {
+            let percent = (done * 100 / asset.Size.max(1)).min(100) as i16;
+            if percent > told
+                && let Some(progress) = &progress
+            {
+                told = percent;
+                let _ = progress.send(percent);
+            }
+        })
+        .map_err(velopack::Error::Other)
+    }
+}
+
+impl<L> Releases<L> {
+    /// `progress` hears how many bytes are there.
+    fn download(&self, url: &str, to: &Path, mut progress: impl FnMut(u64)) -> Result<(), String> {
+        // Nothing wakes a thread that waits for a dead connection, so that is
+        // left to one of its own. It ends once nobody listens to it.
+        let (tx, rx) = mpsc::sync_channel::<Result<Vec<u8>, String>>(4);
+        let (url, patience) = (url.to_owned(), self.patience);
+        let read = move || {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_connect(Some(patience))
+                .timeout_recv_response(Some(patience))
+                .build()
+                .into();
+            let mut body = match agent.get(&url).call() {
+                Ok(answer) => answer.into_body().into_reader(),
+                Err(e) => {
+                    let _ = tx.send(Err(e.to_string()));
+                    return;
+                }
+            };
+            loop {
+                let mut piece = vec![0; 64 << 10];
+                let read = match body.read(&mut piece) {
+                    Ok(0) => return,
+                    Ok(n) => {
+                        piece.truncate(n);
+                        Ok(piece)
+                    }
+                    Err(e) => Err(e.to_string()),
+                };
+                if tx.send(read).is_err() {
+                    return;
+                }
+            }
+        };
+        thread::Builder::new()
+            .name("update-download".into())
+            .spawn(read)
+            .map_err(|e| e.to_string())?;
+
+        let mut file = File::create(to).map_err(|e| e.to_string())?;
+        let (mut done, mut heard) = (0, Instant::now());
+        loop {
+            if self.cancelled.load(Ordering::Relaxed) {
+                return Err("cancelled".to_owned());
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(piece) => {
+                    let piece = piece?;
+                    file.write_all(&piece).map_err(|e| e.to_string())?;
+                    done += piece.len() as u64;
+                    heard = Instant::now();
+                    progress(done);
+                }
+                Err(RecvTimeoutError::Timeout) if heard.elapsed() > self.patience => {
+                    return Err(NO_ANSWER.to_owned());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+    }
+}
+
+const NO_ANSWER: &str = "nothing more came over the internet connection";
+
+/// What `work` returns, or an error if that takes longer than `limit`. The
+/// work itself is then left behind.
+fn in_time<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .name("updates-look".into())
+        .spawn(move || tx.send(work()))
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(limit)
+        .unwrap_or_else(|_| Err(NO_ANSWER.to_owned()))
 }
 
 const NOT_HERE: &str = "this copy was not put here by the installer";
@@ -136,6 +282,11 @@ pub fn at_start(others_running: impl FnOnce() -> bool) {
         // It would close other copies without asking.
         .set_auto_apply_on_startup(false)
         .on_restarted(|_| just_installed = true);
+    #[cfg(windows)]
+    {
+        // Gigabytes nobody would find. Settings and recovered work stay.
+        app = app.on_before_uninstall_fast_callback(|_| crate::video::proxy_cache::remove_all());
+    }
     if let Some(place) = place.clone() {
         app = app.set_locator(place);
     }
@@ -162,18 +313,26 @@ pub fn look() -> Result<Option<Update>, String> {
     let Some(place) = place() else {
         return newest_release();
     };
-    match UpdateManager::new(GithubSource::new(REPO, None, false), None, place) {
-        Ok(manager) => available(manager),
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let source = Releases {
+        list: GithubSource::new(REPO, None, false),
+        files: format!("{REPO}/releases/download"),
+        patience: PATIENCE,
+        cancelled: Arc::clone(&cancelled),
+    };
+    match UpdateManager::new(source, None, place) {
+        Ok(manager) => in_time(PATIENCE, move || available(manager, cancelled)),
         Err(velopack::Error::NotInstalled(_)) => newest_release(),
         Err(e) => Err(e.to_string()),
     }
 }
 
-fn available(manager: UpdateManager) -> Result<Option<Update>, String> {
+fn available(manager: UpdateManager, cancelled: Arc<AtomicBool>) -> Result<Option<Update>, String> {
     match manager.check_for_updates().map_err(|e| e.to_string())? {
         UpdateCheck::UpdateAvailable(info) => Ok(Some(Update {
             version: info.TargetFullRelease.Version.clone(),
             package: Some((manager, info)),
+            cancelled,
         })),
         UpdateCheck::NoUpdateAvailable | UpdateCheck::RemoteIsEmpty => Ok(None),
     }
@@ -200,6 +359,7 @@ fn newest_release() -> Result<Option<Update>, String> {
         newer(&text, env!("CARGO_PKG_VERSION")).map(|version| Update {
             version,
             package: None,
+            cancelled: Arc::default(),
         }),
     )
 }
@@ -244,6 +404,10 @@ pub mod tests {
 
     /// An installed 0.1.0 in `dir`, looking for updates in `dir/feed`.
     fn installed(dir: &Path) -> UpdateManager {
+        installed_with(dir, FileSource::new(dir.join("feed")))
+    }
+
+    fn installed_with(dir: &Path, source: impl UpdateSource + 'static) -> UpdateManager {
         let app = dir.join("app");
         fs::create_dir_all(app.join("packages")).expect("dir");
         if !app.join("Update").exists() {
@@ -266,7 +430,92 @@ pub mod tests {
             CurrentBinaryDir: app.clone(),
             IsPortable: false,
         };
-        UpdateManager::new(FileSource::new(dir.join("feed")), None, Some(locator)).expect("manager")
+        UpdateManager::new(source, None, Some(locator)).expect("manager")
+    }
+
+    /// A web server that answers every request with `sends`, says that there
+    /// are 11 bytes and then is silent. Hears which file was asked for.
+    fn server(sends: &'static str) -> (String, mpsc::Receiver<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("server");
+        let address = format!("http://{}", listener.local_addr().expect("address"));
+        let (tx, asked) = mpsc::channel();
+        thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut c in listener.incoming().flatten() {
+                let mut request = [0; 4096];
+                let n = c.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..n]).into_owned();
+                let file = request.split(' ').nth(1).unwrap_or_default().to_owned();
+                let _ = tx.send(file);
+                let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{sends}");
+                open.push(c);
+            }
+        });
+        (address, asked)
+    }
+
+    /// An update to 0.2.0 whose files come from the server at `files`.
+    fn from_server(dir: &Path, files: String, patience: Duration) -> Update {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        offer(dir, "0.2.0", "not taken from here");
+        let source = Releases {
+            list: FileSource::new(dir.join("feed")),
+            files,
+            patience,
+            cancelled: Arc::clone(&cancelled),
+        };
+        let manager = installed_with(dir, source);
+        available(manager, cancelled).expect("look").expect("news")
+    }
+
+    /// An update whose download stops half way without an end.
+    #[cfg(all(feature = "ffmpeg", target_os = "linux"))] // for `app::end_to_end`
+    pub fn stuck(dir: &Path) -> Update {
+        from_server(dir, server("the").0, PATIENCE)
+    }
+
+    #[test]
+    fn a_download_over_a_dead_connection_ends() {
+        let dir = std::env::temp_dir().join(format!("rvc-download-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let package = dir.join("app/packages/PaddleCompare-0.2.0-test-full.nupkg");
+        let long = Duration::from_secs(30);
+
+        let (address, _asked) = server("the");
+        let start = Instant::now();
+        let update = from_server(&dir, address.clone(), Duration::from_millis(300));
+        let why = update.fetch(|_| ()).expect_err("half a file");
+        assert!(why.contains("nothing more came"), "{why}");
+        assert!(!update.is_cancelled());
+
+        let update = from_server(&dir, address, long);
+        thread::scope(|s| {
+            let fetch = s.spawn(|| update.fetch(|_| ()));
+            thread::sleep(Duration::from_millis(300));
+            assert!(!fetch.is_finished());
+            update.set_cancelled(true);
+            assert!(fetch.join().expect("fetch").is_err());
+        });
+        assert!(!package.exists() && start.elapsed() < long / 2);
+
+        let (address, asked) = server("the new app");
+        let update = from_server(&dir, address, long);
+        let mut last = 0.0;
+        update.fetch(|p| last = p).expect("fetch");
+        assert_eq!(last, 1.0);
+        assert_eq!(fs::read_to_string(&package).expect("read"), "the new app");
+        assert_eq!(
+            asked.recv().expect("request"),
+            "/v0.2.0/PaddleCompare-0.2.0-test-full.nupkg"
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        let slow = || {
+            thread::sleep(Duration::from_secs(5));
+            Ok(())
+        };
+        assert!(in_time(Duration::from_millis(50), slow).is_err());
+        assert_eq!(in_time(long, || Ok(7)), Ok(7));
     }
 
     /// Offers `version` in `dir/feed`, whose package should hold "the new app".
@@ -291,7 +540,9 @@ pub mod tests {
     pub fn offered(dir: &Path, version: &str) -> Update {
         let manager = installed(dir);
         offer(dir, version, "the new app");
-        available(manager).expect("look").expect("news")
+        available(manager, Arc::default())
+            .expect("look")
+            .expect("news")
     }
 
     /// Of "the new app".
@@ -305,10 +556,11 @@ pub mod tests {
         let manager = installed(&dir);
 
         offer(&dir, "0.1.0", "the new app");
-        assert!(available(manager.clone()).expect("look").is_none());
+        let available = |m: &UpdateManager| available(m.clone(), Arc::default()).expect("look");
+        assert!(available(&manager).is_none());
 
         let package = offer(&dir, "0.2.0", "the new app");
-        let update = available(manager.clone()).expect("look").expect("news");
+        let update = available(&manager).expect("news");
         assert_eq!(update.version, "0.2.0");
         assert!(update.installs_itself());
         update
@@ -318,7 +570,7 @@ pub mod tests {
 
         // Damaged or tampered with on the way: refused and not kept.
         let package = offer(&dir, "0.3.0", "the bad app");
-        let update = available(manager).expect("look").expect("news");
+        let update = available(&manager).expect("news");
         assert!(update.fetch(|_| ()).is_err());
         assert!(!package.exists());
         let _ = fs::remove_dir_all(&dir);

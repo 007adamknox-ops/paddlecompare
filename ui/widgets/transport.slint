@@ -15,9 +15,10 @@ export component SoundButton inherits ToolButton {
 
 // Clip Editor: repeats the clip between In and Out.
 export component EditorLoopButton inherits ToolButton {
+    in property <bool> compact;   // only the icon, for small windows
     callback refocus();
     icon: "⟲";
-    text: "Loop";
+    text: root.compact ? "" : "Loop";
     label: "Loop the clip";
     tip: "Play the clip from In to Out over and over (B)";
     active: EditorBridge.loop-enabled;

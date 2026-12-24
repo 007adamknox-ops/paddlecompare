@@ -129,6 +129,17 @@ fn csv_field(s: &str) -> String {
     }
 }
 
+/// A name someone typed, for a CSV field. A spreadsheet takes a field that
+/// starts with one of these signs for a formula and would run it; behind an
+/// apostrophe it stays text.
+fn csv_name(s: &str) -> String {
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_owned()
+    }
+}
+
 /// The table as CSV: the fixed columns (with the combined splits column
 /// replaced by one numeric column per gate, in course order).
 fn leaderboard_csv(rows: &[Row]) -> String {
@@ -146,7 +157,7 @@ fn leaderboard_csv(rows: &[Row]) -> String {
         .filter(|(i, _)| *i != 5)
         .map(|(_, t)| (*t).to_owned())
         .collect();
-    header.extend(gates.iter().map(|g| format!("{g} (s)")));
+    header.extend(gates.iter().map(|g| format!("{} (s)", csv_name(g))));
     let mut out = header
         .iter()
         .map(|h| csv_field(h))
@@ -158,7 +169,9 @@ fn leaderboard_csv(rows: &[Row]) -> String {
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != 5)
-            .map(|(_, c)| match c {
+            .map(|(i, c)| match c {
+                // Paddler and clip.
+                Cell::Text(name) if i < 2 => csv_name(name),
                 Cell::Num(Some(v), _) => format!("{v:.3}"),
                 Cell::Num(None, s) if s == "—" => String::new(),
                 c => c.display().to_owned(),
@@ -512,6 +525,32 @@ mod tests {
             lines.next(),
             Some("\"Smith, Jo\",run 1,Slalom,K1,Clean,9.500,9.500,0.000,,,88.000,4.200,9.500")
         );
+    }
+
+    #[test]
+    fn a_name_in_the_csv_is_never_a_formula() {
+        let mut cells = vec![Cell::Text(String::new()); COLUMNS];
+        cells[0] = Cell::Text("=HYPERLINK(\"http://x\", 1)".into());
+        cells[1] = Cell::Text("@run - 1".into());
+        cells[8] = num(Some(-0.5), |v| format!("{v:.2}"));
+        let rows: Vec<Row> = vec![
+            (ClipId(1), cells, vec![split("+1", 4.2), split("S-2", 9.5)]),
+            (
+                ClipId(2),
+                vec![Cell::Text("Jo = 1".into()); COLUMNS],
+                Vec::new(),
+            ),
+        ];
+        let csv = leaderboard_csv(&rows);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert!(lines[0].ends_with(",'+1 (s),S-2 (s)"), "{}", lines[0]);
+        assert!(
+            lines[1].starts_with("\"'=HYPERLINK(\"\"http://x\"\", 1)\",'@run - 1,"),
+            "{}",
+            lines[1]
+        );
+        assert!(lines[1].contains(",-0.500,"), "numbers stay numbers");
+        assert!(lines[2].starts_with("Jo = 1,Jo = 1,"));
     }
 
     #[test]

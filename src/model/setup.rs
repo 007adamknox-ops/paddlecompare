@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Calibration, LineSeg, NormRect, Pt};
+use super::{Calibration, LineSeg, NormRect, Pt, Ruler};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -125,6 +125,10 @@ pub struct CameraSetup {
     /// Ordered start → splits → finish (see [`CameraSetup::sort_gates`]).
     pub gates: Vec<TriggerGate>,
     pub calibration: Option<Calibration>,
+    /// The boat's length, if the boat itself is the ruler for its speed in every
+    /// frame. Distances still come from `calibration`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boat_ruler_m: Option<f64>,
     /// Reference waterline for hull pitch; horizontal if `None`.
     pub horizon: Option<LineSeg>,
     pub water_features: Vec<WaterFeatureOverlay>,
@@ -133,6 +137,21 @@ pub struct CameraSetup {
 }
 
 impl CameraSetup {
+    /// What speeds are measured with, for a `w × h` picture.
+    pub fn ruler(&self, w: f64, h: f64) -> Option<Ruler> {
+        match self.boat_ruler_m {
+            Some(length_m) if length_m > 0.0 => Some(Ruler::Boat { length_m, w, h }),
+            _ => self.calibration?.mapper(w, h).map(Ruler::Places),
+        }
+    }
+
+    /// Measures with `calibration` from now on, and not with the boat in every
+    /// frame. `None`: with nothing.
+    pub fn calibrate(&mut self, calibration: Option<Calibration>) {
+        self.calibration = calibration;
+        self.boat_ruler_m = None;
+    }
+
     /// Start first, finish last; splits keep their drawing order.
     pub fn sort_gates(&mut self) {
         self.gates.sort_by_key(|g| g.kind.order());
@@ -201,5 +220,39 @@ impl CameraSetup {
                 a
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_boat_as_ruler_is_saved_only_when_it_is_used() {
+        let scale = Calibration::TwoPoint {
+            a: Pt::new(0.1, 0.5),
+            b: Pt::new(0.2, 0.5),
+            meters: 3.5,
+        };
+        let mut setup = CameraSetup::default();
+        setup.calibrate(Some(scale));
+        let json = serde_json::to_string(&setup).expect("json");
+        assert!(!json.contains("boat_ruler_m"));
+        assert!(matches!(setup.ruler(100.0, 100.0), Some(Ruler::Places(_))));
+
+        // Versions that do not know it still find the scale of one frame.
+        setup.boat_ruler_m = Some(3.5);
+        let json = serde_json::to_string(&setup).expect("json");
+        assert!(json.contains("\"calibration\":{\"kind\":\"two_point\""));
+        let back: CameraSetup = serde_json::from_str(&json).expect("setup");
+        assert_eq!(back, setup);
+        assert!(matches!(back.ruler(100.0, 100.0), Some(Ruler::Boat { .. })));
+
+        // Any other calibration takes its place.
+        setup.calibrate(Some(scale));
+        assert_eq!(setup.boat_ruler_m, None);
+        setup.boat_ruler_m = Some(3.5);
+        setup.calibrate(None);
+        assert!(setup.ruler(100.0, 100.0).is_none());
     }
 }
