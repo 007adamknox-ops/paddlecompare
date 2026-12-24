@@ -6,7 +6,7 @@ runs:
     # The same version as below. Built once, then kept until the script changes.
     - if: runner.os == 'macOS'
       id: kept
-      uses: actions/cache@v6
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/ffmpeg
         key: ffmpeg-macos-${{ runner.arch }}-${{ hashFiles('packaging/macos/ffmpeg.sh') }}
@@ -28,6 +28,12 @@ runs:
         echo "$dir/bin" >> "$GITHUB_PATH"
         # Where the tests find it: macOS takes DYLD_LIBRARY_PATH away from them.
         echo "RUSTFLAGS=-C link-arg=-Wl,-rpath,$dir/lib" >> "$GITHUB_ENV"
+    # At once: actions/cache keeps nothing when a later step fails.
+    - if: runner.os == 'macOS' && steps.kept.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}/ffmpeg
+        key: ${{ steps.kept.outputs.cache-primary-key }}
 
     - if: runner.os != 'macOS'
       shell: bash
