@@ -19,6 +19,8 @@ pub enum Pending {
     /// Opening the work recovered from an earlier session.
     Restore,
     Close,
+    /// Closing to install a new version of the app.
+    Update,
 }
 
 impl Pending {
@@ -28,6 +30,7 @@ impl Pending {
             Self::Open | Self::OpenPath(_) => "opening another project",
             Self::Restore => "restoring the recovered work",
             Self::Close => "closing",
+            Self::Update => "installing the update",
         }
     }
 }
@@ -62,7 +65,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
             return slint::CloseRequestResponse::HideWindow;
         };
         if c.state.borrow().dirty || c.exporting() {
-            c.close_window();
+            c.leave_for(Pending::Close);
             slint::CloseRequestResponse::KeepWindowShown
         } else {
             // An open viewer would keep the app going on its own.
@@ -73,16 +76,16 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
 }
 
 impl Controller {
-    /// Closes the window, asking first about an export that would be lost and
-    /// then about unsaved work.
-    fn close_window(self: &Rc<Self>) {
+    /// Closes the window for `action`, asking first about an export that would
+    /// be lost and then about unsaved work.
+    pub(super) fn leave_for(self: &Rc<Self>, action: Pending) {
         if self.exporting() {
             let text = "The video being exported is not finished. Closing now stops it, and the file is not made.";
             self.ask("Stop the export?", text, "Stop and close", |c| {
-                c.unless_unsaved(Pending::Close)
+                c.unless_unsaved(action)
             });
         } else {
-            self.unless_unsaved(Pending::Close);
+            self.unless_unsaved(action);
         }
     }
 
@@ -119,12 +122,15 @@ impl Controller {
             Pending::Open => self.spawn(Controller::open_project),
             Pending::OpenPath(path) => self.open_path(path),
             Pending::Restore => self.restore_recovery(),
-            Pending::Close => {
-                self.with_ui(|ui| {
-                    let _ = ui.hide();
-                });
-                let _ = slint::quit_event_loop();
-            }
+            Pending::Close => self.quit(),
+            Pending::Update => self.close_and_install(),
         }
+    }
+
+    pub(super) fn quit(&self) {
+        self.with_ui(|ui| {
+            let _ = ui.hide();
+        });
+        let _ = slint::quit_event_loop();
     }
 }

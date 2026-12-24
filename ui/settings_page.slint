@@ -395,6 +395,17 @@ export component SettingsPage inherits Rectangle {
                                     clicked => { SettingsBridge.clear-recent(); }
                                 }
                             }
+                            Row {
+                                label: "New versions";
+                                hint: SettingsBridge.update-status != "" ? SettingsBridge.update-status : "Asks GitHub when the app starts. Nothing is downloaded or installed unasked";
+                                CheckBox {
+                                    accessible-label: "Look for new versions when the app starts";
+                                    text: "At the start";
+                                    checked <=> SettingsBridge.check-updates;
+                                    toggled => { SettingsBridge.changed(); }
+                                }
+                                Button { text: "Check now"; clicked => { SettingsBridge.look-for-updates(); } }
+                            }
                         }
                     }
 

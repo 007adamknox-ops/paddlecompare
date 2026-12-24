@@ -80,6 +80,8 @@ pub struct Settings {
     pub play_sound: bool,
     /// Text and line size on the pop-out viewer.
     pub viewer_scale: f32,
+    /// Ask GitHub for a new version when the app starts.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -112,6 +114,7 @@ impl Default for Settings {
             proxy_limit_gb: 20,
             play_sound: true,
             viewer_scale: 1.5,
+            check_updates: true,
         }
     }
 }
@@ -254,6 +257,7 @@ pub fn read(ui: &AppWindow) -> Settings {
         proxy_limit_gb: s.get_proxy_limit_gb(),
         play_sound: a.get_sound_on(),
         viewer_scale: s.get_viewer_scale(),
+        check_updates: s.get_check_updates(),
     }
     .sanitized()
 }
@@ -291,6 +295,7 @@ fn push(ui: &AppWindow, v: &Settings) {
     s.set_proxy_limit_gb(v.proxy_limit_gb);
     a.set_sound_on(v.play_sound);
     s.set_viewer_scale(v.viewer_scale);
+    s.set_check_updates(v.check_updates);
 }
 
 /// Writes the UI's current settings to disk if they changed.

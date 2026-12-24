@@ -32,7 +32,7 @@ const RECENT_LIMIT: usize = 10;
 /// go of it even after a crash, so a recovery file whose lock is free belongs
 /// to a session that has ended.
 #[derive(Debug)]
-pub(super) struct RecoverySlot {
+pub struct RecoverySlot {
     file: PathBuf,
     /// `None` where the folder is on a disk that cannot lock files.
     _lock: Option<fs::File>,
@@ -44,16 +44,12 @@ const SLOTS: usize = 64;
 impl RecoverySlot {
     /// Takes slot `n`, unless a running copy has it.
     fn take(dir: &Path, n: usize) -> Option<Self> {
-        let name = if n == 0 {
-            "recovery".to_owned()
-        } else {
-            format!("recovery-{}", n + 1)
-        };
+        let name = slot_name(n);
         let open = fs::File::options()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(dir.join(format!("{name}.lock")));
+            .open(dir.join(lock_name(n)));
         let lock = match open.map(|f| (f.try_lock(), f)) {
             Ok((Err(fs::TryLockError::WouldBlock), _)) => return None,
             Ok((Ok(()), f)) => Some(f),
@@ -67,7 +63,7 @@ impl RecoverySlot {
 
     /// Sets aside what ended sessions left in `dir` and takes the first free
     /// slot for this one.
-    fn claim(dir: &Path) -> Option<Self> {
+    pub(super) fn claim(dir: &Path) -> Option<Self> {
         let _ = fs::create_dir_all(dir);
         let mut own = None;
         for n in 0..SLOTS {
@@ -82,6 +78,37 @@ impl RecoverySlot {
         }
         own
     }
+}
+
+/// Whether another copy of the app is open besides the one with the slot
+/// `own` (`None`: this one has none yet).
+pub fn others_running(own: Option<&RecoverySlot>) -> bool {
+    dirs::data()
+        .is_some_and(|dir| running(&dir) > usize::from(own.is_some_and(|s| s._lock.is_some())))
+}
+
+/// How many copies hold a slot in `dir`.
+fn running(dir: &Path) -> usize {
+    (0..SLOTS)
+        .filter(|&n| {
+            fs::File::options()
+                .write(true)
+                .open(dir.join(lock_name(n)))
+                .is_ok_and(|f| matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock)))
+        })
+        .count()
+}
+
+fn slot_name(n: usize) -> String {
+    if n == 0 {
+        "recovery".to_owned()
+    } else {
+        format!("recovery-{}", n + 1)
+    }
+}
+
+fn lock_name(n: usize) -> String {
+    format!("{}.lock", slot_name(n))
 }
 
 /// Moves an ended session's recovery file out of the way of this session's
