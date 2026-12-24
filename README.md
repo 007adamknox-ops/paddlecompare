@@ -2,18 +2,28 @@
 
 # PaddleCompare
 
-A desktop app for Linux, Windows and macOS that lays videos over or next to each
-other, so you can compare them frame by frame. It is written in Rust with
-[Slint](https://slint.dev), and made for two jobs:
-
-- **Kayak slalom and wildwater coaching:** cut runs out of long videos, line
-  them up at the start or any gate, time the splits, add penalties, track the
-  boat, measure speed, pitch and stroke rate, draw on the picture, and export.
-- **Video compression checks:** inspect two or more encodes of the same
-  footage with a wipe, a loupe, difference and heatmap views, and PSNR, SSIM
-  and VMAF scores.
+Compare kayak runs on video, frame by frame: lay them over each other or side by
+side, time the splits, track the boat, measure its speed, draw on the picture and
+export the result. It can also compare encodes of the same video, to check
+compression. Free, for Windows, macOS and Linux.
 
 Your video files are never changed.
+
+## Download
+
+| Your computer | Click to download |
+|---|---|
+| **Windows** | [Installer for Windows](https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare-win-Setup.exe) |
+| **Mac with an Apple chip** (M1 or newer) | [Installer for Apple chip](https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare-osx-arm64-Setup.pkg) |
+| **Mac with an Intel processor** | [Installer for Intel](https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare-osx-x64-Setup.pkg) |
+| **Linux** | [AppImage](https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare.AppImage) |
+| **Fedora 45** | [the `.rpm` file of the newest release](https://github.com/007adamknox-ops/paddlecompare/releases/latest) |
+
+Not sure which Mac you have? Open the Apple menu and choose *About This Mac*.
+
+Windows and macOS show a warning the first time. [Install](#install) says what to
+click. Then the [user guide](docs/README.md) takes you through your first
+comparison.
 
 ![The Clip Editor with gates, river features and a tracked boat](docs/images/clip-editor.jpg)
 
@@ -40,23 +50,20 @@ a page for every screen. The same guide is in `docs/word` as Word documents.
 
 ## Install
 
-Download the one for your computer from
-[Releases](https://github.com/007adamknox-ops/paddlecompare/releases). All but the
-RPM have FFmpeg in them and update themselves.
-
 The Windows and Mac versions are new. Every release is installed, opened and
 updated on test computers first, but few people have used them yet: please
 [say so](https://github.com/007adamknox-ops/paddlecompare/issues) if something
 does not work.
 
-**Windows: `PaddleCompare-win-Setup.exe`.** Windows does not know who made it and
+### Windows
+
+Windows does not know who made it and
 says it protected your PC: click *More info*, then *Run anyway*. It installs for
 you only and needs no administrator.
 
-**macOS 12 or newer: a `.pkg` file.** *About This Mac* in the Apple menu tells
-which: `PaddleCompare-osx-arm64-Setup.pkg` for an Apple chip (M1 or newer),
-`PaddleCompare-osx-x64-Setup.pkg` for an Intel processor. macOS does not know who
-made it either, and refuses to open it at first:
+### Mac (macOS 12 or newer)
+
+macOS does not know who made it either, and refuses to open it at first:
 
 1. Double-click the file, and close the message with *Done*.
 2. Open *System Settings → Privacy & Security*, scroll down to the message about
@@ -65,9 +72,12 @@ made it either, and refuses to open it at first:
 3. In the installer, *Change Install Location… → Install for me only* puts the app
    where it can update itself without an administrator's password.
 
-**Any recent Linux (Ubuntu 22.04, Debian 12, Fedora 36 or newer): the AppImage.**
-One file with everything in it. Put it in a folder of your own, for example `~/Applications`, allow it to run (in the file
-manager under *Properties*, or as below) and double-click it:
+### Linux: the AppImage
+
+For any recent system (Ubuntu 22.04, Debian 12, Fedora 36 or newer). It is one
+file with everything in it. Put it in a folder of your own, for example
+`~/Applications`, allow it to run (in the file manager under *Properties*, or as
+below) and double-click it:
 
 ```bash
 chmod +x PaddleCompare.AppImage
@@ -78,7 +88,7 @@ Sound during playback uses `pw-cat`, which most desktops have: the package is
 graphics, decoding video on the card needs libva 2.21 or newer; otherwise the
 processor does it.
 
-**Fedora 45: the RPM.**
+### Fedora 45: the RPM
 
 ```bash
 sudo dnf install ./paddlecompare-*.x86_64.rpm
@@ -88,12 +98,33 @@ It uses the FFmpeg libraries and the `ffmpeg` program. Either
 [RPM Fusion](https://rpmfusion.org)'s `ffmpeg` or Fedora's own `ffmpeg-free`
 provides them. With `ffmpeg-free` some formats cannot be read or written.
 
+### New versions
+
 `paddlecompare --version` tells which version you have; the
 [changelog](CHANGELOG.md) says what is new in it. The app asks GitHub for a newer
 version when it starts and tells you if there is one; *Settings → General → New
-versions* turns that off.
+versions* turns that off. All but the RPM have FFmpeg in them and update
+themselves.
 
-## Build from source
+## Author
+
+PaddleCompare is made by Adam Knox. Its window is drawn with
+[Slint](https://slint.dev).
+
+## Licence
+
+Either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer.
+
+The AppImage and the installers for Windows and macOS also contain FFmpeg built
+with x264, so those downloads as a whole are under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).
+
+The symbols on the buttons come from Google's Noto fonts, under the
+[SIL Open Font License](ui/fonts/OFL.txt).
+
+## For developers: build from source
+
+You only need this to change the app. It is written in Rust with
+[Slint](https://slint.dev).
 
 Install a [Rust toolchain](https://rustup.rs) (1.95 or newer) and the
 libraries the app is built with. `ffmpeg-devel` comes from
@@ -120,7 +151,7 @@ While the app runs it uses two programs, both part of a normal Fedora desktop
 or installed with the RPM: `ffmpeg` (GIF export and VMAF) and `pw-cat` from
 `pipewire-utils` (sound during playback).
 
-## Check a change
+### Check a change
 
 ```bash
 cargo clippy --all-targets -- -D warnings
@@ -132,18 +163,3 @@ cargo test
 
 Both also have to pass with `--no-default-features`, which leaves FFmpeg out.
 [CLAUDE.md](CLAUDE.md) describes how the code is laid out.
-
-## Author
-
-PaddleCompare is made by Adam Knox. Its window is drawn with
-[Slint](https://slint.dev).
-
-## Licence
-
-Either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer.
-
-The AppImage and the installers for Windows and macOS also contain FFmpeg built
-with x264, so those downloads as a whole are under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).
-
-The symbols on the buttons come from Google's Noto fonts, under the
-[SIL Open Font License](ui/fonts/OFL.txt).
