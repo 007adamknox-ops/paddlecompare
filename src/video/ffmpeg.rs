@@ -5,8 +5,7 @@
 //! the target index is reached. Short forward jumps skip the seek entirely.
 //! Every frame decoded inside the ring-buffer window is converted and cached.
 
-use std::ffi::{CStr, CString};
-use std::os::unix::ffi::OsStrExt;
+use std::ffi::CStr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -48,7 +47,8 @@ impl HwDevice {
     /// its window (see [`gpu_failed`]), so FFmpeg does not on the terminal.
     ///
     /// NVIDIA cards are used through their own decoder (NVDEC), others through
-    /// VAAPI. NVIDIA's VAAPI driver is never used: after a jump it sometimes
+    /// the system's: VAAPI on Linux, Direct3D 11 on Windows, VideoToolbox on
+    /// macOS. NVIDIA's VAAPI driver is never used: after a jump it sometimes
     /// hands over the picture of an earlier frame.
     fn get() -> Option<Self> {
         // One at a time: decoders opening together would all find out.
@@ -63,16 +63,35 @@ impl HwDevice {
         *nvidia = Self::open(ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA, None);
         let device = match nvidia.as_ref() {
             Some(shared) => shared.another(),
-            None => crate::sys::vaapi_cards()
-                .iter()
-                .filter_map(|card| CString::new(card.as_os_str().as_bytes()).ok())
-                .find_map(|card| {
-                    Self::open(ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI, Some(&card))
-                }),
+            None => Self::other(),
         };
         ff::util::log::set_level(LOG_LEVEL);
         GPU_FAILED.store(device.is_none(), Ordering::Relaxed);
         device
+    }
+
+    /// The first card that is not NVIDIA's.
+    #[cfg(target_os = "linux")]
+    fn other() -> Option<Self> {
+        use std::os::unix::ffi::OsStrExt;
+        crate::sys::vaapi_cards()
+            .iter()
+            .filter_map(|card| std::ffi::CString::new(card.as_os_str().as_bytes()).ok())
+            .find_map(|card| {
+                Self::open(ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI, Some(&card))
+            })
+    }
+
+    /// The card the system prefers, whoever made it.
+    #[cfg(not(target_os = "linux"))]
+    fn other() -> Option<Self> {
+        use ff::ffi::AVHWDeviceType::{AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_VIDEOTOOLBOX};
+        let kind = if cfg!(windows) {
+            AV_HWDEVICE_TYPE_D3D11VA
+        } else {
+            AV_HWDEVICE_TYPE_VIDEOTOOLBOX
+        };
+        Self::open(kind, None)
     }
 
     fn open(kind: ff::ffi::AVHWDeviceType, card: Option<&CStr>) -> Option<Self> {
@@ -111,18 +130,24 @@ unsafe extern "C" fn pick_format(
     ctx: *mut ff::ffi::AVCodecContext,
     formats: *const ff::ffi::AVPixelFormat,
 ) -> ff::ffi::AVPixelFormat {
-    use ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_CUDA;
-    use ff::ffi::AVPixelFormat::{AV_PIX_FMT_CUDA, AV_PIX_FMT_NONE, AV_PIX_FMT_VAAPI};
+    use ff::ffi::AVHWDeviceType::{
+        AV_HWDEVICE_TYPE_CUDA, AV_HWDEVICE_TYPE_D3D11VA, AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
+    };
+    use ff::ffi::AVPixelFormat::{
+        AV_PIX_FMT_CUDA, AV_PIX_FMT_D3D11, AV_PIX_FMT_NONE, AV_PIX_FMT_VAAPI,
+        AV_PIX_FMT_VIDEOTOOLBOX,
+    };
     // SAFETY: FFmpeg passes its own context, whose device was set before it was
     // opened, and a list terminated by AV_PIX_FMT_NONE.
     unsafe {
         let device = (*(*ctx).hw_device_ctx)
             .data
             .cast::<ff::ffi::AVHWDeviceContext>();
-        let card = if (*device).type_ == AV_HWDEVICE_TYPE_CUDA {
-            AV_PIX_FMT_CUDA
-        } else {
-            AV_PIX_FMT_VAAPI
+        let card = match (*device).type_ {
+            AV_HWDEVICE_TYPE_CUDA => AV_PIX_FMT_CUDA,
+            AV_HWDEVICE_TYPE_D3D11VA => AV_PIX_FMT_D3D11,
+            AV_HWDEVICE_TYPE_VIDEOTOOLBOX => AV_PIX_FMT_VIDEOTOOLBOX,
+            _ => AV_PIX_FMT_VAAPI,
         };
         let mut plain = AV_PIX_FMT_NONE;
         let mut p = formats;
@@ -495,7 +520,10 @@ impl FfmpegDecoder {
         let colours = colours_of(frame);
         // GPU surface: download to system memory (NV12 / P010) first.
         let downloaded;
-        let frame = if matches!(frame.format(), Pixel::CUDA | Pixel::VAAPI) {
+        let frame = if matches!(
+            frame.format(),
+            Pixel::CUDA | Pixel::VAAPI | Pixel::D3D11 | Pixel::VIDEOTOOLBOX
+        ) {
             let mut sw = AvFrame::empty();
             // SAFETY: both frames are valid; FFmpeg allocates `sw`'s buffers.
             let r =

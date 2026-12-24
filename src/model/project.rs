@@ -1291,7 +1291,10 @@ mod tests {
         fs::create_dir_all(&dir).expect("dir");
         let (video, link) = (dir.join("run.mp4"), dir.join("link.json"));
         fs::write(&video, "the video").expect("video");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&video, &link).expect("link");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&video, &link).expect("link");
         let mut p = Project::new();
         p.add_source(source(&video.to_string_lossy(), FrameRate::new(25, 1)));
         for path in [&video, &link] {

@@ -72,6 +72,13 @@ pub fn refuse_sources(dest: &Path, protected: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    // A video on a drive that is not there now is still not replaced.
+    same_file::is_same_file(a, b).unwrap_or(a == b)
+}
+
+#[cfg(unix)]
 fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (std::fs::metadata(a), std::fs::metadata(b)) {
@@ -113,7 +120,10 @@ mod tests {
 
         // Source videos are refused however they are reached.
         let (soft, hard) = (dir.join("soft.mp4"), dir.join("hard.mp4"));
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&dest, &soft).expect("link");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&dest, &soft).expect("link");
         fs::hard_link(&dest, &hard).expect("link");
         let videos = [dest.clone(), PathBuf::from("/not/mounted/run.mp4")];
         for path in [

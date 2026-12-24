@@ -373,7 +373,8 @@ impl Controller {
             b.set_metrics_progress(0.0);
             b.set_metrics_status(format!("Running VMAF on {frames} frames (this is slow)…").into());
         });
-        let log = std::env::temp_dir().join(format!("rvc-vmaf-{}.json", std::process::id()));
+        let log_name = format!("rvc-vmaf-{}.json", std::process::id());
+        let log = std::env::temp_dir().join(&log_name);
         let project_no = self.project_no.get();
         let ffmpeg = Arc::<Mutex<Ffmpeg>>::default();
         let shared = Arc::clone(&ffmpeg);
@@ -382,15 +383,17 @@ impl Controller {
                 let ss = |f: u64, fps: crate::model::FrameRate| format!("{:.6}", fps.frame_to_seconds(f as i64));
                 let threads = thread::available_parallelism().map_or(4, |n| n.get());
                 let graph = format!(
-                    "[1:v]scale={w}:{h}:flags=bicubic,setpts=PTS-STARTPTS[d];[0:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=log_fmt=json:log_path={}:n_threads={threads}",
-                    log.display()
+                    "[1:v]scale={w}:{h}:flags=bicubic,setpts=PTS-STARTPTS[d];[0:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=log_fmt=json:log_path={log_name}:n_threads={threads}"
                 );
-                let mut command = std::process::Command::new("ffmpeg");
+                let mut command = crate::sys::program("ffmpeg");
                 command
+                    // The filter takes a bare name only: the ":" of a Windows
+                    // path would end the option.
+                    .current_dir(std::env::temp_dir())
                     .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-ss", &ss(fa, fpa), "-i"])
-                    .arg(&pa)
+                    .arg(std::path::absolute(&pa)?)
                     .args(["-ss", &ss(fb, fpb), "-i"])
-                    .arg(&pb)
+                    .arg(std::path::absolute(&pb)?)
                     .args(["-frames:v", &frames.to_string(), "-lavfi", &graph, "-f", "null", "-"]);
                 // A line "frame=N" about twice a second.
                 let ended = run_ffmpeg(&mut command, &shared, |line| {

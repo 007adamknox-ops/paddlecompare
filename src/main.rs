@@ -1,6 +1,9 @@
 //! PaddleCompare — multi-video motion comparison, kayak run analysis and
 //! compression inspection.
 
+// A window only: without this Windows opens a terminal beside it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 // Without FFmpeg there is no audio to analyse; the matching code is kept for tests.
 #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
@@ -30,6 +33,7 @@ slint::include_modules!();
 fn main() -> Result<()> {
     if let Some(text) = app::command_line_answer(std::env::args_os().skip(1)) {
         use std::io::Write;
+        sys::use_terminal();
         // Whoever reads this may stop early (`| head -1`).
         let _ = std::io::stdout().write_all(text.as_bytes());
         return Ok(());

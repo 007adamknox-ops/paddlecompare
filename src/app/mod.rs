@@ -22,7 +22,8 @@ mod clock;
 mod compare;
 mod convert;
 mod editor;
-#[cfg(all(test, feature = "ffmpeg"))]
+// Stands in for programs only Linux has, such as pw-cat.
+#[cfg(all(test, feature = "ffmpeg", target_os = "linux"))]
 mod end_to_end;
 mod export_ui;
 mod handles;
