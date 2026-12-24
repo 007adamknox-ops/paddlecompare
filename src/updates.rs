@@ -282,6 +282,11 @@ pub fn at_start(others_running: impl FnOnce() -> bool) {
         // It would close other copies without asking.
         .set_auto_apply_on_startup(false)
         .on_restarted(|_| just_installed = true);
+    #[cfg(windows)]
+    {
+        // Gigabytes nobody would find. Settings and recovered work stay.
+        app = app.on_before_uninstall_fast_callback(|_| crate::video::proxy_cache::remove_all());
+    }
     if let Some(place) = place.clone() {
         app = app.set_locator(place);
     }

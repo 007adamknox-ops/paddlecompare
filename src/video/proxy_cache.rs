@@ -157,6 +157,19 @@ pub fn clear() -> u64 {
     freed
 }
 
+/// Deletes every proxy file and then their folders, unless something else is
+/// in there: the app is being removed.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn remove_all() {
+    clear();
+    if let Some(dir) = cache_dir() {
+        let _ = fs::remove_dir(&dir);
+        if let Some(parent) = dir.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+}
+
 /// Builds the proxy for `path` (no-op if it exists). `progress` gets 0..=1;
 /// returns `Ok(false)` if cancelled. Leaves nothing half-done behind.
 #[cfg(feature = "ffmpeg")]

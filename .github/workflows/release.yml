@@ -316,7 +316,8 @@ jobs:
           path: releases/
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/')
+    # Not when started by hand on a tag.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: [rpm, appimage, windows, macos]
     runs-on: ubuntu-latest
     permissions:

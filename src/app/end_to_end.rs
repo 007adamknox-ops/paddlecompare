@@ -1121,6 +1121,13 @@ async fn script(dir: &Path) {
     );
     app.c.shutdown();
     app.ui.hide().expect("hide");
+
+    // Uninstalling on Windows takes the previews along, and nothing else.
+    let previews = crate::dirs::cache().expect("folder");
+    assert!(previews.join("proxies").read_dir().expect("dir").count() > 0);
+    crate::video::proxy_cache::remove_all();
+    assert!(!previews.exists());
+    assert!(crate::dirs::data().expect("folder").exists());
 }
 
 /// Whether the stand-in player was given sound that is not silence.
