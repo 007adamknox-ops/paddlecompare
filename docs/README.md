@@ -64,6 +64,8 @@ Step-by-step guides. Each one builds on the one before, but they can also be rea
 
 The folders above are those on Linux. On Windows, look in `%APPDATA%\paddlecompare`, and for the proxy files in `%LOCALAPPDATA%\paddlecompare-cache`. On a Mac, look in `~/Library/Application Support/paddlecompare`, and for the proxy files in `~/Library/Caches/paddlecompare`.
 
+**Removing the app.** On Windows, uninstalling it also deletes the proxy files. Everywhere else, delete the proxy folder yourself: it can take up to 20 GB. Your projects, settings, camera setups and recovered work are never deleted with the app.
+
 Until December 2026 the app was called rust_video_comp. The first start under the new name renames its old folders, so settings, camera setups and unsaved work carry over.
 
 A project that sits beside its videos, or in a folder above them, can be moved or copied together with them, for example to a USB stick: it also remembers where the videos are relative to itself.

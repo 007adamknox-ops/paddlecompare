@@ -23,7 +23,16 @@ pub(super) struct Playing {
     /// After a jump: when to start again, unless the picture jumps on (a
     /// dragged playhead).
     retry: std::time::Instant,
+    /// How often in a row the sound broke off soon after it was started.
+    broke_off: u32,
 }
+
+/// Sound that lasts this long was not in vain.
+#[cfg(feature = "ffmpeg")]
+const LASTED: f64 = 2.0;
+/// After breaking off this often in a row the sound is left alone.
+#[cfg(feature = "ffmpeg")]
+const TRIES: u32 = 3;
 
 #[cfg(not(feature = "ffmpeg"))]
 pub(super) struct Playing;
@@ -95,10 +104,26 @@ impl Controller {
                 owner,
                 player: None,
                 retry: now,
+                broke_off: 0,
             }),
         };
         if let Some(p) = &playing.player {
-            if p.plan.path == path && p.fits(source) {
+            if p.broke_off() {
+                // Headphones were plugged in or taken out, or the computer
+                // slept: again, on the output there is now.
+                playing.broke_off = if p.elapsed() < LASTED {
+                    playing.broke_off + 1
+                } else {
+                    0
+                };
+                if playing.broke_off >= TRIES {
+                    drop(slot);
+                    self.sound_failed(
+                        "The sound output keeps stopping, so the sound is off now. Turn it on again when the output works.",
+                    );
+                    return;
+                }
+            } else if p.plan.path == path && p.fits(source) {
                 return;
             }
             playing.player = None;

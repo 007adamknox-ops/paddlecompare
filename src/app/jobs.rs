@@ -41,7 +41,7 @@ impl Job {
     ];
 
     fn can_cancel(self) -> bool {
-        !matches!(self, Self::Import | Self::Report | Self::Update)
+        !matches!(self, Self::Import | Self::Report)
     }
 }
 
@@ -116,7 +116,8 @@ impl Controller {
             Job::Vmaf => self.cancel_vmaf(),
             Job::Sound => self.cancel_sound_sync(),
             Job::River => self.cancel_solid_boats(),
-            Job::Import | Job::Report | Job::Update => {}
+            Job::Update => self.cancel_update_download(),
+            Job::Import | Job::Report => {}
         }
     }
 

@@ -71,6 +71,38 @@ fn relative_to(path: &Path, folder: &Path) -> Option<PathBuf> {
     Some(up.chain(p[shared..].iter().copied()).collect())
 }
 
+/// FNV-1a: the same in every version of the app, as recovery files keep it.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// `path` with `/` between its parts, which every system reads.
+fn portable(path: PathBuf) -> PathBuf {
+    match path.to_str() {
+        Some(text) => text.replace(std::path::MAIN_SEPARATOR, "/").into(),
+        None => path,
+    }
+}
+
+/// `path` from a project saved on Windows by version 0.1.0 (`runs\run1.mp4`),
+/// or the place of a video there (`C:\runs\run1.mp4`), as a Mac or Linux
+/// reads it. `None` if it is no such path. A `\` may also be part of a name.
+fn from_windows(path: &Path) -> Option<PathBuf> {
+    let text = path.to_str()?;
+    (cfg!(not(windows)) && !path.is_absolute() && text.contains('\\'))
+        .then(|| text.replace('\\', "/").into())
+}
+
+/// The name of the video file at `path`, on whatever system that was.
+pub fn video_file_name(path: &Path) -> Option<PathBuf> {
+    from_windows(path)
+        .unwrap_or_else(|| path.to_path_buf())
+        .file_name()
+        .map(PathBuf::from)
+}
+
 /// `path` with its `..` parts worked out.
 fn tidy(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -504,8 +536,8 @@ impl Project {
             if s.file_path.exists() {
                 continue;
             }
-            let name = s.file_path.file_name().map(PathBuf::from);
-            let here = [relative, name]
+            let other = relative.as_deref().and_then(from_windows);
+            let here = [relative, other, video_file_name(&s.file_path)]
                 .into_iter()
                 .flatten()
                 .map(|p| tidy(&folder.join(p)))
@@ -518,8 +550,9 @@ impl Project {
         found
     }
 
-    /// Fails if `path` is one of the project's videos.
-    pub fn save(&self, path: &Path) -> Result<()> {
+    /// Fails if `path` is one of the project's videos. Returns the
+    /// [`fingerprint`](Self::fingerprint) of what was written.
+    pub fn save(&self, path: &Path) -> Result<u64> {
         crate::export::target::refuse_sources(path, &self.source_paths())?;
         // Note where each video is as seen from the project file, so the
         // folder can be moved or copied as a whole.
@@ -529,11 +562,18 @@ impl Project {
             .map(Path::to_path_buf)
             .unwrap_or_default();
         for s in &mut out.sources {
-            s.relative_path = relative_to(&s.file_path, &folder);
+            s.relative_path = relative_to(&s.file_path, &folder).map(portable);
         }
         let text = serde_json::to_string_pretty(&out)?;
         crate::sys::write_safely(path, &path.with_extension("json.tmp"), &text)
-            .with_context(|| format!("writing {}", path.display()))
+            .with_context(|| format!("writing {}", path.display()))?;
+        Ok(fnv1a(text.as_bytes()))
+    }
+
+    /// Tells one content of a project file from another. The time of the last
+    /// change would not do: programs that keep folders in step touch it too.
+    pub fn fingerprint(path: &Path) -> Option<u64> {
+        fs::read(path).ok().map(|text| fnv1a(&text))
     }
 
     pub fn alloc_id(&mut self) -> u64 {
@@ -1336,6 +1376,47 @@ mod tests {
             (at(&p.annotations[0]), at(&p.annotations[1])),
             (Pt { x: 0.5, y: 0.25 }, Pt { x: 0.25, y: 0.5 })
         );
+    }
+
+    /// The paths are as version 0.1.0 wrote them on Windows.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_project_folder_from_windows_finds_its_videos() {
+        let dir = std::env::temp_dir().join(format!("rvc-windows-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("day/runs")).expect("dir");
+        let there = [
+            "day/runs/run 1.mp4",
+            "day/rúna 2.mp4",
+            "other/run 3.mp4",
+            // Here a `\` is a part of the name like any other.
+            r"day/odd\name.mp4",
+            // Put beside the project afterwards.
+            "day/run 5.mp4",
+        ];
+        fs::create_dir_all(dir.join("other")).expect("dir");
+        for v in there {
+            fs::write(dir.join(v), "x").expect("video");
+        }
+        let mut p = Project::new();
+        for (path, relative) in [
+            (r"C:\Users\Ann\day\runs\run 1.mp4", r"runs\run 1.mp4"),
+            (r"C:\Users\Ann\day\rúna 2.mp4", "rúna 2.mp4"),
+            (r"C:\Users\Ann\other\run 3.mp4", r"..\other\run 3.mp4"),
+            (r"/home/ann/day/odd\name.mp4", r"odd\name.mp4"),
+            (r"\\server\videos\run 5.mp4", r"\\server\videos\run 5.mp4"),
+        ] {
+            let mut s = source(path, FrameRate::new(25, 1));
+            s.relative_path = Some(relative.into());
+            p.add_source(s);
+        }
+        assert_eq!(p.find_beside(&dir.join("day")), 5);
+        assert_eq!(p.source_paths(), there.map(|v| dir.join(v)));
+        assert_eq!(
+            video_file_name(Path::new(r"D:\old\run 9.mp4")),
+            Some("run 9.mp4".into())
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

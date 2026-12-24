@@ -192,6 +192,30 @@ the one for S8.
 | S7 | Names starting with `=` went into the CSV as they were, and a spreadsheet could run them as a formula | Names starting with `=`, `+`, `-` or `@` get an apostrophe in front | `a_name_in_the_csv_is_never_a_formula` |
 | S8 | Saves were not forced to the disk | Projects and saved camera setups are on the disk before the old file is replaced. The recovery copy is sent there right after it is written, without making the window wait | `a_safe_write_replaces_the_file_and_leaves_nothing_else`. It cannot show a power cut: a recorder of the calls showed that the file is forced to the disk before it takes the old one's place |
 
+## Found after 0.1.0
+
+A second review looked at the parts for Windows, macOS, the AppImage and the
+updates, and at how projects are saved. It read the Windows and Mac code but could
+not run it; the fixes were type-checked for Windows, except the sound, and tried
+on Linux only. The faults below are fixed on the branch `review-fixes`. Each fix
+was taken out once, and the test named here then failed or, for the time limit in
+P5, never ended.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| P1 | A clip being cut was no unsaved work: closing, opening and updating lost it without a question, and the recovery copy did not have it | It is asked about and in the recovery copy | `nothing_unsaved_is_lost_unasked` |
+| P2 | *Don't save* gave the work up before the other project was open. Cancelling the file window left it on screen, counted as saved. Changes made meanwhile were lost | The answer counts for the work as it was, and only once the other project is open or the app closes | `nothing_unsaved_is_lost_unasked`, `an_update_never_closes_work_unasked` |
+| P3 | Of two windows with the same project, the last to save won without a word | Saving asks if the file changed since it was read or written | `nothing_unsaved_is_lost_unasked` |
+| P4 | Windows: after a long sleep in looped playback the sound "missed" was collected, 1.4 GB for each hour | More than 10 s behind, the sound starts again at the picture | `a_sleeping_computer_does_not_collect_the_sound_it_missed` |
+| P5 | A download over a dead connection never ended and could not be cancelled | It ends after a minute without an answer, and has *Cancel* | `a_download_over_a_dead_connection_ends`, `an_update_never_closes_work_unasked` |
+| P6 | Sound stayed off after its output went away, on Windows with every change of the output | It starts again on the output there is now, and after three failures in a row says so | `the_sound_comes_back_after_its_output_went_away` |
+| P7 | On a Mac or Linux, a project from Windows did not find its videos in subfolders | It does, also for projects saved by 0.1.0 | `a_project_folder_from_windows_finds_its_videos` |
+| P8 | Uninstalling on Windows left up to 20 GB of preview files | They are deleted; settings and recovered work stay | `the_app_from_import_to_reopening` (the deleting only) |
+| P13 | Starting the release workflow by hand on a tag published | It only builds | – |
+
+**To try on Windows:** plug in headphones while a clip plays; let the computer
+sleep with a clip looping; uninstall and look for `%LOCALAPPDATA%\paddlecompare-cache`.
+
 ## Known issues
 
 Not approved for 0.1.0, or left over, and still open:
@@ -201,6 +225,11 @@ Not approved for 0.1.0, or left over, and still open:
 | N15 | While something covers the bow or stern, a point called sure can be up to about 15 % of the boat's length off. Before N17 was fixed, a plain bar without a paddler could also stick to a post and be called sure; tried again, tracking stopped there and marked its points | Track a boat past a pole that starts above it and ends below it, and look at the points at the pole |
 | N7 | Two running copies making the same preview share one temporary file: one of them shows an error, the finished file is intact | Import the same large video in two copies at once |
 | N12 | The RPM is not signed. `dnf install ./…rpm` takes it with a warning, `rpm -i` refuses it | Tried with an empty test package |
+| P9 | Windows: exporting over a file that is open in a player may fail at the very end, and the finished export is then deleted | From the code: `PartFile::commit` in `src/export/target.rs` |
+| P10 | Signing out of Windows or shutting it down asks nothing about unsaved work. The recovery copy has all but the last minute | From the code of the window library |
+| P11 | A file named with a relative path on the command line is not opened if a fetched update is installed at that start | From the code: `at_start` in `src/updates.rs` |
+| P12 | A publish step that failed half way cannot be run again before the draft release is deleted | From the code of `vpk upload` |
+| P14 | Two version tags pushed close together can finish in the wrong order, and the older one is then the "latest" | `.github/workflows/release.yml` |
 | – | CI does not check the formatting | `.github/workflows/ci.yml` |
 | A3 | `LICENSE-MIT:3` names "The PaddleCompare contributors". Needs the owner's decision | Read the line |
 | G8 | Fixed colours outside `ui/theme.slint`, some on purpose over video | `grep -rn '#[0-9a-f]\{6\}' ui` |

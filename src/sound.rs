@@ -31,6 +31,9 @@ const PIPE: usize = 16 << 10;
 const OUTPUT_DELAY: f64 = 0.03;
 /// Being further than this from the picture is corrected by a small skip.
 const MAX_DRIFT: f64 = 0.045;
+/// Further behind than this there is no catching up: the computer slept (on
+/// Windows its clock goes on meanwhile), or the output took nothing for long.
+const LOST: f64 = 10.0;
 /// Most sound written ahead of the clock, in seconds.
 const MAX_AHEAD: f64 = 0.5;
 
@@ -170,7 +173,8 @@ impl Plan {
 
 /// Writes decoded sound to the output. `clock` is seconds since playback
 /// began; the output holds `buffered` samples when a write had to wait. Sound
-/// that is late is skipped, sound that is early waits.
+/// that is late is skipped, sound that is early waits. `true` if the sound
+/// broke off: the output is gone, or too far behind.
 fn pump(
     first: Vec<f32>,
     rx: &Receiver<Vec<f32>>,
@@ -178,7 +182,7 @@ fn pump(
     clock: impl Fn() -> f64,
     buffered: usize,
     stop: &AtomicBool,
-) {
+) -> bool {
     let mut queue = first;
     // Samples of the plan that are written or were skipped.
     let mut position = 0i64;
@@ -191,21 +195,29 @@ fn pump(
             }
         }
         if queue.is_empty() || stop.load(Ordering::Relaxed) {
-            return;
+            return false;
         }
         // Until the pipe has been full once nothing is known about the player.
         let heard =
             (position - buffered.min(written) as i64) as f64 / f64::from(RATE) - OUTPUT_DELAY;
         let late = clock() - heard;
         if late > MAX_DRIFT && (written == 0 || written > buffered) {
-            let mut skip = (late * f64::from(RATE)) as usize;
-            while queue.len() < skip * 2 {
-                let Ok(piece) = rx.recv() else { break };
-                queue.extend(piece);
+            if late > LOST {
+                return true;
             }
-            skip = skip.min(queue.len() / 2);
-            queue.drain(..skip * 2);
-            position += skip as i64;
+            let mut skip = (late * f64::from(RATE)) as usize;
+            // Piece by piece: never more than one is held for this.
+            while !stop.load(Ordering::Relaxed) {
+                let n = skip.min(queue.len() / 2);
+                queue.drain(..n * 2);
+                position += n as i64;
+                skip -= n;
+                if skip == 0 {
+                    break;
+                }
+                let Ok(piece) = rx.recv() else { break };
+                queue = piece;
+            }
             continue;
         }
         // A player that takes sound faster than it plays it is not fed more
@@ -224,7 +236,7 @@ fn pump(
         let slice = if early { &silence[..] } else { &queue[..n * 2] };
         let bytes: Vec<u8> = slice.iter().flat_map(|s| s.to_ne_bytes()).collect();
         if out.write_all(&bytes).is_err() {
-            return;
+            return !stop.load(Ordering::Relaxed);
         }
         written += n;
         if !early {
@@ -239,6 +251,7 @@ pub struct Player {
     pub plan: Plan,
     started: Instant,
     stop: Arc<AtomicBool>,
+    broke_off: Arc<AtomicBool>,
     output: Arc<Stopper>,
 }
 
@@ -248,6 +261,7 @@ impl Player {
     pub fn start(plan: Plan, failed: impl FnOnce(String) + Send + 'static) -> Self {
         let started = Instant::now();
         let stop = Arc::new(AtomicBool::new(false));
+        let broke_off = Arc::new(AtomicBool::new(false));
         let output = Arc::new(Stopper::default());
         let (tx, rx) = bounded::<Vec<f32>>(2);
         let work = plan.clone();
@@ -255,6 +269,7 @@ impl Player {
             .name("sound-decode".into())
             .spawn(move || work.decode(|piece| tx.send(piece).is_ok()));
         let (flag, stopper) = (Arc::clone(&stop), Arc::clone(&output));
+        let broken = Arc::clone(&broke_off);
         let _ = thread::Builder::new().name("sound".into()).spawn(move || {
             // Decoded before the output starts, so it never waits for the first sound.
             let Ok(first) = rx.recv() else { return };
@@ -270,7 +285,7 @@ impl Player {
             };
             if !flag.load(Ordering::Relaxed) {
                 let buffered = out.buffered();
-                pump(
+                let early_end = pump(
                     first,
                     &rx,
                     &mut out,
@@ -278,6 +293,7 @@ impl Player {
                     buffered,
                     &flag,
                 );
+                broken.store(early_end, Ordering::Relaxed);
             }
             out.finish();
         });
@@ -285,8 +301,15 @@ impl Player {
             plan,
             started,
             stop,
+            broke_off,
             output,
         }
+    }
+
+    /// The sound ended before the plan did, for instance because its device
+    /// was unplugged. It can be started again.
+    pub fn broke_off(&self) -> bool {
+        self.broke_off.load(Ordering::Relaxed)
     }
 
     /// Seconds since playback began.
@@ -320,6 +343,7 @@ impl Drop for Player {
 mod tests {
     use std::cell::Cell;
     use std::process::Command;
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
 
@@ -524,6 +548,84 @@ mod tests {
         assert!(late.iter().any(|(_, d)| *d > 0.1), "{late:?}");
         in_step(&late, 0.6, 1.2);
         in_step(&late, 1.6, 2.5);
+    }
+
+    /// Endless sound, and how much of it was asked for in bytes.
+    fn endless() -> (Receiver<Vec<f32>>, Arc<AtomicUsize>) {
+        let (tx, rx) = bounded(2);
+        let made = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&made);
+        thread::spawn(move || {
+            while tx.send(vec![0.5; 9600]).is_ok() {
+                count.fetch_add(9600 * 4, Ordering::Relaxed);
+            }
+        });
+        (rx, made)
+    }
+
+    #[test]
+    fn a_sleeping_computer_does_not_collect_the_sound_it_missed() {
+        // Seconds slept, whether the sound goes on by itself, and the most
+        // sound that may be asked for in megabytes.
+        for (slept, goes_on, most) in [(8.0, true, 5), (3600.0, false, 1)] {
+            let (rx, made) = endless();
+            let first = rx.recv().expect("first");
+            let now = Cell::new(0.0);
+            let mut card = SlowCard {
+                now: &now,
+                ends: 0.0,
+                hiccup: Some((1.0, slept)),
+                heard: Vec::new(),
+            };
+            let stop = AtomicBool::new(false);
+            let clock = || {
+                if now.get() > slept + 2.0 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                now.get()
+            };
+            let broke_off = pump(first, &rx, &mut card, clock, 2048, &stop);
+            assert_eq!(broke_off, !goes_on, "{slept} s");
+            let made = made.load(Ordering::Relaxed) >> 20;
+            assert!(made <= most, "{slept} s: {made} MB");
+        }
+    }
+
+    #[test]
+    fn only_an_output_that_goes_away_breaks_the_sound_off() {
+        struct Unplugged(usize);
+        impl Write for Unplugged {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self.0.saturating_sub(bytes.len());
+                if self.0 == 0 {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let run = |stopped: bool| {
+            let (rx, _) = endless();
+            let first = rx.recv().expect("first");
+            let stop = AtomicBool::new(false);
+            // Stopping playback closes the output as well.
+            let clock = || {
+                stop.store(stopped, Ordering::Relaxed);
+                0.0
+            };
+            pump(first, &rx, &mut Unplugged(20_000), clock, 2048, &stop)
+        };
+        assert!(run(false));
+        assert!(!run(true));
+        // Nor does the end of the plan.
+        let (tx, rx) = bounded(1);
+        drop(tx);
+        let stop = AtomicBool::new(false);
+        let mut out = Vec::new();
+        assert!(!pump(vec![0.5; 2048], &rx, &mut out, || 0.0, 2048, &stop));
+        assert_eq!(out.len(), 2048 * 4);
     }
 
     #[test]
