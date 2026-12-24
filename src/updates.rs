@@ -226,7 +226,7 @@ pub mod tests {
     }
 
     /// An update to `version` for an app installed in `dir`.
-    #[cfg(target_os = "linux")] // for `app::end_to_end`
+    #[cfg(all(feature = "ffmpeg", target_os = "linux"))] // for `app::end_to_end`
     pub fn offered(dir: &Path, version: &str) -> Update {
         let manager = installed(dir);
         offer(dir, version, "the new app");
