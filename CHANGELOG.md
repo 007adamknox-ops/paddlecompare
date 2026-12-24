@@ -2,7 +2,7 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## 0.1.1 (not released yet)
+## 0.1.1 (24 December 2026)
 
 Better tracking and speed, measured on real runs; what a second review of the app
 found; and small problems left from the check before 0.1.0.
