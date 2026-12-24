@@ -78,4 +78,4 @@ If you move only the videos, opening the project shows a banner with **Locate…
 
 ---
 
-*The screenshots were taken from the app itself, using test videos drawn for this guide. The numbered markers were added afterwards.*
+*The screenshots were taken from the app itself, using two real wildwater runs and test videos drawn for this guide. The numbered markers were added afterwards.*

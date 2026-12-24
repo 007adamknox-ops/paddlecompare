@@ -1,4 +1,4 @@
-<img src="packaging/paddlecompare.svg" alt="PaddleCompare logo" width="96">
+![Two wildwater kayaks, Adam and Fraser, from two runs laid over each other in PaddleCompare](docs/images/readme-banner.jpg)
 
 # PaddleCompare
 
@@ -16,6 +16,22 @@ other, so you can compare them frame by frame. It is written in Rust with
 Your video files are never changed.
 
 ![The Clip Editor with gates, river features and a tracked boat](docs/images/clip-editor.jpg)
+
+## Headcam and GoPro footage
+
+Runs filmed from the boat can be compared too. Show each run in its own tile, in
+a grid or side by side, and line them up at the same moment to see where the
+line, the boat angle or the strokes differ. Drawings help: here an arrow is
+drawn along the boat in each of three runs.
+
+![Three headcam runs in a grid, with a yellow arrow drawn along the boat in each](docs/images/headcam-grid-arrows.jpg)
+
+| The same moment without the arrows | A moment later, with the layouts to choose from above the video |
+|---|---|
+| ![The three headcam runs in a grid, without drawings](docs/images/headcam-grid-plain.jpg) | ![The three headcam runs in a grid, with the Layout buttons: Overlay, Side by side, Top / bottom, Grid and Pairs](docs/images/headcam-grid-later.jpg) |
+
+All three pictures show the grid. *Side by side* puts the runs next to each other
+in one row.
 
 ## User guide
 

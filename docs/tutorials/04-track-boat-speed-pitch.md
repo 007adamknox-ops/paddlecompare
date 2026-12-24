@@ -6,7 +6,7 @@
 
 **You need:** a clip where the boat is visible for most of the run ([tutorial 1](01-getting-started.md)).
 
-![A tracked boat with its length (3.5 m) and pitch (−5.9°) shown](../images/clip-editor.jpg)
+![A tracked boat with its length (4.5 m) and pitch (−1.7°) shown](../images/clip-editor.jpg)
 
 ## 1. Place the first bow and stern
 
@@ -52,7 +52,7 @@ The result is shown under the tools, for example *2-point: 3.50 m · 84.8 px/m*.
 
 ## 4. Draw the waterline for pitch
 
-Hull pitch (bow up or down) is shown beside each tracked boat (for example **−5.9°**). Without a waterline it is measured against the picture's horizontal, which is only right if the camera is level. To correct for a tilted camera, click **— Waterline** (key `9`) and drag along something level on the water, such as the far bank's waterline.
+Hull pitch (bow up or down) is shown beside each tracked boat (for example **−1.7°**). Without a waterline it is measured against the picture's horizontal, which is only right if the camera is level. To correct for a tilted camera, click **— Waterline** (key `9`) and drag along something level on the water, such as the far bank's waterline.
 
 ## 5. Read speed, gap and pitch in Overlay & Compare
 
