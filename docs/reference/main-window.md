@@ -47,7 +47,7 @@ Banners appear under the toolbar when something needs your attention.
 
 ![Recovery banner](../images/banner-recovery.png)
 
-**Error banner (red).** Says what went wrong, for example a video that cannot be read or a file that could not be saved. Long messages wrap, and can be scrolled. It stays until you click **Dismiss**.
+**Error banner (red).** Says what went wrong, for example a video that cannot be read or a file that could not be saved. Long messages wrap, and can be scrolled. It stays until you click **Dismiss**. One about saving or opening a project also goes away once the next save or open works.
 
 **Opening a project.** The app checks every video in the project first and shows *Opening project* meanwhile. **Cancel** keeps the project you had open.
 

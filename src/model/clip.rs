@@ -255,6 +255,28 @@ impl ClipCut {
         *self != before
     }
 
+    /// Keeps the clip inside a video whose last frame is `last`: In, Out and
+    /// the sync point move there, any other mark after it goes. `true` if
+    /// anything changed.
+    pub fn fit(&mut self, last: u64) -> bool {
+        let before = self.clone();
+        for f in [
+            &mut self.in_frame,
+            &mut self.out_frame,
+            &mut self.sync_frame,
+        ] {
+            *f = (*f).min(last);
+        }
+        self.clamp_extra_syncs();
+        self.pause_frames.retain(|f| *f <= last);
+        self.strokes.retain(|f| *f <= last);
+        self.hull_keys.retain(|k| k.frame <= last);
+        self.gate_frames.retain(|_, f| *f <= last);
+        self.gate_exact
+            .retain(|id, _| self.gate_frames.contains_key(id));
+        *self != before
+    }
+
     /// Source frame for a sync-relative frame, held at the clip edges.
     pub fn source_frame_at(&self, relative: i64) -> (u64, bool) {
         let target = (self.sync_frame as i64).saturating_add(relative);

@@ -179,7 +179,8 @@ export component CourseTab inherits EditorTab {
                 horizontal-stretch: 1;
                 model: ["Global tripod setup", "This clip only (camera moved)"];
                 current-index <=> EditorBridge.setup-scope;
-                selected => { EditorBridge.scope-changed(); root.refocus(); }
+                // Keeps the keyboard, for choosing with the arrow keys.
+                selected => { EditorBridge.scope-changed(); }
             }
         }
         PanelCaption { text: "Saved camera setups (same spot, another day)"; }

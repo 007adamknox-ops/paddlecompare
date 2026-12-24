@@ -2,6 +2,45 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.1.1 (not released yet)
+
+Small problems found in the check before 0.1.0.
+
+### Your files are safer
+
+- Opening another project while the save dialog is still on screen no longer
+  saves that project under the name you chose for the first one. Nothing is
+  saved, and the app says so.
+- A saved project is on the disk, not only in the computer's memory, when the
+  app says it is saved. A power cut right after can no longer lose it.
+- If a video was replaced by a shorter one, the app says so when you open the
+  project and asks you to check the clips cut from it. In, Out and Sync move to
+  the new end; other marks after the end are removed.
+- In the leaderboard's CSV file a name that starts with `=`, `+`, `-` or `@`
+  gets an apostrophe in front, so a spreadsheet does not run it as a formula.
+
+### Fixed
+
+- The title shows the "•" for unsaved changes at once after every change to a
+  clip, such as a penalty.
+- An error about saving or opening a project goes away by itself once the next
+  save or open works.
+- In the PDF report every run has its own colour, also without a comparison.
+- When a project has both corrections and missing videos, the notice at the top
+  names both.
+
+### Easier to use
+
+- The list of playback speeds in *Overlay & Compare* works from the keyboard:
+  the arrow keys choose, and Enter or Esc closes it. The same goes for the lists
+  of quality measurements, clip groups and *Save new marks to*.
+- Small grey, amber and green text is easier to read, in both themes.
+- In the narrowest window the panel on the right of the Clip Editor no longer
+  reaches past the edge. To make room, *Loop* shows only its symbol in a window
+  less than 1300 pixels wide.
+- The line of keys under the video starts with "? all shortcuts", which used to
+  be cut off.
+
 ## 0.1.0 (24 December 2026)
 
 The first release. The points below were put right in the release audit

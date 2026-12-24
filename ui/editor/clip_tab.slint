@@ -74,7 +74,7 @@ export component ClipTab inherits EditorTab {
             if EditorBridge.pause-summary != "" || EditorBridge.stroke-summary != "": HorizontalLayout {
                 spacing: 14px;
                 if EditorBridge.pause-summary != "": Text { text: EditorBridge.pause-summary; color: Theme.warn; font-size: 11px; }
-                Text { text: EditorBridge.stroke-summary; color: Theme.light ? #0a7ea4 : #4dd2ff; font-size: 11px; wrap: word-wrap; horizontal-stretch: 1; }
+                Text { text: EditorBridge.stroke-summary; color: Theme.light ? #0b6a8a : #4dd2ff; font-size: 11px; wrap: word-wrap; horizontal-stretch: 1; }
             }
             HorizontalLayout {
                 spacing: 6px;
@@ -160,7 +160,7 @@ export component ClipTab inherits EditorTab {
                     active: true;
                     clicked => { EditorBridge.remove-gate-penalty(i); }
                 }
-                Text { text: EditorBridge.penalty-total; color: #e0a030; vertical-alignment: center; font-size: 11px; }
+                Text { text: EditorBridge.penalty-total; color: Theme.warn; vertical-alignment: center; font-size: 11px; }
             }
             TextEdit { accessible-label: "Notes";
                 height: 56px;
