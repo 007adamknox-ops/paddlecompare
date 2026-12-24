@@ -401,6 +401,18 @@ async fn updating_script(dir: &Path) {
     a.invoke_update_later();
     assert_eq!(a.get_update_stage(), 0);
 
+    // A download that gets stuck can be cancelled, and tried again later.
+    app.c.offer_update(crate::updates::tests::stuck(dir));
+    a.invoke_update_download();
+    let job = a.get_jobs().row_data(0).expect("job");
+    assert!(job.can_cancel && a.get_update_stage() == 0);
+    wait(300).await;
+    assert_eq!(a.get_jobs().row_count(), 1);
+    a.invoke_cancel_job(job.id);
+    until("the banner again", || a.get_update_stage() == 1).await;
+    assert_eq!(a.get_jobs().row_count(), 0);
+    assert!(a.get_error().is_empty() && app.status() == "Download cancelled");
+
     app.c
         .offer_update(crate::updates::tests::offered(dir, "0.2.0"));
     assert_eq!(a.get_update_stage(), 1);
