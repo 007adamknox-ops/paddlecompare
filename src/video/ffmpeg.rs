@@ -207,6 +207,86 @@ struct Scaler {
     src: (Pixel, u32, u32, Colours),
 }
 
+/// Scales pictures from the graphics card on several threads: the processor is
+/// free while the card decodes, and one thread is slower than the card with 4K.
+struct SharedScaler {
+    ctx: *mut ff::ffi::SwsContext,
+    src: (Pixel, u32, u32, Colours),
+    size: (u32, u32),
+}
+
+// SAFETY: the context belongs to this value alone and is only used through
+// `&mut self`.
+unsafe impl Send for SharedScaler {}
+
+impl Drop for SharedScaler {
+    fn drop(&mut self) {
+        // SAFETY: made by `sws_alloc_context` and freed only here.
+        unsafe { ff::ffi::sws_freeContext(self.ctx) };
+    }
+}
+
+impl SharedScaler {
+    /// More threads than this gain nothing: the copy from the card remains.
+    const THREADS: usize = 4;
+
+    fn new(src: (Pixel, u32, u32, Colours), size: (u32, u32)) -> Option<Self> {
+        let threads =
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(Self::THREADS));
+        let options = [
+            (c"srcw", i64::from(src.1)),
+            (c"srch", i64::from(src.2)),
+            (c"src_format", ff::ffi::AVPixelFormat::from(src.0) as i64),
+            (c"dstw", i64::from(size.0)),
+            (c"dsth", i64::from(size.1)),
+            (
+                c"dst_format",
+                ff::ffi::AVPixelFormat::from(Pixel::RGBA) as i64,
+            ),
+            (c"sws_flags", i64::from(scaling::Flags::BILINEAR.bits())),
+            (c"threads", threads as i64),
+        ];
+        // SAFETY: a new context, checked for null and freed by `drop` whatever
+        // happens; its options are set before it is initialised.
+        unsafe {
+            let ctx = ff::ffi::sws_alloc_context();
+            if ctx.is_null() {
+                return None;
+            }
+            let new = Self { ctx, src, size };
+            for (name, value) in options {
+                if ff::ffi::av_opt_set_int(ctx.cast(), name.as_ptr(), value, 0) < 0 {
+                    return None;
+                }
+            }
+            if ff::ffi::sws_init_context(ctx, std::ptr::null_mut(), std::ptr::null_mut()) < 0 {
+                return None;
+            }
+            set_colours_of(ctx, src.3, false);
+            Some(new)
+        }
+    }
+
+    /// The picture as tightly packed RGBA.
+    fn run(&mut self, frame: &AvFrame) -> Option<Vec<u8>> {
+        let mut rgba = AvFrame::new(Pixel::RGBA, self.size.0, self.size.1);
+        // SAFETY: both frames are valid and have the sizes and formats the
+        // context was made for.
+        let r = unsafe { ff::ffi::sws_scale_frame(self.ctx, rgba.as_mut_ptr(), frame.as_ptr()) };
+        (r >= 0).then(|| packed(&rgba, self.size))
+    }
+}
+
+/// An RGBA picture without FFmpeg's padding at the end of every row.
+fn packed(rgba: &AvFrame, (w, h): (u32, u32)) -> Vec<u8> {
+    let (row, stride, data) = (w as usize * 4, rgba.stride(0), rgba.data(0));
+    let mut out = Vec::with_capacity(row * h as usize);
+    for y in 0..h as usize {
+        out.extend_from_slice(&data[y * stride..y * stride + row]);
+    }
+    out
+}
+
 /// The colours a frame says it has. Untagged video follows the usual rule:
 /// BT.709 for HD, BT.601 for smaller pictures.
 fn colours_of(frame: &AvFrame) -> Colours {
@@ -235,13 +315,19 @@ pub fn default_matrix(w: u32, h: u32) -> i32 {
 
 /// Tells a scaler which YUV matrix and range its YUV side uses (`from` when
 /// reading YUV, `to` when writing it); the other side is RGB.
-pub fn set_colours(ctx: &mut scaling::Context, (matrix, full): Colours, writing: bool) {
+pub fn set_colours(ctx: &mut scaling::Context, colours: Colours, writing: bool) {
+    // SAFETY: the context is valid and borrowed for the call.
+    unsafe { set_colours_of(ctx.as_mut_ptr(), colours, writing) }
+}
+
+/// # Safety
+/// `c` must be a valid, initialised context.
+unsafe fn set_colours_of(c: *mut ff::ffi::SwsContext, (matrix, full): Colours, writing: bool) {
     // SAFETY: a valid context; the tables are static and only read.
     unsafe {
         let table = ff::ffi::sws_getCoefficients(matrix);
         let (mut a, mut b) = (std::ptr::null_mut(), std::ptr::null_mut());
         let (mut src, mut dst, mut bright, mut contrast, mut sat) = (0, 0, 0, 1 << 16, 1 << 16);
-        let c = ctx.as_mut_ptr();
         if ff::ffi::sws_getColorspaceDetails(
             c,
             &mut a,
@@ -332,6 +418,9 @@ pub struct FfmpegDecoder {
     position: Option<u64>,
     eof_sent: bool,
     ring: FrameRing,
+    shared_scaler: Option<SharedScaler>,
+    /// The last picture came from the graphics card.
+    on_card: bool,
 }
 
 // SAFETY: every FFmpeg object in here is owned by this decoder alone and none
@@ -436,10 +525,19 @@ impl FfmpegDecoder {
             position: None,
             eof_sent: false,
             ring: FrameRing::new(options.cache_radius, options.cache_budget_bytes),
+            shared_scaler: None,
+            on_card: false,
         })
     }
 
     /// index = round((pts - start) · time_base · fps)
+    /// Whether the graphics card really decodes this video: it is asked for
+    /// with [`DecodeOptions::hardware`], but may not know the format. Known
+    /// once a frame was read.
+    pub fn on_card(&self) -> bool {
+        self.on_card
+    }
+
     fn pts_to_index(&self, pts: i64) -> u64 {
         let seconds = (pts - self.start_pts) as f64 * f64::from(self.time_base);
         self.info.fps.seconds_to_frame(seconds).max(0) as u64
@@ -520,10 +618,11 @@ impl FfmpegDecoder {
         let colours = colours_of(frame);
         // GPU surface: download to system memory (NV12 / P010) first.
         let downloaded;
-        let frame = if matches!(
+        self.on_card = matches!(
             frame.format(),
             Pixel::CUDA | Pixel::VAAPI | Pixel::D3D11 | Pixel::VIDEOTOOLBOX
-        ) {
+        );
+        let frame = if self.on_card {
             let mut sw = AvFrame::empty();
             // SAFETY: both frames are valid; FFmpeg allocates `sw`'s buffers.
             let r =
@@ -539,6 +638,15 @@ impl FfmpegDecoder {
             frame
         };
         let src = (frame.format(), frame.width(), frame.height(), colours);
+        if self.on_card {
+            if self.shared_scaler.as_ref().is_none_or(|s| s.src != src) {
+                self.shared_scaler = SharedScaler::new(src, self.out_size);
+            }
+            // If that is not possible, one thread does it below.
+            if let Some(out) = self.shared_scaler.as_mut().and_then(|s| s.run(frame)) {
+                return Ok((self.out_size.0, self.out_size.1, out));
+            }
+        }
         if self.scaler.as_ref().is_none_or(|s| s.src != src) {
             let (ow, oh) = self.out_size;
             let mut ctx = scaling::Context::get(
@@ -593,14 +701,7 @@ impl FfmpegDecoder {
         }
         let mut rgba = AvFrame::empty();
         scaler.ctx.run(frame, &mut rgba)?;
-        // Strip FFmpeg's per-row alignment padding into a tightly packed buffer.
-        let stride = rgba.stride(0);
-        let data = rgba.data(0);
-        let mut out = Vec::with_capacity(row * h as usize);
-        for y in 0..h as usize {
-            out.extend_from_slice(&data[y * stride..y * stride + row]);
-        }
-        Ok((w, h, out))
+        Ok((w, h, packed(&rgba, (w, h))))
     }
 
     /// Decodes up to `target`, caching every frame that lands in the ring window.

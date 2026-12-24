@@ -182,7 +182,14 @@ pub fn build(path: &Path, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> anyhow
     }
     fs::create_dir_all(folder)?;
     let part = target.with_extension("part.mp4");
-    let done = write_proxy(path, &part, cancel, progress);
+    let mut done = Err(anyhow::anyhow!("not tried"));
+    if card_can_help(path) {
+        done = write_proxy(path, &part, true, cancel, progress);
+    }
+    // Without a graphics card, or when it gave up halfway: the processor.
+    if done.is_err() {
+        done = write_proxy(path, &part, false, cancel, progress);
+    }
     if !matches!(done, Ok(true)) {
         let _ = fs::remove_file(&part);
         return done;
@@ -192,23 +199,68 @@ pub fn build(path: &Path, cancel: &AtomicBool, progress: &dyn Fn(f32)) -> anyhow
     Ok(true)
 }
 
+/// Decoding for a proxy: the original itself (never a proxy), one frame after
+/// the other.
+#[cfg(feature = "ffmpeg")]
+const fn reading(hardware: bool) -> super::DecodeOptions {
+    super::DecodeOptions {
+        max_width: Some(PROXY_WIDTH),
+        cache_radius: 2,
+        cache_budget_bytes: 64 << 20,
+        hardware,
+        proxy_epoch: 0,
+    }
+}
+
+/// Whether the graphics card can decode this video, and gives the pictures
+/// the processor gives. A proxy is kept and used for months, so a driver that
+/// shows something else must not make it.
+#[cfg(feature = "ffmpeg")]
+fn card_can_help(path: &Path) -> bool {
+    if !super::hardware_available() {
+        return false;
+    }
+    use super::FrameDecoder;
+    let first_frames = |hardware| -> Option<(Vec<super::RgbaFrame>, bool)> {
+        let mut decoder = super::ffmpeg::FfmpegDecoder::open(path, reading(hardware)).ok()?;
+        let last = decoder.info().total_frames.saturating_sub(1);
+        let frames: Option<Vec<_>> = (0..=last.min(2)).map(|i| decoder.frame(i).ok()).collect();
+        Some((frames?, decoder.on_card()))
+    };
+    // A format the card does not know is decoded by the processor either way,
+    // and faster when it was not asked for the card first.
+    let Some((card, true)) = first_frames(true) else {
+        return false;
+    };
+    first_frames(false)
+        .is_some_and(|(plain, _)| card.iter().zip(&plain).all(|(a, b)| same_picture(a, b)))
+}
+
+/// Equal but for rounding: decoders may differ by a shade when scaling.
+#[cfg(feature = "ffmpeg")]
+fn same_picture(a: &super::RgbaFrame, b: &super::RgbaFrame) -> bool {
+    if (a.width, a.height) != (b.width, b.height) || a.pixels().is_empty() {
+        return false;
+    }
+    let apart: u64 = a
+        .pixels()
+        .iter()
+        .zip(b.pixels())
+        .map(|(x, y)| u64::from(x.abs_diff(*y)))
+        .sum();
+    apart / a.pixels().len() as u64 <= 1
+}
+
 #[cfg(feature = "ffmpeg")]
 fn write_proxy(
     path: &Path,
     part: &Path,
+    hardware: bool,
     cancel: &AtomicBool,
     progress: &dyn Fn(f32),
 ) -> anyhow::Result<bool> {
     use anyhow::Context;
-    let options = super::DecodeOptions {
-        max_width: Some(PROXY_WIDTH),
-        cache_radius: 2,
-        cache_budget_bytes: 64 << 20,
-        hardware: false,
-        proxy_epoch: 0,
-    };
-    // Decode the original directly (never a stale proxy).
-    let mut decoder = super::open_decoder(path, options)?;
+    let mut decoder = super::open_decoder(path, reading(hardware))?;
     let info = decoder.info();
     let mut writer: Option<crate::export::Mp4Writer> = None;
     for i in 0..info.total_frames {
@@ -345,6 +397,68 @@ mod tests {
         let b = super::super::probe(&proxy).expect("probe proxy");
         assert_eq!((a.total_frames, a.fps), (b.total_frames, b.fps));
         assert_eq!((b.width, b.height), (1280, 720));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// How long a proxy takes with and without the graphics card, and how fast
+    /// the videos play side by side with and without one:
+    /// `RVC_VIDEOS=a.mp4:b.mp4 cargo test how_fast -- --ignored --nocapture`
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    #[ignore = "measures; needs RVC_VIDEOS"]
+    fn how_fast_proxies_are_built_and_played() {
+        use super::super::{DecoderKey, DecoderPool, FrameRequest, Lane};
+        use crate::model::SourceId;
+        use std::time::Instant;
+        let videos: Vec<PathBuf> =
+            std::env::split_paths(&std::env::var_os("RVC_VIDEOS").expect("RVC_VIDEOS")).collect();
+        let dir = std::env::temp_dir().join(format!("rvc-proxy-speed-{}", std::process::id()));
+        // Keep the test away from the real cache.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", &dir) };
+        super::super::init_backend().expect("init");
+        fs::create_dir_all(&dir).expect("dir");
+        println!("the card helps: {}", card_can_help(&videos[0]));
+        for hardware in [false, true] {
+            let started = Instant::now();
+            let part = dir.join("part.mp4");
+            write_proxy(
+                &videos[0],
+                &part,
+                hardware,
+                &AtomicBool::new(false),
+                &|_| {},
+            )
+            .expect("built");
+            println!("built, card {hardware}: {:.2?}", started.elapsed());
+        }
+        for v in &videos {
+            build(v, &AtomicBool::new(false), &|_| {}).expect("build");
+        }
+        for width in [1920, PROXY_WIDTH] {
+            let mut pool = DecoderPool::new(super::super::DecodeOptions {
+                max_width: Some(width),
+                ..reading(false)
+            });
+            let mut show = |index| {
+                let requests = videos.iter().enumerate().map(|(i, path)| FrameRequest {
+                    key: DecoderKey {
+                        source: SourceId(i as u64),
+                        lane: Lane::Layer(i),
+                    },
+                    path,
+                    index,
+                    extras: Vec::new(),
+                });
+                for f in pool.frames(requests.collect()) {
+                    f.expect("frame");
+                }
+            };
+            show(0);
+            let started = Instant::now();
+            (1..=200).for_each(&mut show);
+            let rate = 200.0 / started.elapsed().as_secs_f64();
+            println!("played at {width}: {rate:.0} pictures a second");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }
