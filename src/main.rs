@@ -47,6 +47,7 @@ fn main() -> Result<()> {
     dirs::adopt_old();
     video::init_backend()?;
     app::settings::apply_startup();
+    app::add_symbols();
     let ui = AppWindow::new()?;
     // The desktop finds the name and icon through packaging/paddlecompare.desktop.
     slint::set_xdg_app_id("paddlecompare")?;
@@ -63,6 +64,7 @@ fn main() -> Result<()> {
 
     let controller = app::Controller::install(&ui, engine)?;
     controller.look_for_updates_soon();
+    sys::answer_the_system(app::may_quit, app::open_files);
     let ended = ui.run();
     controller.shutdown();
     ended?;

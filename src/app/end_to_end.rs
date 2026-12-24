@@ -351,7 +351,11 @@ async fn updating_script(dir: &Path) {
     until("download", || a.get_update_stage() == 2).await;
 
     // Unsaved work: asks, and nothing happens on Cancel.
+    assert!(super::may_quit());
     app.c.mark_dirty();
+    assert!(!super::may_quit());
+    assert!(a.get_unsaved_prompt().contains("before closing"));
+    a.invoke_unsaved_cancel();
     a.invoke_update_install();
     assert!(a.get_unsaved_prompt().contains("installing the update"));
     a.invoke_unsaved_cancel();
@@ -987,9 +991,8 @@ async fn script(dir: &Path) {
     assert_eq!(app.c.state.borrow().path.as_deref(), Some(saved.as_path()));
 
     // Opening the saved file over it asks first, then shows what was saved.
-    app.c
-        .unless_unsaved(super::unsaved::Pending::OpenPath(saved.clone()));
-    assert!(!a.get_unsaved_prompt().is_empty());
+    super::open_files(vec![saved.clone()]);
+    until("question", || !a.get_unsaved_prompt().is_empty()).await;
     press(&app, "Don't save");
     until("open", || paddlers(&app.project()) == ["Ann", "Ann"]).await;
     let opened = app.project();

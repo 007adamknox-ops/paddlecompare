@@ -74,4 +74,4 @@ Zooming only changes your view. It never changes the video, the marks or the exp
 
 Drop video files onto the window to import them. Drop a `.json` project to open it.
 
-You can also open them from the file manager: right-click a video or a project and choose *Open with → PaddleCompare*, or double-click a `.vcproj.json` project (after installing the RPM). If you added the app with `packaging/install.sh` instead, only projects open this way; drag videos onto the window.
+You can also open them from the file manager: right-click a video or a project and choose *Open with → PaddleCompare*, or double-click a `.vcproj.json` project (after installing the RPM). If you added the app with `packaging/install.sh` instead, only projects open this way; drag videos onto the window. On a Mac, *Open With* in the Finder works for both.

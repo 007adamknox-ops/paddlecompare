@@ -1,7 +1,9 @@
 # Builds an installable Fedora 45 RPM (and a plain binary archive), the AppImage
-# for other Linux systems and the Windows installer, the last two with their
-# update files. Runs when a version tag is pushed:
+# for other Linux systems and the installers for Windows and macOS, the last
+# three with their update files. Runs when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
+# Give the changelog a heading with the version and the date first: that part of
+# it, after packaging/release-notes.md, is what the release says.
 # The release appears once all of it is there: installed copies look for the
 # newest one. Started by hand it only builds, and keeps the files with the run.
 name: Release
@@ -10,6 +12,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      only_mac:
+        description: Only the Mac installers (a Mac can be hard to get)
+        type: boolean
 
 permissions:
   contents: read
@@ -19,6 +25,7 @@ env:
 
 jobs:
   rpm:
+    if: ${{ !inputs.only_mac }}
     runs-on: ubuntu-latest
     container: fedora:45
     steps:
@@ -36,6 +43,10 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "The tag is $GITHUB_REF_NAME but Cargo.toml says $version" >&2
+            exit 1
+          fi
+          if ! grep -q "^## $version " CHANGELOG.md; then
+            echo "CHANGELOG.md does not say what is new in $version" >&2
             exit 1
           fi
 
@@ -76,6 +87,7 @@ jobs:
   # The AppImage's contents. Built on an old system: it needs one at least as
   # new to run (Ubuntu 22.04, Debian 12, Fedora 36).
   appdir:
+    if: ${{ !inputs.only_mac }}
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     defaults:
@@ -163,6 +175,7 @@ jobs:
           path: releases/
 
   windows:
+    if: ${{ !inputs.only_mac }}
     runs-on: windows-latest
     defaults:
       run:
@@ -212,16 +225,99 @@ jobs:
       - name: Install, update and remove it
         run: |
           packaging/windows/installer.sh dist 99.0.0 newer
-          packaging/windows/try-installer.sh releases newer
+          packaging/windows/try-installer.sh releases newer window.png
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-window
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 7
 
       - uses: actions/upload-artifact@v7
         with:
           name: paddlecompare-windows-installer
           path: releases/
 
+  macos:
+    name: macos (${{ matrix.processor }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { processor: apple, channel: osx-arm64, runner: macos-15 }
+          - { processor: intel, channel: osx-x64, runner: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/ffmpeg
+
+      - name: Rust toolchain
+        run: |
+          rustup update stable --no-self-update
+          rustup component add clippy
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: App
+        run: packaging/macos/app.sh PaddleCompare.app
+
+      - name: Packaging tool
+        run: |
+          version=$(grep -A1 '^name = "velopack"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          dotnet tool install -g vpk --version "$version"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          # vpk looks for .NET where Apple's installer puts it. These Macs have it
+          # elsewhere: "Microsoft.NETCore.App 10.0.5 [HERE/shared/Microsoft.NETCore.App]".
+          DOTNET_ROOT="$(dotnet --list-runtimes | sed -n 's:^Microsoft\.NETCore\.App .*\[\(.*\)/shared/.*:\1:p' | head -n 1)"
+          export DOTNET_ROOT
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          "$HOME/.dotnet/tools/vpk" --help > /dev/null
+
+      # With the version before at hand, the update only holds what changed.
+      - name: The version before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p releases
+          if gh release view > /dev/null 2>&1; then
+            vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" --channel ${{ matrix.channel }} --outputDir releases ||
+              echo "No Mac version to compare with: the update is a full one"
+          fi
+
+      - name: Installer
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          packaging/macos/installer.sh PaddleCompare.app "$version" releases
+          ls -l releases
+
+      - name: Install, open and update it
+        run: |
+          packaging/macos/installer.sh PaddleCompare.app 99.0.0 newer
+          packaging/macos/try-installer.sh releases newer window.png
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-window-${{ matrix.processor }}
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paddlecompare-macos-${{ matrix.processor }}
+          path: releases/
+
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [rpm, appimage, windows]
+    needs: [rpm, appimage, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -246,16 +342,37 @@ jobs:
           name: paddlecompare-appimage
           path: appimage
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: paddlecompare-macos-apple
+          path: macos-apple
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: paddlecompare-macos-intel
+          path: macos-intel
+
       - name: Release
         run: |
           version=$(grep -A1 '^name = "velopack"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
           dotnet tool install -g vpk --version "$version"
           # A draft until everything is attached.
-          for system in "win windows" "linux appimage"; do
+          for system in "win windows" "linux appimage" "osx-arm64 macos-apple" "osx-x64 macos-intel"; do
             read -r channel folder <<< "$system"
             ~/.dotnet/tools/vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
               --channel "$channel" --outputDir "$folder" --tag "$GITHUB_REF_NAME" --releaseName "PaddleCompare ${GITHUB_REF_NAME#v}" --merge
           done
           find linux -name '*.rpm' -o -name '*.tar.gz' | xargs gh release upload "$GITHUB_REF_NAME" --clobber
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+          # Installed copies follow this release from the moment it is public.
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' > there.txt
+          for file in releases.{win,linux,osx-arm64,osx-x64}.json PaddleCompare-win-Setup.exe PaddleCompare.AppImage \
+            PaddleCompare-osx-{arm64,x64}-Setup.pkg "paddlecompare-${GITHUB_REF_NAME#v}-1.x86_64.rpm"; do
+            grep -qxF "$file" there.txt || { echo "$file is missing: the release stays a draft" >&2; cat there.txt >&2; exit 1; }
+          done
+          # Which file to take, then this version's part of the changelog.
+          {
+            cat packaging/release-notes.md
+            awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md |
+              sed "s|](docs/|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/|g"
+          } > notes.md
           gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --draft=false --latest

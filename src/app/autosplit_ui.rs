@@ -108,8 +108,9 @@ impl Controller {
                         self.refresh_compare_structure();
                         self.refresh_leaderboard();
                         self.set_status(format!(
-                            "Added {}: open each to set its sync frame and paddler (Ctrl+Z removes them)",
-                            counted(n, "run clip")
+                            "Added {}: open each to set its sync frame and paddler ({} removes them)",
+                            counted(n, "run clip"),
+                            crate::sys::ctrl!("Z")
                         ));
                     }
                     Err(e) => self.set_error(format!("Auto-split failed: {e}")),

@@ -300,7 +300,7 @@ pub fn summarize_with(
         };
         let segment_mps = prev_time
             .zip(dist_since)
-            .and_then(|(p, d)| (t > p && d > 0.0).then(|| d / (t - p)));
+            .and_then(|(p, d)| (t > p && d > 0.0).then_some(d / (t - p)));
         splits.push(SplitTime {
             gate: g.name.clone(),
             seconds: t,

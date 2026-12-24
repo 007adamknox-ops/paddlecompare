@@ -8,6 +8,8 @@ Press `?` anywhere (or the **?** button on the toolbar) to see this sheet in the
 
 Shortcuts work as soon as a tab is open. After typing in a text box, click the video once so letters go to the shortcuts again.
 
+On a Mac, press `⌘` (Command) wherever this guide says `Ctrl`; the app itself shows `⌘`. macOS uses `F11` for itself: go to full screen with **View ▾ → Full screen**.
+
 ## Moving around without the mouse
 
 | Keys | Action |

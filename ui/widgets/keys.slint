@@ -5,6 +5,14 @@
 import { AppBridge } from "../bridge.slint";
 import { Theme } from "../theme.slint";
 
+// How this computer writes a shortcut. What the keys do is the same everywhere:
+// on a Mac, `control` is the Command key.
+export global Shortcut {
+    out property <bool> mac: Platform.os == OperatingSystemType.macos;
+    pure public function ctrl(key: string) -> string { return mac ? "⌘" + key : "Ctrl+" + key; }
+    pure public function ctrl-shift(key: string) -> string { return mac ? "⇧⌘" + key : "Ctrl+Shift+" + key; }
+}
+
 // Takes the keyboard whenever its view comes on screen and after a dialog
 // closes, so shortcuts work without clicking the video first.
 export component ViewKeys inherits FocusScope {

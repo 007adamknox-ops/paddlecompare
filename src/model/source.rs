@@ -121,47 +121,6 @@ fn gcd(mut a: u32, mut b: u32) -> u32 {
     a.max(1)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trimmed_gopro_rate_resolves_to_2997() {
-        let avg = FrameRate::new(196_000_000, 6_005_999);
-        let cadence = FrameRate::new(30000, 1001);
-        assert_eq!(
-            FrameRate::pick(Some(avg), Some(cadence)),
-            Some(FrameRate::new(30000, 1001))
-        );
-        // Variable-rate phone clip: cadence is a container tick, keep the average.
-        assert_eq!(
-            FrameRate::pick(
-                Some(FrameRate::new(2997, 100)),
-                Some(FrameRate::new(90000, 1))
-            ),
-            Some(FrameRate::new(30000, 1001))
-        );
-        assert_eq!(
-            FrameRate::new(196_000_000, 6_005_999).standardize(),
-            FrameRate::new(16317, 500)
-        );
-        assert_eq!(FrameRate::new(25, 1).standardize(), FrameRate::new(25, 1));
-    }
-
-    #[test]
-    fn every_standard_rate_stays_itself() {
-        for (num, den) in FrameRate::STANDARD {
-            let rate = FrameRate::new(num, den);
-            assert_eq!(FrameRate::pick(Some(rate), Some(rate)), Some(rate));
-            // A little off, as an average over a trimmed file is.
-            for share in [0.9997, 1.0003] {
-                let near = FrameRate::new((rate.as_f64() * share * 1e6) as u32, 1_000_000);
-                assert_eq!(near.standardize(), rate, "{} fps", near.as_f64());
-            }
-        }
-    }
-}
-
 impl Default for FrameRate {
     fn default() -> Self {
         Self::new(30, 1)
@@ -205,5 +164,46 @@ impl SourceVideo {
             self.fps.as_f64(),
             self.total_frames
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trimmed_gopro_rate_resolves_to_2997() {
+        let avg = FrameRate::new(196_000_000, 6_005_999);
+        let cadence = FrameRate::new(30000, 1001);
+        assert_eq!(
+            FrameRate::pick(Some(avg), Some(cadence)),
+            Some(FrameRate::new(30000, 1001))
+        );
+        // Variable-rate phone clip: cadence is a container tick, keep the average.
+        assert_eq!(
+            FrameRate::pick(
+                Some(FrameRate::new(2997, 100)),
+                Some(FrameRate::new(90000, 1))
+            ),
+            Some(FrameRate::new(30000, 1001))
+        );
+        assert_eq!(
+            FrameRate::new(196_000_000, 6_005_999).standardize(),
+            FrameRate::new(16317, 500)
+        );
+        assert_eq!(FrameRate::new(25, 1).standardize(), FrameRate::new(25, 1));
+    }
+
+    #[test]
+    fn every_standard_rate_stays_itself() {
+        for (num, den) in FrameRate::STANDARD {
+            let rate = FrameRate::new(num, den);
+            assert_eq!(FrameRate::pick(Some(rate), Some(rate)), Some(rate));
+            // A little off, as an average over a trimmed file is.
+            for share in [0.9997, 1.0003] {
+                let near = FrameRate::new((rate.as_f64() * share * 1e6) as u32, 1_000_000);
+                assert_eq!(near.standardize(), rate, "{} fps", near.as_f64());
+            }
+        }
     }
 }

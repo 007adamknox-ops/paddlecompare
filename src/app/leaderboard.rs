@@ -363,8 +363,9 @@ impl Controller {
                 .filter(|(_, r, _)| matches!(r[7], Cell::Num(Some(_), _)))
                 .count();
             let summary = format!(
-                "{}, {timed} timed. Times need Start and Finish gate crossings; speeds need hull keyframes and a calibration, or distances between split gates. Ctrl+click a row to open it in the Clip Editor.",
-                counted(rows.len(), "run")
+                "{}, {timed} timed. Times need Start and Finish gate crossings; speeds need hull keyframes and a calibration, or distances between split gates. {} a row to open it in the Clip Editor.",
+                counted(rows.len(), "run"),
+                crate::sys::ctrl!("click")
             );
             let order: Vec<ClipId> = rows.iter().map(|(id, _, _)| *id).collect();
             let named: Vec<(String, Vec<SplitTime>)> = rows

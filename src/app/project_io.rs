@@ -9,7 +9,7 @@ use slint::ComponentHandle;
 
 use super::convert::counted;
 use super::jobs::Job;
-use super::{Controller, EditorSession};
+use super::{Controller, EditorSession, with_controller};
 use crate::model::{Project, SourceId, SourceVideo};
 use crate::video;
 use crate::{AppBridge, AppWindow, EditorBridge};
@@ -118,6 +118,12 @@ pub(super) fn open_arguments(ctrl: &Rc<Controller>) {
     if !paths.is_empty() {
         ctrl.handle_dropped(paths);
     }
+}
+
+/// Files opened with the app while it runs (the Finder on a Mac), or as it
+/// starts there.
+pub fn open_files(paths: Vec<PathBuf>) {
+    let _ = slint::invoke_from_event_loop(move || with_controller(|c| c.handle_dropped(paths)));
 }
 
 impl Controller {

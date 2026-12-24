@@ -2,6 +2,7 @@
 
 import { AppBridge } from "../bridge.slint";
 import { Theme } from "../theme.slint";
+import { Shortcut } from "keys.slint";
 
 component KeyRow inherits HorizontalLayout {
     in property <string> keys;
@@ -56,12 +57,12 @@ export component ShortcutsHelp inherits Rectangle {
                     KeyRow { keys: "Shift + ← / →"; what: "Step ten frames"; }
                     KeyRow { keys: "J / K / L"; what: "Shuttle back / stop / forward"; }
                     KeyRow { keys: "B"; what: "Loop playback on / off"; }
-                    KeyRow { keys: "+ / − / Ctrl+0"; what: "Zoom in / out / fit"; }
+                    KeyRow { keys: "+ / − / " + Shortcut.ctrl("0"); what: "Zoom in / out / fit"; }
                     Rectangle { height: 6px; }
                     Heading { text: "Everywhere"; }
-                    KeyRow { keys: "Ctrl+S"; what: "Save (with Shift: save as)"; }
-                    KeyRow { keys: "Ctrl+O / Ctrl+N"; what: "Open / new project"; }
-                    KeyRow { keys: "Ctrl+Z / Ctrl+Y"; what: "Undo / redo"; }
+                    KeyRow { keys: Shortcut.ctrl("S"); what: "Save (with Shift: save as)"; }
+                    KeyRow { keys: Shortcut.ctrl("O") + " / " + Shortcut.ctrl("N"); what: "Open / new project"; }
+                    KeyRow { keys: Shortcut.ctrl("Z") + " / " + Shortcut.ctrl("Y"); what: "Undo / redo"; }
                     KeyRow { keys: "F / F11"; what: "Theatre mode / full screen"; }
                     KeyRow { keys: "?"; what: "This sheet"; }
                     Rectangle { height: 6px; }
