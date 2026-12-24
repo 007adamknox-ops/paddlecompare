@@ -318,6 +318,7 @@ impl Drop for Player {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::process::Command;
 
     use super::*;
@@ -437,28 +438,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A sound card that takes a while to wake up, then plays in real time.
-    struct SlowCard {
-        started: Instant,
-        wakes: f64,
-        written: usize,
+    /// A sound card that takes a while to wake up and holds 2048 samples. The
+    /// time is made up: a busy computer would play tricks on real time.
+    struct SlowCard<'a> {
+        now: &'a Cell<f64>,
+        /// When everything written so far has been played.
+        ends: f64,
+        /// When the computer is busy with something else, and for how long.
+        hiccup: Option<(f64, f64)>,
         heard: Vec<(f64, f32)>,
     }
 
-    impl Write for SlowCard {
+    impl Write for SlowCard<'_> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
             let n = bytes.len() / 8;
+            let seconds = |samples: usize| samples as f64 / f64::from(RATE);
             // Room comes free as sound is played.
-            let room_at =
-                self.wakes + (self.written + n).saturating_sub(2048) as f64 / f64::from(RATE);
-            let now = self.started.elapsed().as_secs_f64();
-            if self.written + n > 2048 && room_at > now {
-                thread::sleep(Duration::from_secs_f64(room_at - now));
+            let mut now = self.now.get().max(self.ends + seconds(n) - seconds(2048));
+            if let Some((_, long)) = self.hiccup.take_if(|(at, _)| now >= *at) {
+                now += long;
             }
-            let plays_at = self.wakes + self.written as f64 / f64::from(RATE) + OUTPUT_DELAY;
+            self.now.set(now);
+            // Once it has run out, it goes on with what comes next.
+            let plays_at = self.ends.max(now);
             let b = bytes.as_chunks::<4>().0[0];
-            self.heard.push((plays_at, f32::from_ne_bytes(b)));
-            self.written += n;
+            self.heard
+                .push((plays_at + OUTPUT_DELAY, f32::from_ne_bytes(b)));
+            self.ends = plays_at + seconds(n);
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -466,8 +472,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sound_catches_up_with_the_picture() {
+    /// How late each piece of sound is heard: when, and by how much.
+    fn lateness(hiccup: Option<(f64, f64)>) -> Vec<(f64, f64)> {
         // The level is the time, so what is heard shows how far it is off.
         let (tx, rx) = bounded(2);
         let source = thread::spawn(move || {
@@ -482,32 +488,42 @@ mod tests {
             }
         });
         let first = rx.recv().expect("first");
-        let started = Instant::now();
+        let now = Cell::new(0.0);
         let mut card = SlowCard {
-            started,
-            wakes: 0.24,
-            written: 0,
+            now: &now,
+            ends: 0.24,
+            hiccup,
             heard: Vec::new(),
         };
         let stop = AtomicBool::new(false);
-        pump(
-            first,
-            &rx,
-            &mut card,
-            || started.elapsed().as_secs_f64(),
-            2048,
-            &stop,
-        );
+        pump(first, &rx, &mut card, || now.get(), 2048, &stop);
         drop(rx);
         source.join().expect("source");
-        let late: Vec<f64> = card
-            .heard
+        card.heard
             .iter()
-            .filter(|(at, _)| (0.6..1.5).contains(at))
-            .map(|&(at, v)| at - f64::from(v))
-            .collect();
-        assert!(late.len() > 40);
-        assert!(late.iter().all(|d| d.abs() < 0.08), "{late:?}");
+            .map(|&(at, v)| (at, at - f64::from(v)))
+            .collect()
+    }
+
+    #[test]
+    fn sound_catches_up_with_the_picture() {
+        let in_step = |late: &[(f64, f64)], from: f64, to: f64| {
+            let part: Vec<_> = late
+                .iter()
+                .filter(|(at, _)| (from..to).contains(at))
+                .collect();
+            assert!(part.len() as f64 > (to - from) * 80.0, "{part:?}");
+            assert!(part.iter().all(|(_, d)| d.abs() < 0.05), "{part:?}");
+        };
+        // After the card has woken up,
+        let late = lateness(None);
+        assert!(late[0].1 > 0.2, "{:?}", late[0]);
+        in_step(&late, 0.6, 2.5);
+        // and after the computer was too busy to send any sound for a while.
+        let late = lateness(Some((1.2, 0.25)));
+        assert!(late.iter().any(|(_, d)| *d > 0.1), "{late:?}");
+        in_step(&late, 0.6, 1.2);
+        in_step(&late, 1.6, 2.5);
     }
 
     #[test]

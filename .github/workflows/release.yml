@@ -12,6 +12,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      only_mac:
+        description: Only the Mac installers (a Mac can be hard to get)
+        type: boolean
 
 permissions:
   contents: read
@@ -21,6 +25,7 @@ env:
 
 jobs:
   rpm:
+    if: ${{ !inputs.only_mac }}
     runs-on: ubuntu-latest
     container: fedora:45
     steps:
@@ -82,6 +87,7 @@ jobs:
   # The AppImage's contents. Built on an old system: it needs one at least as
   # new to run (Ubuntu 22.04, Debian 12, Fedora 36).
   appdir:
+    if: ${{ !inputs.only_mac }}
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     defaults:
@@ -169,6 +175,7 @@ jobs:
           path: releases/
 
   windows:
+    if: ${{ !inputs.only_mac }}
     runs-on: windows-latest
     defaults:
       run:
