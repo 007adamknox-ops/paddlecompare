@@ -35,7 +35,9 @@ It uses the FFmpeg libraries and the `ffmpeg` program. Either
 provides them. With `ffmpeg-free` some formats cannot be read or written.
 
 `paddlecompare --version` tells which version you have; the
-[changelog](CHANGELOG.md) says what is new in it.
+[changelog](CHANGELOG.md) says what is new in it. The app asks GitHub for a newer
+version when it starts and tells you if there is one; *Settings → General → New
+versions* turns that off.
 
 ## Build from source
 
@@ -85,3 +87,6 @@ PaddleCompare is made by Adam Knox. Its window is drawn with
 ## Licence
 
 Either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer.
+
+The Windows installer also contains FFmpeg built with x264, so that download as
+a whole is under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).

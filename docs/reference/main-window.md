@@ -34,6 +34,15 @@ Banners appear under the toolbar when something needs your attention.
 
 ![Notice banner](../images/banner-notice.png)
 
+**New version banner (blue).** Appears when there is a newer version of the app.
+
+- If you installed the app with its installer, **Download** fetches the new version while you carry on. Then **Restart now** closes the app, installs it and opens your project again; it asks first if something is not saved or a video is being exported. If you carry on instead, it is installed the next time you start the app. It never installs while a second copy of the app is open.
+- If the app came from a package, such as the RPM, **Download page** opens the web page to get it from.
+
+**Not now** hides the banner until the next start. *Settings → General → New versions* turns it off.
+
+![New version banner](../images/banner-update.png)
+
 **Recovery banner (amber).** If the app closed without saving, the next start offers the work it kept safe. **Restore** brings it back. **Discard** throws it away. The banner comes back at every start until you choose one, so nothing is lost if you carry on without answering. How often this copy is made is set under *Settings → General → Crash-recovery save*.
 
 ![Recovery banner](../images/banner-recovery.png)

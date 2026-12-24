@@ -13,9 +13,11 @@ use slint::platform::WindowEvent;
 use slint::{ComponentHandle, Model};
 
 use super::Controller;
+use super::session::RecoverySlot;
 use crate::engine::RenderEngine;
 use crate::export::{ExportEvent, ExportFrame, ExportJob, ExportKind};
 use crate::model::{HullKeyFrame, Project, Pt};
+use crate::updates::Update;
 use crate::{AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, SettingsBridge};
 
 const DIR: &str = "RVC_TEST_DIR";
@@ -174,6 +176,22 @@ fn closing_the_window_ends_the_app_with_the_viewer_open() {
     run_apart("closing", |_| true);
 }
 
+/// The installer's own program is a stand-in that writes down what it is told.
+#[test]
+fn an_update_never_closes_work_unasked() {
+    run_apart("updating", |dir| {
+        fs::create_dir_all(dir.join("app")).expect("dir");
+        program(
+            &dir.join("app/Update"),
+            &format!(
+                "printf '%s\\n' \"$@\" > '{0}'/told.part\nmv '{0}'/told.part '{0}'/told",
+                dir.display()
+            ),
+        );
+        true
+    });
+}
+
 struct App {
     ui: AppWindow,
     c: Rc<Controller>,
@@ -307,6 +325,73 @@ fn session() {
 #[ignore = "run by background_work_stays_with_its_clip_and_project"]
 fn jobs() {
     play(|dir| async move { jobs_script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by an_update_never_closes_work_unasked"]
+fn updating() {
+    play(|dir| async move { updating_script(&dir).await });
+}
+
+async fn updating_script(dir: &Path) {
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let told = || fs::read_to_string(dir.join("told")).ok();
+
+    // A copy from a package only points to the page.
+    app.c.offer_update(Update::from_package("9.0.0"));
+    assert_eq!(a.get_update_stage(), 3);
+    a.invoke_update_later();
+    assert_eq!(a.get_update_stage(), 0);
+
+    app.c
+        .offer_update(crate::updates::tests::offered(dir, "0.2.0"));
+    assert_eq!(a.get_update_stage(), 1);
+    a.invoke_update_download();
+    until("download", || a.get_update_stage() == 2).await;
+
+    // Unsaved work: asks, and nothing happens on Cancel.
+    app.c.mark_dirty();
+    a.invoke_update_install();
+    assert!(a.get_unsaved_prompt().contains("installing the update"));
+    a.invoke_unsaved_cancel();
+    wait(300).await;
+    assert!(told().is_none() && app.c.state.borrow().dirty);
+
+    // Another copy is open, whose work nobody would ask about.
+    let folder = crate::dirs::data().expect("folder");
+    let other = RecoverySlot::claim(&folder).expect("slot");
+    a.invoke_update_install();
+    assert!(a.get_error().contains("second time"), "{}", a.get_error());
+    assert!(a.get_unsaved_prompt().is_empty());
+    // It is opened while the question is on screen.
+    drop(other);
+    a.invoke_dismiss_error();
+    a.invoke_update_install();
+    assert!(!a.get_unsaved_prompt().is_empty());
+    let other = RecoverySlot::claim(&folder).expect("slot");
+    a.invoke_unsaved_discard();
+    assert!(a.get_error().contains("second time"));
+    wait(300).await;
+    assert!(told().is_none());
+    drop(other);
+
+    // Saved and alone: closes, and the project opens again afterwards.
+    let project = dir.join("my project.json");
+    app.c.state.borrow().project.save(&project).expect("save");
+    app.c.state.borrow_mut().path = Some(project.clone());
+    a.invoke_update_install();
+    let start = Instant::now();
+    while told().is_none() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let told = told().expect("the installer was started");
+    assert!(told.lines().any(|l| l == "apply"), "{told}");
+    assert!(told.contains("0.2.0"), "{told}");
+    assert!(
+        told.lines().any(|l| Path::new(l) == project),
+        "the project comes back: {told}"
+    );
 }
 
 #[test]

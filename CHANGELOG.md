@@ -62,6 +62,8 @@ The first release. The points below were put right in the release audit
 
 ### Added
 
+- The app tells you when there is a new version. It asks GitHub once at each
+  start; *Settings → General → New versions* turns that off.
 - `paddlecompare --version` and `--help`.
 - The author, and the credit for the Slint toolkit, under *Settings → About*.
 - An entry for software centres.

@@ -88,6 +88,35 @@ export component AppWindow inherits Window {
                 }
             }
 
+            if AppBridge.update-stage != 0: MessageBar {
+                background: Theme.notice-bar;
+                ink: Theme.notice-ink;
+                text: "⬆ " + AppBridge.update-text;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if AppBridge.update-stage == 1: Button {
+                        Tooltip { text: @markdown("Download it now; you choose when it is installed"); }
+                        text: "Download"; primary: true;
+                        clicked => { AppBridge.update-download(); }
+                    }
+                    if AppBridge.update-stage == 2: Button {
+                        Tooltip { text: @markdown("Close the app, install the new version and open this project again. Asks first if something is not saved"); }
+                        text: "Restart now"; primary: true;
+                        clicked => { AppBridge.update-install(); }
+                    }
+                    if AppBridge.update-stage == 3: Button {
+                        text: "Download page"; primary: true;
+                        clicked => { Platform.open-url(AppBridge.update-page); }
+                    }
+                    if AppBridge.update-stage == 1: Button {
+                        Tooltip { text: @markdown("Open the web page that says what changed"); }
+                        text: "What's new";
+                        clicked => { Platform.open-url(AppBridge.update-page); }
+                    }
+                    Button { text: "Not now"; clicked => { AppBridge.update-later(); } }
+                }
+            }
+
             if SettingsBridge.open: SettingsPage { vertical-stretch: 1; }
 
             if !SettingsBridge.open: Rectangle {

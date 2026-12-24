@@ -22,6 +22,7 @@ mod solid;
 mod sound;
 mod sys;
 mod tracking;
+mod updates;
 mod video;
 
 use anyhow::Result;
@@ -38,6 +39,7 @@ fn main() -> Result<()> {
         let _ = std::io::stdout().write_all(text.as_bytes());
         return Ok(());
     }
+    updates::at_start(|| app::session::others_running(None));
     sys::return_freed_frames();
     // Start the shared worker threads here, at normal priority: threads take
     // the priority of whoever starts them.
@@ -60,6 +62,7 @@ fn main() -> Result<()> {
     })?;
 
     let controller = app::Controller::install(&ui, engine)?;
+    controller.look_for_updates_soon();
     let ended = ui.run();
     controller.shutdown();
     ended?;

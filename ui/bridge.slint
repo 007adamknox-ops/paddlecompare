@@ -159,6 +159,14 @@ export global AppBridge {
     in property <bool> notice-can-locate;
     callback locate-missing();
     callback dismiss-notice();
+    // A new version of the app: 0 none, 1 to download, 2 ready to install,
+    // 3 to get from the download page.
+    in property <int> update-stage;
+    in property <string> update-text;
+    in property <string> update-page;
+    callback update-download();
+    callback update-install();
+    callback update-later();
     in property <bool> recovery-available;
     in property <string> recovery-label;
     callback restore-recovery();
@@ -436,6 +444,9 @@ export global SettingsBridge {
     callback measure-proxies();
     callback clear-proxies();
     in-out property <float> viewer-scale: 1.5;
+    in-out property <bool> check-updates: true;
+    in property <string> update-status;
+    callback look-for-updates();
     // `preview` applies a change without saving (while a slider moves);
     // `changed` applies and saves.
     callback preview();

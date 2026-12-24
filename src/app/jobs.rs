@@ -22,10 +22,11 @@ pub(super) enum Job {
     Vmaf,
     Sound,
     River,
+    Update,
 }
 
 impl Job {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Import,
         Self::Export,
         Self::Report,
@@ -36,10 +37,11 @@ impl Job {
         Self::Vmaf,
         Self::Sound,
         Self::River,
+        Self::Update,
     ];
 
     fn can_cancel(self) -> bool {
-        !matches!(self, Self::Import | Self::Report)
+        !matches!(self, Self::Import | Self::Report | Self::Update)
     }
 }
 
@@ -114,7 +116,7 @@ impl Controller {
             Job::Vmaf => self.cancel_vmaf(),
             Job::Sound => self.cancel_sound_sync(),
             Job::River => self.cancel_solid_boats(),
-            Job::Import | Job::Report => {}
+            Job::Import | Job::Report | Job::Update => {}
         }
     }
 
