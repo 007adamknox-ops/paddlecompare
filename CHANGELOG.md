@@ -2,7 +2,7 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## Unreleased (0.1.0)
+## 0.1.0 (24 December 2026)
 
 The first release. The points below were put right in the release audit
 ([docs/release/audit.md](docs/release/audit.md)).

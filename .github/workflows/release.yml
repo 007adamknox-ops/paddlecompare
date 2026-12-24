@@ -2,6 +2,8 @@
 # for other Linux systems and the installers for Windows and macOS, the last
 # three with their update files. Runs when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
+# Give the changelog a heading with the version and the date first: that part of
+# it, after packaging/release-notes.md, is what the release says.
 # The release appears once all of it is there: installed copies look for the
 # newest one. Started by hand it only builds, and keeps the files with the run.
 name: Release
@@ -36,6 +38,10 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "The tag is $GITHUB_REF_NAME but Cargo.toml says $version" >&2
+            exit 1
+          fi
+          if ! grep -q "^## $version " CHANGELOG.md; then
+            echo "CHANGELOG.md does not say what is new in $version" >&2
             exit 1
           fi
 
@@ -336,5 +342,16 @@ jobs:
               --channel "$channel" --outputDir "$folder" --tag "$GITHUB_REF_NAME" --releaseName "PaddleCompare ${GITHUB_REF_NAME#v}" --merge
           done
           find linux -name '*.rpm' -o -name '*.tar.gz' | xargs gh release upload "$GITHUB_REF_NAME" --clobber
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+          # Installed copies follow this release from the moment it is public.
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' > there.txt
+          for file in releases.{win,linux,osx-arm64,osx-x64}.json PaddleCompare-win-Setup.exe PaddleCompare.AppImage \
+            PaddleCompare-osx-{arm64,x64}-Setup.pkg "paddlecompare-${GITHUB_REF_NAME#v}-1.x86_64.rpm"; do
+            grep -qxF "$file" there.txt || { echo "$file is missing: the release stays a draft" >&2; cat there.txt >&2; exit 1; }
+          done
+          # Which file to take, then this version's part of the changelog.
+          {
+            cat packaging/release-notes.md
+            awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md |
+              sed "s|](docs/|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/|g"
+          } > notes.md
           gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --draft=false --latest
