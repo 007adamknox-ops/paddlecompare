@@ -49,7 +49,6 @@ rfd = "0.18"
 ffmpeg-next = { version = "9.1", optional = true }
 rayon = "1.10"
 crossbeam-channel = "0.5"
-libc = "0.2"
 futures-channel = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -61,6 +60,24 @@ ab_glyph = "0.2"
 fontdb = "0.24"
 png = "0.18"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+# Sound during playback; on Linux the pw-cat program does it.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+same-file = "1"
+# The same version as slint and cpal use.
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Console",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 # Runs the real window without a screen (src/app/end_to_end.rs). Always the
 # same version as slint.
@@ -68,6 +85,10 @@ i-slint-backend-testing = "=1.19.1"
 
 [build-dependencies]
 slint-build = "1.19"
+
+# Puts the icon and version into the Windows program.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.dev]
 # Decoding and per-pixel compositing are unusably slow without optimisation.

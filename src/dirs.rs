@@ -7,41 +7,73 @@ const NAME: &str = "paddlecompare";
 /// What the app, and so its folders, was called until December 2026.
 const OLD_NAME: &str = "rust_video_comp";
 
-/// `$XDG_CONFIG_HOME/paddlecompare`
+#[derive(Clone, Copy)]
+enum Kind {
+    Config,
+    Data,
+    Cache,
+}
+
+/// `$XDG_CONFIG_HOME/paddlecompare`; on Windows `%APPDATA%\paddlecompare`.
 pub fn config() -> Option<PathBuf> {
-    base("XDG_CONFIG_HOME", ".config").map(|b| folder(&b))
+    base(Kind::Config).map(|b| folder(&b))
 }
 
-/// `$XDG_DATA_HOME/paddlecompare`
+/// `$XDG_DATA_HOME/paddlecompare`; on Windows `%APPDATA%\paddlecompare`.
 pub fn data() -> Option<PathBuf> {
-    base("XDG_DATA_HOME", ".local/share").map(|b| folder(&b))
+    base(Kind::Data).map(|b| folder(&b))
 }
 
-/// `$XDG_CACHE_HOME/paddlecompare`
+/// `$XDG_CACHE_HOME/paddlecompare`; on Windows `%LOCALAPPDATA%\paddlecompare`.
 pub fn cache() -> Option<PathBuf> {
-    base("XDG_CACHE_HOME", ".cache").map(|b| folder(&b))
+    base(Kind::Cache).map(|b| folder(&b))
 }
 
 /// Gives folders made under the app's old name the new one, so settings,
 /// recovered work and previews carry over. Call before anything is read.
 pub fn adopt_old() {
-    for base in [
-        base("XDG_CONFIG_HOME", ".config"),
-        base("XDG_DATA_HOME", ".local/share"),
-        base("XDG_CACHE_HOME", ".cache"),
-    ]
-    .iter()
-    .flatten()
-    {
-        adopt(base);
+    for kind in [Kind::Config, Kind::Data, Kind::Cache] {
+        if let Some(base) = base(kind) {
+            adopt(&base);
+        }
     }
 }
 
-fn base(var: &str, fallback: &str) -> Option<PathBuf> {
+/// The folder that holds every app's folder of this kind. The XDG variables
+/// count on every system, which is how tests keep to folders of their own.
+fn base(kind: Kind) -> Option<PathBuf> {
+    let var = match kind {
+        Kind::Config => "XDG_CONFIG_HOME",
+        Kind::Data => "XDG_DATA_HOME",
+        Kind::Cache => "XDG_CACHE_HOME",
+    };
     std::env::var_os(var)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))
+        .or_else(|| usual(kind))
+}
+
+/// Installers put apps into `%LOCALAPPDATA%` too: one for this app must use
+/// another folder name there, or removing the app takes the previews along.
+#[cfg(windows)]
+fn usual(kind: Kind) -> Option<PathBuf> {
+    let var = match kind {
+        Kind::Config | Kind::Data => "APPDATA",
+        Kind::Cache => "LOCALAPPDATA",
+    };
+    std::env::var_os(var).map(PathBuf::from)
+}
+
+#[cfg(not(windows))]
+fn usual(kind: Kind) -> Option<PathBuf> {
+    let folder = match kind {
+        Kind::Config | Kind::Data if cfg!(target_os = "macos") => "Library/Application Support",
+        Kind::Cache if cfg!(target_os = "macos") => "Library/Caches",
+        Kind::Config => ".config",
+        Kind::Data => ".local/share",
+        Kind::Cache => ".cache",
+    };
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(folder))
 }
 
 fn adopt(base: &Path) {

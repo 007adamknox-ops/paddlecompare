@@ -1,27 +1,33 @@
 //! Sound during playback: decodes the soundtrack ahead on one thread and
-//! feeds it to `pw-cat` (PipeWire's own player) from another, which keeps it
-//! in step with the picture's clock. Slow playback stretches the sound at the
-//! same pitch, like slow-motion exports.
+//! feeds it to the system's sound output from another, which keeps it in step
+//! with the picture's clock. Slow playback stretches the sound at the same
+//! pitch, like slow-motion exports.
+
+// `pw-cat` (PipeWire's own player) on Linux, the sound device elsewhere.
+#[cfg_attr(target_os = "linux", path = "sound/pipewire.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "sound/device.rs")]
+mod output;
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, bounded};
 
+use self::output::{Output, Stopper};
 use crate::export::audio::{GRAIN, HOP_OUT, RATE, decode_range, stretch};
 
 /// Output samples decoded at a time (2 s).
 const CHUNK: u64 = 2 * RATE as u64;
 /// Samples handed to the player at a time.
 const SLICE: usize = 512;
-/// Pipe to the player, in bytes: small, so little sound is under way.
-const PIPE: i32 = 16 << 10;
-/// Sound that has left the pipe but not reached the speakers yet.
+/// Sound that waits between here and the output, in bytes (four per value):
+/// little, so what is heard is close to what is written.
+const PIPE: usize = 16 << 10;
+/// Sound the output has taken that has not reached the speakers yet.
 const OUTPUT_DELAY: f64 = 0.03;
 /// Being further than this from the picture is corrected by a small skip.
 const MAX_DRIFT: f64 = 0.045;
@@ -162,8 +168,8 @@ impl Plan {
     }
 }
 
-/// Writes decoded sound to the player. `clock` is seconds since playback
-/// began; the pipe holds `buffered` samples when a write had to wait. Sound
+/// Writes decoded sound to the output. `clock` is seconds since playback
+/// began; the output holds `buffered` samples when a write had to wait. Sound
 /// that is late is skipped, sound that is early waits.
 fn pump(
     first: Vec<f32>,
@@ -233,7 +239,7 @@ pub struct Player {
     pub plan: Plan,
     started: Instant,
     stop: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<Child>>>,
+    output: Arc<Stopper>,
 }
 
 impl Player {
@@ -242,88 +248,44 @@ impl Player {
     pub fn start(plan: Plan, failed: impl FnOnce(String) + Send + 'static) -> Self {
         let started = Instant::now();
         let stop = Arc::new(AtomicBool::new(false));
-        let child = Arc::new(Mutex::new(None));
+        let output = Arc::new(Stopper::default());
         let (tx, rx) = bounded::<Vec<f32>>(2);
         let work = plan.clone();
         let _ = thread::Builder::new()
             .name("sound-decode".into())
             .spawn(move || work.decode(|piece| tx.send(piece).is_ok()));
-        let (flag, slot) = (Arc::clone(&stop), Arc::clone(&child));
+        let (flag, stopper) = (Arc::clone(&stop), Arc::clone(&output));
         let _ = thread::Builder::new().name("sound".into()).spawn(move || {
-            // Decoded before the player starts, so it never waits for the first sound.
+            // Decoded before the output starts, so it never waits for the first sound.
             let Ok(first) = rx.recv() else { return };
             if flag.load(Ordering::Relaxed) {
                 return;
             }
-            let spawned = Command::new("pw-cat")
-                .args([
-                    "--playback",
-                    "--raw",
-                    "--rate",
-                    "48000",
-                    "--channels",
-                    "2",
-                    "--format",
-                    "f32",
-                ])
-                .args(["--latency", "30ms", "--media-role", "Movie", "-"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-            let mut player = match spawned {
-                Ok(p) => p,
+            let mut out = match Output::open(&stopper) {
+                Ok(o) => o,
                 Err(e) => {
-                    failed(format!(
-                        "Sound needs the pw-cat program (package pipewire-utils): {e}"
-                    ));
+                    failed(e);
                     return;
                 }
             };
-            let Some(mut pipe) = player.stdin.take() else {
-                return;
-            };
-            // SAFETY: plain fcntl on a pipe we own.
-            let bytes = unsafe {
-                libc::fcntl(
-                    std::os::fd::AsRawFd::as_raw_fd(&pipe),
-                    libc::F_SETPIPE_SZ,
-                    PIPE,
-                )
-            };
-            let buffered = if bytes > 0 { bytes as usize } else { 64 << 10 } / 8;
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(player);
             if !flag.load(Ordering::Relaxed) {
+                let buffered = out.buffered();
                 pump(
                     first,
                     &rx,
-                    &mut pipe,
+                    &mut out,
                     || started.elapsed().as_secs_f64(),
                     buffered,
                     &flag,
                 );
             }
-            drop(pipe);
-            // Let the last sound finish, then collect the program.
-            for _ in 0..50 {
-                let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-                match slot.as_mut().map(Child::try_wait) {
-                    Some(Ok(None)) => {}
-                    _ => {
-                        slot.take();
-                        return;
-                    }
-                }
-                drop(slot);
-                thread::sleep(Duration::from_millis(20));
-            }
-            end(&slot);
+            out.finish();
         });
         Self {
             plan,
             started,
             stop,
-            child,
+            output,
         }
     }
 
@@ -347,22 +309,17 @@ impl Player {
     }
 }
 
-fn end(slot: &Mutex<Option<Child>>) {
-    if let Some(mut c) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        let _ = c.kill();
-        let _ = c.wait();
-    }
-}
-
 impl Drop for Player {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        end(&self.child);
+        self.output.stop();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     const FPS: f64 = 25.0;

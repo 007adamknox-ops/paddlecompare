@@ -132,16 +132,8 @@ impl DecodeOptions {
 fn cache_budget() -> usize {
     static BUDGET: OnceLock<usize> = OnceLock::new();
     *BUDGET.get_or_init(|| {
-        let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-        let bytes = |key: &str| {
-            let line = info.lines().find_map(|l| l.strip_prefix(key))?;
-            line.split_whitespace()
-                .next()?
-                .parse::<usize>()
-                .ok()
-                .map(|kb| kb << 10)
-        };
-        budget_for(bytes("MemTotal:"), bytes("MemAvailable:"))
+        let memory = crate::sys::memory();
+        budget_for(memory.total, memory.available)
     })
 }
 

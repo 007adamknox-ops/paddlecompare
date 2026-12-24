@@ -180,7 +180,7 @@ const GIF_SIDE: u32 = 640;
 /// Converts an MP4 to a GIF at 15 fps with its own colour palette, using the
 /// ffmpeg program.
 fn mp4_to_gif(mp4: &Path, gif: &Path) -> Result<()> {
-    let out = std::process::Command::new("ffmpeg")
+    let out = crate::sys::program("ffmpeg")
         .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
         .arg(mp4)
         .args(["-vf", "fps=15,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3", "-loop", "0"])

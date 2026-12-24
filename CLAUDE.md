@@ -35,7 +35,7 @@ paddlecompare/
 ├── docs/                         # User guide (README, reference, tutorials, Word copies, images); release/audit.md
 ├── Cargo.toml
 ├── build.rs
-├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg
+├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg; Windows CI: the same with FFmpeg, and a folder to try (artifact)
 ├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive on the GitHub release
 ├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user
 ├── ui/
@@ -57,8 +57,8 @@ paddlecompare/
 │                                 #   transport (sound button, loop buttons), video_canvas (zoom/pan, wipe, loupe), vector_overlay, timeline_bar, speed_graph, layer_row, mark_field, tool_bar (hover tooltips), hud_panel, shortcuts_help
 └── src/
     ├── main.rs                   # App bootstrap: allocator and worker threads, backend init, saved settings, render engine, controller install/shutdown
-    ├── dirs.rs                   # The app's settings, data and cache folders (renamed once from rust_video_comp)
-    ├── sys.rs                    # The computer: GPU detection, low-priority background threads, returning freed frames
+    ├── dirs.rs                   # The app's settings, data and cache folders on each system (renamed once from rust_video_comp)
+    ├── sys.rs                    # The computer: GPU detection, memory, low-priority background threads, returning freed frames, running ffmpeg; sys/linux.rs, sys/windows.rs, sys/other.rs hold the same functions per system
     ├── app/                      # UI-thread controllers (`on!` connects bridge callbacks): editor/ (view, clips, playback, triggers, calibration), tools, handles (drag existing points),
     │                             #   compare/ (frame building, playback, layers, graph, tele, groups, metrics, encode: frame types/VMAF/worst frames),
     │                             #   clock (real-time playback), jobs (status-bar jobs with cancel, error bar, confirm dialog), view (theatre/pop-out),
@@ -71,12 +71,12 @@ paddlecompare/
     ├── render.rs                 # Composite spec (overlay / side-by-side / top-bottom / grid / pairs, ghosts) → decoded, stabilised, blended frame
     ├── solid.rs                  # "Solid boats": learns a clip's river (median of 25 frames + how restless each spot is), finds the boat in a frame as a mask
     ├── tracking.rs               # Background whole-boat tracker (forwards/backwards, scored keys; bow may leave the frame) → hull keyframes, zoom-follow
-    ├── sound.rs                  # Sound during playback: decoded ahead, sent to pw-cat, kept in step with the picture
+    ├── sound.rs                  # Sound during playback: decoded ahead, kept in step with the picture; sent to pw-cat on Linux (sound/pipewire.rs), to the sound device through cpal elsewhere (sound/device.rs)
     ├── audiosync.rs              # Sync by sound: onset curves + best-lag match between two soundtracks
     ├── autosplit.rs              # Motion-activity scan that splits long footage into runs
     ├── model/                    # Non-destructive project data model, timing (pauses, gate-lock, sync 1–3), penalties, calibration, kinematics (smoothed speed), strokes (auto detection), zoom-follow crop path
     ├── overlay/                  # Renderer-agnostic overlay scene (gates, water, trails, telestrator, HUD) for Slint and export
-    ├── video/                    # ffmpeg-next decoders (NVDEC on NVIDIA, VAAPI on other cards, CPU fallback; never NVIDIA through VAAPI: wrong frames after seeks), decoder pool, saved proxy cache, ±60 frame ring buffer,
+    ├── video/                    # ffmpeg-next decoders (NVDEC on NVIDIA; other cards VAAPI on Linux, Direct3D 11 on Windows, VideoToolbox on macOS; CPU fallback; never NVIDIA through VAAPI: wrong frames after seeks), decoder pool, saved proxy cache, ±60 frame ring buffer,
     │                             #   gpmf (GoPro GPS / accelerometer), frameinfo (I/P/B type and size per frame)
     ├── compositor/               # rayon RGBA alpha-blending, solid boats over the blend, wipe and tile regions, bilinear zoom crops, 2D template-matching stabilization
     ├── metrics/                  # Background PSNR/SSIM worker
