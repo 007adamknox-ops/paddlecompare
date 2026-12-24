@@ -470,7 +470,7 @@ impl Controller {
                 let candidate = if source.id == first {
                     Some(picked.clone())
                 } else {
-                    let file_name = source.file_path.file_name().map(PathBuf::from);
+                    let file_name = crate::model::video_file_name(&source.file_path);
                     folder
                         .as_ref()
                         .zip(file_name)
