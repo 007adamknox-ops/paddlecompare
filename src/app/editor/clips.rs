@@ -37,9 +37,16 @@ impl Controller {
     /// When re-editing a saved clip, writes the draft (with current marks) back
     /// into the project immediately.
     pub(in crate::app) fn commit_draft(&self) {
+        if self.store_draft() {
+            self.mark_dirty();
+        }
+    }
+
+    /// `true` if that changed the clip.
+    fn store_draft(&self) -> bool {
         let mut st = self.state.borrow_mut();
         let (Some(id), Some(source)) = (st.editor.editing, st.editor.active) else {
-            return;
+            return false;
         };
         let ed = &st.editor;
         let mut clip = ed.draft.clone();
@@ -49,10 +56,11 @@ impl Controller {
             (clip.in_frame, clip.out_frame) = (i, o);
             clip.sync_frame = ed.mark_sync.unwrap_or(i);
         }
-        if clip.is_valid() {
+        let changed = clip.is_valid() && st.project.clip(id) != Some(&clip);
+        if changed {
             st.project.upsert_clip(clip);
-            st.dirty = true;
         }
+        changed
     }
 
     pub(super) fn save_clip(&self) {

@@ -43,7 +43,7 @@ export component BinRow inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
             Text { text: title; overflow: elide; }
-            Text { text: subtitle; color: Theme.dim; font-size: 11px; overflow: elide; }
+            Text { text: subtitle; color: selected ? Theme.soft : Theme.dim; font-size: 11px; overflow: elide; }
         }
         if badge != "": Text { text: badge; color: Theme.warn; font-size: 11px; vertical-alignment: center; }
         VerticalLayout {
@@ -121,7 +121,7 @@ export component MarkerRow inherits Rectangle {
             NameEdit { text: name; horizontal-stretch: 1; renamed(t) => { root.renamed(t); } }
             Text {
                 text: is-sync ? crossing + " · SYNC" : crossing;
-                color: is-sync ? #50e678 : has-crossing ? Theme.text : Theme.faint;
+                color: is-sync ? Theme.good : has-crossing ? Theme.text : Theme.faint;
                 font-family: "monospace";
                 font-size: 11px;
                 vertical-alignment: center;

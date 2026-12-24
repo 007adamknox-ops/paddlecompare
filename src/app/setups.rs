@@ -9,7 +9,7 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use super::session::{free_file, write_atomic};
+use super::session::free_file;
 use super::{Controller, row};
 use crate::model::{CameraSetup, TriggerMarker};
 use crate::{AppWindow, EditorBridge};
@@ -58,7 +58,8 @@ fn store(dir: &Path, name: &str, setup: CameraSetup) -> std::io::Result<()> {
         setup,
     })
     .map_err(std::io::Error::other)?;
-    write_atomic(&file, &text)
+    std::fs::create_dir_all(dir)?;
+    crate::sys::write_safely(&file, &file.with_extension("tmp"), &text)
 }
 
 fn saved() -> Vec<(String, PathBuf)> {

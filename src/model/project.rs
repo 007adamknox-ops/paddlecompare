@@ -227,6 +227,15 @@ pub struct LayerSample {
     pub held: bool,
 }
 
+/// What [`Project::match_source`] changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Matched {
+    /// The frame rate, and the marks with it.
+    pub retimed: bool,
+    /// Clips that reached past the end of the video and now stop there.
+    pub shortened: usize,
+}
+
 /// v1 single trigger: a line becomes the start gate, a point becomes a point marker.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -266,40 +275,57 @@ impl Project {
         }
     }
 
-    /// Corrects a source whose frame rate was mis-detected when it was
-    /// imported, moving every frame mark on its clips to the same moment in
-    /// the video. A mark at old index `i` showed the first frame whose time
+    /// Takes over the frame rate and length its file has now. They differ
+    /// after a rate was mis-detected on import, or when another video took the
+    /// file's place.
+    ///
+    /// At another rate every frame mark on its clips moves to the same moment
+    /// in the video. A mark at old index `i` showed the first frame whose time
     /// rounded to at least `i` at the old rate, so it maps to that frame's
     /// true index at the new rate.
-    pub fn retime_source(&mut self, id: SourceId, fps: FrameRate, total_frames: u64) -> bool {
+    pub fn match_source(&mut self, id: SourceId, fps: FrameRate, total_frames: u64) -> Matched {
+        /// A length worked out from the playing time can be this much off.
+        const ROUNDING: u64 = 2;
         let Some(source) = self.sources.iter_mut().find(|s| s.id == id) else {
-            return false;
+            return Matched::default();
         };
         let old = source.fps;
-        let old_last = source.total_frames.saturating_sub(1);
-        if old == fps || old.num == 0 || fps.num == 0 {
-            return false;
+        let old_last = source.last_frame();
+        let resized = source.total_frames != total_frames;
+        if old.num == 0 || fps.num == 0 || total_frames == 0 || (old == fps && !resized) {
+            return Matched::default();
         }
         source.fps = fps;
         source.total_frames = total_frames;
-        let last = total_frames.saturating_sub(1);
+        let last = source.last_frame();
+        if old == fps {
+            return Matched {
+                retimed: false,
+                shortened: self.fit_clips(id, last),
+            };
+        }
         let remap = |i: u64| -> u64 {
             if i == 0 {
                 return 0;
             }
             let t = (i as f64 - 0.5) / old.as_f64();
-            ((t * fps.as_f64() - 1e-6).ceil().max(0.0) as u64).min(last)
+            let f = (t * fps.as_f64() - 1e-6).ceil().max(0.0) as u64;
+            // With as many frames as before it is the same video, and nothing
+            // was marked after its end.
+            if resized && f > last + ROUNDING {
+                f
+            } else {
+                f.min(last)
+            }
         };
         let mut retimed = Vec::new();
         for clip in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
             clip.in_frame = remap(clip.in_frame);
             // An out point on the old last frame meant "to the end of the video".
-            clip.out_frame = if clip.out_frame >= old_last {
-                last
-            } else {
-                remap(clip.out_frame)
-            }
-            .max(clip.in_frame);
+            let to_end = clip.out_frame >= old_last;
+            clip.out_frame = remap(clip.out_frame)
+                .max(if to_end { last } else { 0 })
+                .max(clip.in_frame);
             clip.sync_frame = remap(clip.sync_frame).clamp(clip.in_frame, clip.out_frame);
             for f in clip.extra_syncs.iter_mut().flatten() {
                 *f = remap(*f);
@@ -331,7 +357,19 @@ impl Project {
         {
             layer.frame_offset = (layer.frame_offset as f64 * ratio).round() as i64;
         }
-        true
+        Matched {
+            retimed: true,
+            shortened: self.fit_clips(id, last),
+        }
+    }
+
+    /// Keeps the clips of a video before its end. Returns how many changed.
+    fn fit_clips(&mut self, id: SourceId, last: u64) -> usize {
+        self.clips
+            .iter_mut()
+            .filter(|c| c.source_video_id == id)
+            .map(|c| usize::from(c.fit(last)))
+            .sum()
     }
 
     /// Takes over how pictures are turned and sized when shown, given as
@@ -527,10 +565,8 @@ impl Project {
             s.relative_path = relative_to(&s.file_path, &folder).map(portable);
         }
         let text = serde_json::to_string_pretty(&out)?;
-        // Write-then-rename so a crash never leaves a truncated project file.
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, &text).with_context(|| format!("writing {}", tmp.display()))?;
-        fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+        crate::sys::write_safely(path, &path.with_extension("json.tmp"), &text)
+            .with_context(|| format!("writing {}", path.display()))?;
         Ok(fnv1a(text.as_bytes()))
     }
 
@@ -1154,7 +1190,7 @@ mod tests {
     }
 
     #[test]
-    fn retime_source_keeps_marks_on_the_same_moment() {
+    fn another_frame_rate_keeps_marks_on_the_same_moment() {
         let mut p = Project::new();
         let sid = p.add_source(SourceVideo {
             id: SourceId(0),
@@ -1174,14 +1210,85 @@ mod tests {
         c.gate_exact.insert(7, 100.3);
         c.strokes = vec![100, 177];
         p.upsert_clip(c);
-        assert!(p.retime_source(sid, FrameRate::new(30000, 1001), 196));
+        let retimed = Matched {
+            retimed: true,
+            shortened: 0,
+        };
+        assert_eq!(
+            p.match_source(sid, FrameRate::new(30000, 1001), 196),
+            retimed
+        );
         let c = p.clip(id).expect("clip");
         // 177 at 32.63 fps ≈ 5.41 s → frame 163 at 29.97 fps.
         assert_eq!((c.in_frame, c.sync_frame, c.out_frame), (0, 163, 195));
         assert_eq!(c.gate_frames[&7], 92);
         assert_eq!(c.crossing(7), Some(92.0));
         assert_eq!(c.strokes, [92, 163], "strokes move with the other marks");
-        assert!(!p.retime_source(sid, FrameRate::new(30000, 1001), 196));
+        assert_eq!(
+            p.match_source(sid, FrameRate::new(30000, 1001), 196),
+            Matched::default()
+        );
+    }
+
+    #[test]
+    fn clips_stop_at_the_end_of_a_video_that_got_shorter() {
+        let key =
+            |frame| crate::model::HullKeyFrame::manual(frame, Pt::new(0.5, 0.5), Pt::new(0.4, 0.5));
+        let build = || {
+            let mut p = Project::new();
+            let src = p.add_source(source("/v/a.mp4", FrameRate::new(50, 1)));
+            p.sources[0].total_frames = 400;
+            for (i, s, o) in [(10, 20, 90), (50, 60, 350), (200, 210, 399)] {
+                let mut c = ClipCut::new(p.new_clip_id(), src);
+                (c.in_frame, c.sync_frame, c.out_frame) = (i, s, o);
+                c.extra_syncs = [Some(i + 15), Some(o)];
+                c.pause_frames = vec![i + 5, o - 1];
+                c.strokes = vec![i + 6, o - 2];
+                c.gate_frames = [(1, i + 2), (2, o - 3)].into();
+                c.gate_exact = [(1, i as f64 + 1.8), (2, o as f64 - 3.2)].into();
+                c.hull_keys = vec![key(i), key(o)];
+                p.clips.push(c);
+            }
+            (p, src)
+        };
+
+        // Two seconds instead of eight: the first clip ends before that.
+        let (mut p, src) = build();
+        let before = p.clips.clone();
+        let done = p.match_source(src, FrameRate::new(50, 1), 100);
+        assert_eq!((done.retimed, done.shortened), (false, 2));
+        assert_eq!(p.sources[0].total_frames, 100);
+        assert_eq!(p.clips[0], before[0]);
+        let c = &p.clips[1];
+        assert_eq!((c.in_frame, c.sync_frame, c.out_frame), (50, 60, 99));
+        assert_eq!(c.extra_syncs, [Some(65), None]);
+        assert_eq!(
+            (c.pause_frames.as_slice(), c.strokes.as_slice()),
+            (&[55][..], &[56][..])
+        );
+        assert_eq!((c.crossing(1), c.crossing(2)), (Some(51.8), None));
+        assert_eq!(c.hull_keys, [key(50)]);
+        let c = &p.clips[2];
+        assert_eq!((c.in_frame, c.sync_frame, c.out_frame), (99, 99, 99));
+        assert!(c.is_valid() && c.hull_keys.is_empty() && c.gate_exact.is_empty());
+        assert_eq!(
+            p.match_source(src, FrameRate::new(50, 1), 100),
+            Matched::default()
+        );
+
+        // The same at half the frame rate.
+        let (mut p, src) = build();
+        let done = p.match_source(src, FrameRate::new(25, 1), 50);
+        assert_eq!((done.retimed, done.shortened), (true, 2));
+        assert_eq!((p.clips[1].out_frame, p.clips[1].crossing(2)), (49, None));
+
+        // All of it at another rate, or a longer video: every mark has its place.
+        for (fps, frames) in [(FrameRate::new(25, 1), 200), (FrameRate::new(50, 1), 500)] {
+            let (mut p, src) = build();
+            assert_eq!(p.match_source(src, fps, frames).shortened, 0);
+            assert_eq!(p.clips[2].gate_frames.len(), 2);
+            assert_eq!(p.sources[0].total_frames, frames);
+        }
     }
 
     #[test]

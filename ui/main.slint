@@ -121,7 +121,7 @@ export component AppWindow inherits Window {
 
             if !SettingsBridge.open: Rectangle {
                 vertical-stretch: 1;
-                ClipEditor { active: root.current-tab == 0; visible: self.active; }
+                ClipEditor { active: root.current-tab == 0; visible: self.active; roomy: root.width >= 1300px; }
                 ComparisonView { active: root.current-tab == 1; visible: self.active; roomy: root.width >= 1500px; }
                 Leaderboard { active: root.current-tab == 2; visible: self.active; }
             }
