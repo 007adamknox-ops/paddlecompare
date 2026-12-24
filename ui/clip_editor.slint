@@ -16,6 +16,8 @@ import { EditorSidePanel } from "editor/side_panel.slint";
 
 export component ClipEditor inherits Rectangle {
     in property <bool> active;
+    // Room for the names of all buttons under the video.
+    in property <bool> roomy;
     forward-focus: keys;
 
     property <EditorTool> tool: EditorBridge.active-tool;
@@ -164,7 +166,7 @@ export component ClipEditor inherits Rectangle {
                                 vertical-alignment: center;
                             }
                             Text { text: tool-label(tool); color: white; font-size: 12px; vertical-alignment: center; }
-                            Text { text: "Esc to put down"; color: Theme.dim; font-size: 10px; vertical-alignment: center; }
+                            Text { text: "Esc to put down"; color: #d6d9de; font-size: 10px; vertical-alignment: center; }
                         }
                     }
                     // Speed calibration wizard, floating over the top-right of the video.
@@ -196,7 +198,7 @@ export component ClipEditor inherits Rectangle {
                 }
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: root.roomy ? 6px : 4px;
                     Button { accessible-label: "Play backwards"; Tooltip { text: @markdown("Play backwards; press again to go faster (J)"); } text: "◀◀ J"; clicked => { EditorBridge.shuttle(-1); keys.focus(); } }
                     Button { accessible-label: "Back one frame"; Tooltip { text: @markdown("Step back one frame (←)"); } text: "◀ −1"; clicked => { EditorBridge.step(-1); keys.focus(); } }
                     Button {
@@ -209,7 +211,7 @@ export component ClipEditor inherits Rectangle {
                     }
                     Button { accessible-label: "Forward one frame"; Tooltip { text: @markdown("Step forward one frame (→)"); } text: "+1 ▶"; clicked => { EditorBridge.step(1); keys.focus(); } }
                     Button { accessible-label: "Play forwards"; Tooltip { text: @markdown("Play forwards; press again to go faster (L)"); } text: "L ▶▶"; clicked => { EditorBridge.shuttle(1); keys.focus(); } }
-                    EditorLoopButton { refocus => { keys.focus(); } }
+                    EditorLoopButton { compact: !root.roomy; refocus => { keys.focus(); } }
                     if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
                     CheckBox {
                         text: "Overlays";
@@ -225,7 +227,7 @@ export component ClipEditor inherits Rectangle {
                     spacing: 16px;
                     Text { text: EditorBridge.timecode; font-family: "monospace"; }
                     Text {
-                        text: "J/K/L shuttle · ←/→ step (⇧ ×10) · I/O in/out · G sync · P 2 s pause · S stroke · Space play · B loop · Enter finish shape · Esc cancel · ? all shortcuts";
+                        text: "? all shortcuts · J/K/L shuttle · ←/→ step (⇧ ×10) · I/O in/out · G sync · P 2 s pause · S stroke · Space play · B loop · Enter finish shape · Esc cancel";
                         color: Theme.faint;
                         font-size: 11px;
                         horizontal-stretch: 1;

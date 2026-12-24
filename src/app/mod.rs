@@ -33,6 +33,8 @@ mod jobs;
 mod leaderboard;
 mod project_io;
 mod proxies_ui;
+#[cfg(test)]
+mod readable;
 mod report;
 pub mod session;
 pub mod settings;

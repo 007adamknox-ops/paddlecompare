@@ -72,12 +72,17 @@ export component SpeedGraph inherits Rectangle {
         height: 16px;
         spacing: 12px;
         alignment: start;
-        for s in series: Text { text: "● " + s.label; color: s.color; font-size: 11px; }
+        for s in series: HorizontalLayout {
+            spacing: 4px;
+            Text { text: "●"; color: s.color; font-size: 11px; }
+            // The run colours are made for a dark background.
+            Text { text: s.label; color: Theme.light ? Theme.text : s.color; font-size: 11px; }
+        }
     }
 
     if series.length == 0: Text {
         text: note;
-        color: #777;
+        color: Theme.muted;
         font-size: 12px;
         horizontal-alignment: center;
         vertical-alignment: center;
