@@ -2,6 +2,32 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.1.1 (not released yet)
+
+### Your files are safer
+
+- A clip you are still cutting counts as unsaved work. Closing the app, opening
+  another project and installing an update ask about it, and it is in the
+  crash-recovery copy.
+- After *Don't save* your work stays until the other project is really open. If
+  you cancel the file window, or the file cannot be read, nothing is lost.
+- Changes made while the file window is on screen are asked about too.
+- Saving asks first if the project file was changed since you opened it, in a
+  second window or on another computer. It used to replace those changes without
+  a word.
+
+### Fixed
+
+- The sound goes on when headphones are plugged in or taken out while a video
+  plays (Windows). If the sound output keeps stopping, the app says so.
+- A long sleep while a clip loops with sound no longer fills the computer's
+  memory afterwards (Windows).
+- Looking for or downloading a new version gives up after a minute without an
+  answer, and the download can be cancelled.
+- A project folder from Windows finds its videos in subfolders on a Mac and on
+  Linux. *Locate…* finds the others in the same folder there too.
+- Uninstalling on Windows also deletes the preview files, up to 20 GB.
+
 ## 0.1.0 (24 December 2026)
 
 The first release. The points below were put right in the release audit

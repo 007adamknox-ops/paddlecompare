@@ -24,7 +24,7 @@ The toolbar along the top of the window is always visible, whichever tab you are
 
 ![Status bar with two jobs running](../images/status-bar.png)
 
-The strip along the bottom shows what just happened on the left. On the right is every job running in the background, each with its progress and a **Cancel** button: exports, building proxies, tracking, auto-split, quality measurements, VMAF and sync by sound. You can keep working while they run. Checking imported videos and writing a report also show here, but cannot be cancelled.
+The strip along the bottom shows what just happened on the left. On the right is every job running in the background, each with its progress and a **Cancel** button: exports, building proxies, tracking, auto-split, quality measurements, VMAF, sync by sound and downloading a new version of the app. You can keep working while they run. Checking imported videos and writing a report also show here, but cannot be cancelled.
 
 ## Banners
 
@@ -51,7 +51,9 @@ Banners appear under the toolbar when something needs your attention.
 
 **Opening a project.** The app checks every video in the project first and shows *Opening project* meanwhile. **Cancel** keeps the project you had open.
 
-**Unsaved changes.** New, Open, a recent project, dropping a project on the window or closing the window ask **Save**, **Don't save** or **Cancel** when the current project has unsaved work. Closing the window during an export first asks whether to stop the export.
+**Unsaved changes.** New, Open, a recent project, dropping a project on the window or closing the window ask **Save**, **Don't save** or **Cancel** when the current project has unsaved work. A clip you are still cutting counts too, from its first mark on. **Save** then saves it as a clip; where In or Out is missing, it reaches to that end of the video. After **Don't save** your work stays until the other project is really open, so you can still change your mind in the file window. Closing the window during an export first asks whether to stop the export.
+
+**Replace "…"?** Appears when you save and the project file was changed after you opened it, in a second PaddleCompare window or on another computer that shares the folder. **Replace** keeps your version and loses those changes. To keep both, choose **Cancel**, then **File ▾ → Save as…** and another name.
 
 ## Theatre mode
 

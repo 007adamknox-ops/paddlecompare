@@ -172,6 +172,30 @@ and their own checks still stand.
   made-up videos and data. The owner tracked a real run, before and after N17 was
   fixed; GoPro speed is untried.
 
+## Found after 0.1.0
+
+A second review looked at the parts for Windows, macOS, the AppImage and the
+updates, and at how projects are saved. It read the Windows and Mac code but could
+not run it; the fixes were type-checked for Windows, except the sound, and tried
+on Linux only. The faults below are fixed on the branch `review-fixes`. Each fix
+was taken out once, and the test named here then failed or, for the time limit in
+P5, never ended.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| P1 | A clip being cut was no unsaved work: closing, opening and updating lost it without a question, and the recovery copy did not have it | It is asked about and in the recovery copy | `nothing_unsaved_is_lost_unasked` |
+| P2 | *Don't save* gave the work up before the other project was open. Cancelling the file window left it on screen, counted as saved. Changes made meanwhile were lost | The answer counts for the work as it was, and only once the other project is open or the app closes | `nothing_unsaved_is_lost_unasked`, `an_update_never_closes_work_unasked` |
+| P3 | Of two windows with the same project, the last to save won without a word | Saving asks if the file changed since it was read or written | `nothing_unsaved_is_lost_unasked` |
+| P4 | Windows: after a long sleep in looped playback the sound "missed" was collected, 1.4 GB for each hour | More than 10 s behind, the sound starts again at the picture | `a_sleeping_computer_does_not_collect_the_sound_it_missed` |
+| P5 | A download over a dead connection never ended and could not be cancelled | It ends after a minute without an answer, and has *Cancel* | `a_download_over_a_dead_connection_ends`, `an_update_never_closes_work_unasked` |
+| P6 | Sound stayed off after its output went away, on Windows with every change of the output | It starts again on the output there is now, and after three failures in a row says so | `the_sound_comes_back_after_its_output_went_away` |
+| P7 | On a Mac or Linux, a project from Windows did not find its videos in subfolders | It does, also for projects saved by 0.1.0 | `a_project_folder_from_windows_finds_its_videos` |
+| P8 | Uninstalling on Windows left up to 20 GB of preview files | They are deleted; settings and recovered work stay | `the_app_from_import_to_reopening` (the deleting only) |
+| P13 | Starting the release workflow by hand on a tag published | It only builds | – |
+
+**To try on Windows:** plug in headphones while a clip plays; let the computer
+sleep with a clip looping; uninstall and look for `%LOCALAPPDATA%\paddlecompare-cache`.
+
 ## Known issues
 
 Not approved for this release, or left over:
@@ -187,6 +211,11 @@ Not approved for this release, or left over:
 | N12 | The RPM is not signed. `dnf install ./…rpm` takes it with a warning, `rpm -i` refuses it | Tried with an empty test package |
 | N14 | A red error stays until it is dismissed, even when the next save or open works | Cause a save error, then open a project |
 | N18 | In *Overlay & Compare*, the list of playback speeds stays open after an arrow key: the first one changes the speed, then arrows, Enter and Esc do not reach the list. A click anywhere closes it. With the mouse it works | Open the speed list, press ↑ twice, then Esc |
+| P9 | Windows: exporting over a file that is open in a player may fail at the very end, and the finished export is then deleted | From the code: `PartFile::commit` in `src/export/target.rs` |
+| P10 | Signing out of Windows or shutting it down asks nothing about unsaved work. The recovery copy has all but the last minute | From the code of the window library |
+| P11 | A file named with a relative path on the command line is not opened if a fetched update is installed at that start | From the code: `at_start` in `src/updates.rs` |
+| P12 | A publish step that failed half way cannot be run again before the draft release is deleted | From the code of `vpk upload` |
+| P14 | Two version tags pushed close together can finish in the wrong order, and the older one is then the "latest" | `.github/workflows/release.yml` |
 | – | CI does not check the formatting | `.github/workflows/ci.yml` |
 | A3 | `LICENSE-MIT:3` names "The PaddleCompare contributors". Needs the owner's decision | Read the line |
 | G6 | Some small text has less than 4.5:1 contrast (lowest 3.0:1) | Compare the text colours in `ui/theme.slint` with their backgrounds |
