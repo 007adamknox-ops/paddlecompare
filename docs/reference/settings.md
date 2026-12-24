@@ -70,6 +70,7 @@ Starting values for new zoom paths (each clip's own values are set in the Clip E
 |---|---|---|
 | 27 | **Crash-recovery save** | How often unsaved work is copied somewhere safe in case the app closes unexpectedly: Off, every 1, 2, 5 or 10 minutes (every minute by default). |
 | 28 | **Recent projects · Clear list** | Empties the **File ▾ → Open recent** list. |
+| 29 | **New versions** · **Check now** | With **At the start** ticked (it is by default), the app asks GitHub once at each start whether there is a newer version, and shows a [banner](main-window.md#banners) if there is. GitHub sees no more than when you open one of its web pages, nothing about your videos, and nothing is downloaded or installed unasked. Untick it and the app only asks when you click **Check now**. |
 
 ### About
 
