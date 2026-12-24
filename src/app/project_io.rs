@@ -39,6 +39,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         });
     });
     on!(ctrl, app, on_set_proxy, |c, index| {
+        c.preview_chosen();
         c.engine.set_options(super::proxy_options(index));
         c.with_ui(|ui| {
             ui.global::<AppBridge>().set_proxy_index(index);

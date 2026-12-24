@@ -216,8 +216,7 @@ impl Controller {
             return CompareOpts::default();
         };
         let b = ui.global::<CompareBridge>();
-        let proxy = ui.global::<crate::AppBridge>().get_proxy_index();
-        let max_width = row(proxy)
+        let max_width = row(self.preview_index())
             .and_then(|i| super::PROXY_WIDTHS.get(i).copied())
             .flatten()
             .unwrap_or(3840);

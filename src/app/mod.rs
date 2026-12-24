@@ -90,11 +90,21 @@ pub fn with_controller(f: impl FnOnce(&Rc<Controller>)) {
 /// Preview sizes offered on the toolbar (`None` = full resolution).
 pub const PROXY_WIDTHS: [Option<u32>; 4] = [Some(960), Some(1280), Some(1920), None];
 
+/// Where 720p (which reads the saved proxy files) and 1080p are in the list.
+const SMALL: i32 = 1;
+const LARGE: i32 = 2;
+
 /// Index of the preview size a new installation starts with: 1080p, or 720p
 /// (which can use the saved proxy files) on a computer with little to spare.
 pub fn default_proxy() -> i32 {
     static INDEX: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
-    *INDEX.get_or_init(|| if crate::sys::is_modest() { 1 } else { 2 })
+    *INDEX.get_or_init(|| {
+        if crate::sys::is_modest() {
+            SMALL
+        } else {
+            LARGE
+        }
+    })
 }
 
 pub fn proxy_options(index: i32) -> DecodeOptions {
@@ -263,6 +273,10 @@ pub struct Controller {
     /// Running auto-split, with its [`run`](Self::next_run).
     splitter: RefCell<Option<(u64, crate::autosplit::SplitHandle)>>,
     proxy_job: RefCell<Option<proxies_ui::ProxyJob>>,
+    /// Playback fell behind and uses the small copies for now.
+    eased: Cell<bool>,
+    /// The user went back to the bigger preview after that: it stays.
+    keep_preview: Cell<bool>,
     state: RefCell<AppState>,
     layers: Rc<VecModel<LayerItem>>,
     hud: Rc<VecModel<HudLine>>,
@@ -323,6 +337,8 @@ impl Controller {
             thumbs: RefCell::new(thumbs::Thumbs::spawn()),
             splitter: RefCell::new(None),
             proxy_job: RefCell::new(None),
+            eased: Cell::new(false),
+            keep_preview: Cell::new(false),
             state: RefCell::new(AppState {
                 project: Project::new(),
                 path: None,
@@ -419,7 +435,11 @@ impl Controller {
     /// Says once that the graphics card cannot decode video, after any notice
     /// about the project itself.
     fn note_gpu(&self) {
-        if self.gpu_note_shown.get() || !crate::video::hardware_failed() {
+        // Building proxies tries the card too, but says nothing if it fails.
+        if self.gpu_note_shown.get()
+            || !crate::video::hardware_decoding()
+            || !crate::video::hardware_failed()
+        {
             return;
         }
         self.with_ui(|ui| {

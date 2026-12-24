@@ -46,6 +46,58 @@ impl PlayClock {
     }
 }
 
+/// Notices when playback cannot keep up: too few of the pictures that were due
+/// reached the screen, for two seconds on end.
+#[derive(Default)]
+pub(super) struct Strain {
+    since: Option<Instant>,
+    last: Option<Instant>,
+    due: i64,
+    shown: u32,
+}
+
+impl Strain {
+    /// Opening the videos takes a moment that says nothing about playing them.
+    const START: Duration = Duration::from_millis(500);
+    const WATCHED: Duration = Duration::from_secs(2);
+    /// No screen needs more; 240 frames per second are not all shown anywhere.
+    const ENOUGH: f64 = 60.0;
+    const SHARE: f64 = 0.8;
+
+    /// Call when `due` frames were due. `behind` = the picture asked for last
+    /// time has not even been started. `true` once every two seconds in which
+    /// playback did not keep up.
+    pub(super) fn tick(&mut self, now: Instant, due: i64, behind: bool) -> bool {
+        let held_up = self
+            .last
+            .replace(now)
+            .is_some_and(|t| now.saturating_duration_since(t) > HELD_UP);
+        let since = match self.since {
+            Some(since) if !held_up => since,
+            _ => return self.watch_from(now + Self::START),
+        };
+        // Still starting up.
+        let Some(watched) = now.checked_duration_since(since) else {
+            return false;
+        };
+        self.due += due;
+        self.shown += u32::from(!behind);
+        if watched < Self::WATCHED {
+            return false;
+        }
+        let per_second = |n: f64| n / watched.as_secs_f64();
+        let wanted = per_second(self.due as f64).min(Self::ENOUGH);
+        let strained = per_second(f64::from(self.shown)) < wanted * Self::SHARE;
+        self.watch_from(now);
+        strained
+    }
+
+    fn watch_from(&mut self, since: Instant) -> bool {
+        (self.since, self.due, self.shown) = (Some(since), 0, 0);
+        false
+    }
+}
+
 /// Where playback goes from `at` when it moves on by `by` frames (negative =
 /// backwards) inside `range`: the new position and whether playback ends.
 /// With `section` it starts over at the other end of that section instead.
@@ -132,6 +184,58 @@ mod tests {
         let mut clock = PlayClock::new(start, Duration::from_millis(400));
         assert_eq!(clock.frames_due(start + Duration::from_millis(399)), 0);
         assert_eq!(clock.frames_due(start + Duration::from_millis(401)), 1);
+    }
+
+    /// Plays `seconds` at `fps` where only every `nth` picture is ready in
+    /// time and says whether that counts as falling behind.
+    fn strained(fps: f64, nth: u32, seconds: f64) -> bool {
+        let start = Instant::now();
+        let (mut strain, mut any) = (Strain::default(), false);
+        for i in 0..(seconds * fps) as u32 {
+            let now = start + Duration::from_secs_f64(f64::from(i) / fps);
+            any |= strain.tick(now, 1, !i.is_multiple_of(nth));
+        }
+        any
+    }
+
+    #[test]
+    fn notices_when_playback_falls_behind() {
+        assert!(!strained(30.0, 1, 20.0));
+        assert!(strained(30.0, 2, 3.0));
+        assert!(!strained(30.0, 2, 1.5), "too early to tell");
+        // Every fourth picture of 240 a second is still 60.
+        assert!(!strained(240.0, 4, 20.0));
+        assert!(strained(240.0, 8, 3.0));
+        // Slow motion has few pictures, but all of them.
+        assert!(!strained(3.0, 1, 20.0));
+    }
+
+    #[test]
+    fn ticks_that_come_too_late_count_as_missed_pictures() {
+        let start = Instant::now();
+        let mut strain = Strain::default();
+        let late = (0..40).any(|i| strain.tick(start + Duration::from_millis(i * 100), 3, false));
+        assert!(late, "one picture where three were due");
+    }
+
+    #[test]
+    fn one_hold_up_is_not_falling_behind() {
+        let start = Instant::now();
+        let mut strain = Strain::default();
+        let mut at = start;
+        for i in 0..600 {
+            // Once a second something else takes a tenth of a second.
+            let busy = i % 30 == 0;
+            at += Duration::from_millis(if busy { 100 } else { 33 });
+            assert!(
+                !strain.tick(at, if busy { 3 } else { 1 }, false),
+                "tick {i}"
+            );
+            // A dialog or a sleeping computer starts the watch afresh.
+            if i % 200 == 199 {
+                at += Duration::from_secs(60);
+            }
+        }
     }
 
     #[test]

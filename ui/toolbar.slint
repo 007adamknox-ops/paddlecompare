@@ -75,7 +75,7 @@ export component Toolbar inherits Rectangle {
             HorizontalLayout {
                 Button {
                     Tooltip { text: @markdown("How the preview is made: lower sizes play smoother. Exports always use full quality"); }
-                    text: "Preview: " + AppBridge.proxy-options[AppBridge.proxy-index] + " ▾";
+                    text: "Preview: " + (AppBridge.eased ? "720p (auto)" : AppBridge.proxy-options[AppBridge.proxy-index]) + " ▾";
                     clicked => { preview-menu.show({ x: 0px, y: 34px }); }
                 }
             }
@@ -91,6 +91,10 @@ export component Toolbar inherits Rectangle {
                     MenuItem {
                         title: AppBridge.building-proxies ? "Cancel building proxies" : "Build proxies (small copies, so scrubbing is fast)";
                         activated => { AppBridge.build-proxies(); }
+                    }
+                    MenuItem {
+                        title: tick(AppBridge.ease-playback) + "Use the small copies when playback can't keep up";
+                        activated => { AppBridge.ease-playback = !AppBridge.ease-playback; AppBridge.set-ease-playback(); }
                     }
                     MenuItem {
                         title: tick(AppBridge.hw-decode) + "GPU decode";

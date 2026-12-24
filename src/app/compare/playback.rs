@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::app::clock::{PlayClock, advance};
+use crate::app::clock::{PlayClock, Strain, advance};
 use crate::app::sound_ui::Owner;
 
 const SPEEDS: [f64; 4] = [0.1, 0.25, 0.5, 1.0];
@@ -87,6 +87,7 @@ impl Controller {
 
         let weak = Rc::downgrade(self);
         let mut clock = PlayClock::new(Instant::now(), interval);
+        let mut strain = Strain::default();
         self.compare_timer
             .start(TimerMode::Repeated, interval, move || {
                 let Some(c) = weak.upgrade() else { return };
@@ -95,6 +96,9 @@ impl Controller {
                 c.compare_timer.set_interval(clock.wait(now));
                 if due == 0 {
                     return;
+                }
+                if strain.tick(now, due, c.engine.is_behind()) {
+                    c.ease_playback(&c.compared_videos());
                 }
                 let (range, section) = (c.compare_range(), c.loop_section());
                 let at_end = {
@@ -116,6 +120,17 @@ impl Controller {
             });
         self.with_ui(|ui| ui.global::<CompareBridge>().set_playing(true));
         self.compare_sound();
+    }
+
+    /// The videos on screen in the comparison.
+    fn compared_videos(&self) -> Vec<std::path::PathBuf> {
+        let st = self.state.borrow();
+        let p = &st.project;
+        p.comparison
+            .iter()
+            .filter(|l| l.visible)
+            .filter_map(|l| Some(p.clip_source(p.clip(l.clip_id)?)?.file_path.clone()))
+            .collect()
     }
 
     /// Keeps the sound of layer 1 with the picture while playing forwards.

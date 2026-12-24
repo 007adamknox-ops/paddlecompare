@@ -240,10 +240,8 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         if let Some(ui) = c.ui.upgrade() {
             super::settings::save(&ui);
         }
-        let index = c.ui.upgrade().map_or_else(super::default_proxy, |ui| {
-            ui.global::<AppBridge>().get_proxy_index()
-        });
-        c.engine.set_options(super::proxy_options(index));
+        c.engine
+            .set_options(super::proxy_options(c.preview_index()));
         c.rerender();
         let failed = on && !crate::video::hardware_available();
         // Said in the status bar now, so not in a banner as well.

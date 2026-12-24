@@ -14,7 +14,7 @@
 2. Click **Import videos…** (top left) and choose your files. You can also drag them from the file manager onto the window.
 3. Each video appears in **Source Videos** with a thumbnail, its size, frame rate and length.
 
-> **Tip: smooth scrubbing.** Large 4K or high-bitrate files can be slow to step through. Choose a smaller size in the toolbar's **Preview ▾** menu (for example *Proxy 720p*), or pick **Build proxies** there once to make small preview copies of every video. Exports still use the full-quality originals.
+> **Tip: smooth scrubbing.** Large 4K or high-bitrate files can be slow to step through. Choose a smaller size in the toolbar's **Preview ▾** menu (for example *Proxy 720p*), or pick **Build proxies** there once to make small preview copies of every video. If playback can't keep up, the app goes over to those copies by itself. Exports still use the full-quality originals.
 
 ## 2. Find the run
 

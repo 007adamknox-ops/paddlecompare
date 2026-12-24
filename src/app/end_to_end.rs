@@ -245,6 +245,14 @@ fn the_clip_editor_fits_in_the_smallest_window() {
     run_apart("small_window", |_| true);
 }
 
+#[test]
+fn slow_playback_uses_the_small_copies() {
+    run_apart("slow_playback", |dir| {
+        video(&dir.join("a.mp4"), "1920x1080", 25, 6, 440)
+            && video(&dir.join("b.mp4"), "1920x1080", 25, 6, 880)
+    });
+}
+
 struct App {
     ui: AppWindow,
     c: Rc<Controller>,
@@ -627,6 +635,89 @@ fn lists() {
 #[ignore = "run by the_clip_editor_fits_in_the_smallest_window"]
 fn small_window() {
     play(|_| async move { small_window_script().await });
+}
+
+#[test]
+#[ignore = "run by slow_playback_uses_the_small_copies"]
+fn slow_playback() {
+    play(|dir| async move { slow_playback_script(&dir).await });
+}
+
+async fn slow_playback_script(dir: &Path) {
+    use crate::engine::LARGE_PICTURE_TAKES;
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let (e, k) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let choose = |size| {
+        a.set_proxy_index(size);
+        a.invoke_set_proxy(size);
+    };
+    choose(2);
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "One", [0, 10, 149]);
+    app.cut(1, "Two", [0, 10, 149]);
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    k.set_loop_enabled(true);
+    let width = || k.get_frame().size().width;
+    until("the comparison", || width() == 1920).await;
+
+    // Falling behind without small copies changes nothing.
+    LARGE_PICTURE_TAKES.store(120, std::sync::atomic::Ordering::Relaxed);
+    k.invoke_toggle_play();
+    wait(3500).await;
+    assert!(k.get_playing() && !a.get_eased());
+
+    // Once they are there, playback goes over to them and says so. What the
+    // user chose stays chosen.
+    a.invoke_build_proxies();
+    until("the change", || {
+        a.get_eased() && app.status().contains("small copies")
+    })
+    .await;
+    until("both small copies", || a.get_jobs().row_count() == 0).await;
+    until("a small picture", || width() == 1280).await;
+    assert!(k.get_playing());
+    assert_eq!(a.get_proxy_index(), 2);
+    wait(3000).await;
+    assert!(a.get_eased(), "it does not go back and forth");
+
+    // Whoever goes back to the larger picture keeps it.
+    choose(2);
+    assert!(!a.get_eased());
+    until("the large picture", || width() == 1920).await;
+    wait(3500).await;
+    assert!(k.get_playing() && !a.get_eased());
+    k.invoke_toggle_play();
+
+    // Turned off and on again in the menu it starts afresh, in the Clip
+    // Editor too; turned off it never happens, nor at full resolution.
+    app.show_tab(0);
+    e.set_loop_enabled(true);
+    let turn = |on| {
+        a.set_ease_playback(on);
+        a.invoke_set_ease_playback();
+    };
+    turn(false);
+    e.invoke_toggle_play();
+    wait(3500).await;
+    assert!(e.get_playing() && !a.get_eased());
+    turn(true);
+    until("the change in the editor", || a.get_eased()).await;
+    turn(false);
+    assert!(!a.get_eased());
+    turn(true);
+    choose(3);
+    wait(3500).await;
+    assert!(e.get_playing() && !a.get_eased());
+    e.invoke_toggle_play();
 }
 
 async fn saving_script(dir: &Path) {

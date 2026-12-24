@@ -2,6 +2,17 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.1.2 (not released yet)
+
+Smoother playback on computers with little to spare.
+
+- When playback cannot keep up at the 1080p preview, the app goes over to the
+  small copies of the videos (720p) by itself and says so. They were made all
+  along, but only used if you chose 720p or 540p. *Preview ▾* goes back to the
+  larger picture and has a switch for it.
+- The small copies are made with the help of the graphics card where it can
+  decode the video.
+
 ## 0.1.1 (24 December 2026)
 
 Better tracking and speed, measured on real runs; what a second review of the app
