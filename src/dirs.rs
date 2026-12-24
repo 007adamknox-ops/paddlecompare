@@ -24,9 +24,17 @@ pub fn data() -> Option<PathBuf> {
     base(Kind::Data).map(|b| folder(&b))
 }
 
-/// `$XDG_CACHE_HOME/paddlecompare`; on Windows `%LOCALAPPDATA%\paddlecompare`.
+/// `$XDG_CACHE_HOME/paddlecompare`; on Windows `%LOCALAPPDATA%\paddlecompare-cache`,
+/// because the installer puts the app itself into `%LOCALAPPDATA%\PaddleCompare`
+/// and removes all of that folder with the app.
 pub fn cache() -> Option<PathBuf> {
-    base(Kind::Cache).map(|b| folder(&b))
+    base(Kind::Cache).map(|b| {
+        if cfg!(windows) {
+            b.join("paddlecompare-cache")
+        } else {
+            folder(&b)
+        }
+    })
 }
 
 /// Gives folders made under the app's old name the new one, so settings,
@@ -53,8 +61,6 @@ fn base(kind: Kind) -> Option<PathBuf> {
         .or_else(|| usual(kind))
 }
 
-/// Installers put apps into `%LOCALAPPDATA%` too: one for this app must use
-/// another folder name there, or removing the app takes the previews along.
 #[cfg(windows)]
 fn usual(kind: Kind) -> Option<PathBuf> {
     let var = match kind {

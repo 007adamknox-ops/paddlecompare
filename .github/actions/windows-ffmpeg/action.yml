@@ -1,0 +1,21 @@
+name: FFmpeg for Windows
+description: Fetches the FFmpeg build the Windows app is made with, and shipped with
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        # A fixed build with x264, checked before use. Month-end builds are
+        # kept longest there. packaging/windows/THIRD-PARTY.txt names it too.
+        TAG: autobuild-2026-11-30-12-45
+        BUILD: ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1
+        SHA256: 65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
+      run: |
+        cd "$RUNNER_TEMP"
+        curl --proto '=https' --tlsv1.2 -fsSL -o ffmpeg.zip "https://github.com/BtbN/FFmpeg-Builds/releases/download/$TAG/$BUILD.zip"
+        echo "$SHA256 *ffmpeg.zip" | sha256sum -c -
+        7z x -y ffmpeg.zip > /dev/null
+        dir="$(cygpath -w "$PWD/$BUILD")"
+        echo "FFMPEG_DIR=$dir" >> "$GITHUB_ENV"
+        echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+        echo "$dir\\bin" >> "$GITHUB_PATH"
