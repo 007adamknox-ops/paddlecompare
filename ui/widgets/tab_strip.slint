@@ -1,0 +1,59 @@
+// A row of tabs: the workspaces in the toolbar, the pages of a side panel and
+// the groups of the comparison tool row.
+
+import { Theme } from "../theme.slint";
+import { FocusRing } from "keys.slint";
+
+export component TabStrip inherits HorizontalLayout {
+    in property <[string]> tabs;
+    in property <[string]> tips;
+    // A dot on tabs whose page has something switched on.
+    in property <[bool]> marks;
+    // Set by the owner when it hears `selected`.
+    in property <int> current;
+    in property <length> font-size: 12px;
+    in property <length> tab-height: 28px;
+    // Every tab the same width, for strips that fill a panel.
+    in property <bool> even;
+    callback selected(int);
+
+    spacing: 2px;
+    for title[i] in tabs: Rectangle {
+        property <bool> on: i == root.current;
+        horizontal-stretch: 1;
+        height: root.tab-height;
+        // Room for the bold text, so choosing a tab does not move the others.
+        min-width: root.even ? 0px : bold.preferred-width + 24px;
+        preferred-width: self.min-width;
+        border-radius: 5px;
+        background: on ? Theme.selected : touch.has-hover ? Theme.bg3 : transparent;
+        accessible-role: tab;
+        accessible-label: title;
+        accessible-item-index: i;
+        accessible-item-selectable: true;
+        accessible-item-selected: on;
+        accessible-action-default => { touch.clicked(); }
+        bold := Text { visible: false; text: title; font-size: root.font-size; font-weight: 700; accessible-role: none; }
+        name := Text {
+            text: title;
+            color: on ? Theme.text-strong : Theme.subtle;
+            font-size: root.font-size;
+            font-weight: on ? 700 : 400;
+            accessible-role: none;
+        }
+        if i < root.marks.length && root.marks[i]: Rectangle {
+            x: (parent.width + bold.preferred-width) / 2 + 3px;
+            y: 6px;
+            width: 5px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: #4dd2ff;
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.selected(i); }
+        }
+        FocusRing { pressed => { root.selected(i); } }
+        if i < root.tips.length: Tooltip { text: @markdown("\{root.tips[i]}"); }
+    }
+}

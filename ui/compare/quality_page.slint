@@ -1,0 +1,79 @@
+// Quality page: PSNR / SSIM / VMAF, worst frames and frame types.
+
+import { ComboBox, GroupBox, ProgressIndicator } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+import { EvenButton } from "../widgets/tool_bar.slint";
+import { Theme } from "../theme.slint";
+import { ComparePage } from "shared.slint";
+
+export component QualityPage inherits ComparePage {
+    GroupBox {
+        title: "Quality Metrics (PSNR / SSIM / VMAF)";
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "A"; vertical-alignment: center; }
+                ComboBox { accessible-label: "Layer A"; model: CompareBridge.layer-names; current-index <=> CompareBridge.metric-a; selected => { CompareBridge.metric-layers-changed(); } }
+                Text { text: "B"; vertical-alignment: center; }
+                ComboBox { accessible-label: "Layer B"; model: CompareBridge.layer-names; current-index <=> CompareBridge.metric-b; selected => { CompareBridge.metric-layers-changed(); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton {
+                    Tooltip { text: @markdown("Measure picture quality (PSNR / SSIM) between layers A and B"); }
+                    text: "Compute";
+                    enabled: CompareBridge.layers.length >= 2;
+                    clicked => { CompareBridge.compute-metrics(); root.refocus(); }
+                }
+                ComboBox { accessible-label: "Metric on the timeline";
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    model: ["Sparkline: PSNR", "Sparkline: SSIM", "Sparkline: VMAF"];
+                    current-index <=> CompareBridge.metric-kind;
+                    selected => { CompareBridge.metric-kind-changed(); root.refocus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton {
+                    Tooltip { text: @markdown("VMAF, the score streaming services use (A = original, B = the encode). Slow: runs the ffmpeg program"); }
+                    text: "Run VMAF";
+                    enabled: CompareBridge.layers.length >= 2;
+                    clicked => { CompareBridge.run-vmaf(); root.refocus(); }
+                }
+                EvenButton {
+                    Tooltip { text: @markdown("Jump to the next of the 10 worst frames for the metric the sparkline shows"); }
+                    text: "Next worst frame ▶";
+                    clicked => { CompareBridge.next-worst(); root.refocus(); }
+                }
+            }
+            for strip in CompareBridge.frame-strips: VerticalLayout {
+                spacing: 2px;
+                Text { text: strip.label; color: Theme.subtle; font-size: 10px; overflow: elide; }
+                Rectangle {
+                    height: 26px;
+                    background: Theme.bg0;
+                    border-radius: 3px;
+                    for d[k] in [strip.b, strip.p, strip.i]: Path {
+                        width: parent.width;
+                        height: parent.height;
+                        viewbox-x: 0; viewbox-y: 0; viewbox-width: 1000; viewbox-height: 1000;
+                        fit: fill;
+                        commands: d;
+                        stroke: k == 2 ? #ff5a5a : k == 1 ? #4da3ff : #5ad17a;
+                        stroke-width: 1px;
+                    }
+                }
+            }
+            if CompareBridge.frame-strips.length > 0: Text {
+                text: "Bars: frame size · red I · blue P · green B" + (CompareBridge.frame-here != "" ? "\nHere: " + CompareBridge.frame-here : "");
+                color: Theme.dim2; font-size: 10px; wrap: word-wrap;
+            }
+            if CompareBridge.metrics-progress >= 0 && CompareBridge.metrics-progress < 1: ProgressIndicator {
+                progress: CompareBridge.metrics-progress;
+            }
+            Text { text: CompareBridge.metrics-status; wrap: word-wrap; color: Theme.muted; font-size: 11px; }
+        }
+    }
+}

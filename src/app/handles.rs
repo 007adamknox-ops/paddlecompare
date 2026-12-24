@@ -1,0 +1,246 @@
+//! Editing what has already been drawn: with no tool selected, pressing near a
+//! point (marker, gate or waterline end, water-feature vertex, ROI corner, or
+//! the bow/stern keyframe on this frame) grabs it and dragging moves it.
+
+use crate::model::{CameraSetup, HullKeyFrame, NormRect, Pt, TriggerMarker};
+use crate::overlay::Scene;
+
+use super::Controller;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Handle {
+    MarkerPoint(usize),
+    MarkerLine(usize, bool),
+    Gate(usize, bool),
+    Water(usize, usize),
+    Horizon(bool),
+    /// ROI corner: 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left.
+    Roi(u8),
+    /// Index into the draft's hull keys; `true` = bow.
+    Hull(usize, bool),
+}
+
+/// Grab radius as a fraction of the frame height.
+const GRAB: f64 = 0.02;
+
+fn roi_corner(r: NormRect, c: u8) -> Pt {
+    match c {
+        0 => Pt { x: r.x, y: r.y },
+        1 => Pt {
+            x: r.x + r.w,
+            y: r.y,
+        },
+        2 => Pt {
+            x: r.x + r.w,
+            y: r.y + r.h,
+        },
+        _ => Pt {
+            x: r.x,
+            y: r.y + r.h,
+        },
+    }
+}
+
+/// Every grabbable point with its position.
+pub(super) fn setup_handles(
+    setup: &CameraSetup,
+    hull: Option<(usize, &HullKeyFrame)>,
+) -> Vec<(Handle, Pt)> {
+    let mut v = Vec::new();
+    if let Some((i, k)) = hull {
+        v.push((Handle::Hull(i, true), k.bow));
+        v.push((Handle::Hull(i, false), k.stern));
+    }
+    for (i, m) in setup.markers.iter().enumerate() {
+        match m {
+            TriggerMarker::Point { at, .. } => v.push((Handle::MarkerPoint(i), *at)),
+            TriggerMarker::Line { line, .. } => {
+                v.push((Handle::MarkerLine(i, true), line.a));
+                v.push((Handle::MarkerLine(i, false), line.b));
+            }
+        }
+    }
+    for (i, g) in setup.gates.iter().enumerate() {
+        v.push((Handle::Gate(i, true), g.line.a));
+        v.push((Handle::Gate(i, false), g.line.b));
+    }
+    for (i, f) in setup.water_features.iter().enumerate() {
+        v.extend(
+            f.points
+                .iter()
+                .enumerate()
+                .map(|(j, p)| (Handle::Water(i, j), *p)),
+        );
+    }
+    if let Some(l) = setup.horizon {
+        v.push((Handle::Horizon(true), l.a));
+        v.push((Handle::Horizon(false), l.b));
+    }
+    if let Some(r) = setup.stabilize_roi {
+        v.extend((0..4).map(|c| (Handle::Roi(c), roi_corner(r, c))));
+    }
+    v
+}
+
+/// Nearest handle within the grab radius (aspect-correct for a `w × h` frame).
+pub(super) fn hit(handles: &[(Handle, Pt)], p: Pt, w: f64, h: f64) -> Option<Handle> {
+    let d = |q: Pt| (f64::from(q.x - p.x) * w).hypot(f64::from(q.y - p.y) * h) / h;
+    handles
+        .iter()
+        .map(|&(hd, q)| (d(q), hd))
+        .filter(|(dist, _)| *dist <= GRAB)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, hd)| hd)
+}
+
+/// Moves a setup handle (hull handles are applied by the caller).
+pub(super) fn move_handle(setup: &mut CameraSetup, h: Handle, p: Pt) {
+    let set = |seg: &mut crate::model::LineSeg, a: bool| if a { seg.a = p } else { seg.b = p };
+    match h {
+        Handle::MarkerPoint(i) => {
+            if let Some(TriggerMarker::Point { at, .. }) = setup.markers.get_mut(i) {
+                *at = p;
+            }
+        }
+        Handle::MarkerLine(i, a) => {
+            if let Some(TriggerMarker::Line { line, .. }) = setup.markers.get_mut(i) {
+                set(line, a);
+            }
+        }
+        Handle::Gate(i, a) => {
+            if let Some(g) = setup.gates.get_mut(i) {
+                set(&mut g.line, a);
+            }
+        }
+        Handle::Water(i, j) => {
+            if let Some(q) = setup
+                .water_features
+                .get_mut(i)
+                .and_then(|f| f.points.get_mut(j))
+            {
+                *q = p;
+            }
+        }
+        Handle::Horizon(a) => {
+            if let Some(l) = setup.horizon.as_mut() {
+                set(l, a);
+            }
+        }
+        Handle::Roi(c) => {
+            if let Some(r) = setup.stabilize_roi {
+                let opposite = roi_corner(r, (c + 2) % 4);
+                setup.stabilize_roi = Some(NormRect::from_corners(opposite, p));
+            }
+        }
+        Handle::Hull(..) => {}
+    }
+}
+
+impl Controller {
+    fn frame_dims(&self) -> (f64, f64) {
+        let st = self.state.borrow();
+        st.editor
+            .active
+            .and_then(|id| st.project.source(id))
+            .map_or((16.0, 9.0), |s| {
+                (f64::from(s.width.max(1)), f64::from(s.height.max(1)))
+            })
+    }
+
+    /// Handles available on the current frame.
+    fn current_handles(&self) -> Vec<(Handle, Pt)> {
+        let st = self.state.borrow();
+        let ed = &st.editor;
+        let setup = ed
+            .draft
+            .setup_override
+            .as_ref()
+            .unwrap_or(&st.project.setup);
+        let hull = ed
+            .draft
+            .hull_keys
+            .iter()
+            .enumerate()
+            .find(|(_, k)| k.frame == ed.frame);
+        setup_handles(setup, hull)
+    }
+
+    /// Press with no tool: grab the nearest handle. Returns whether one was grabbed.
+    pub(super) fn grab_handle(&self, p: Pt) -> bool {
+        if self.state.borrow().editor.active.is_none() {
+            return false;
+        }
+        let (w, h) = self.frame_dims();
+        let grabbed = hit(&self.current_handles(), p, w, h);
+        self.state.borrow_mut().editor.grab = grabbed;
+        grabbed.is_some()
+    }
+
+    pub(super) fn drag_handle(&self, p: Pt) -> bool {
+        let Some(h) = self.state.borrow().editor.grab else {
+            return false;
+        };
+        if let Handle::Hull(i, bow) = h {
+            {
+                let mut st = self.state.borrow_mut();
+                if let Some(k) = st.editor.draft.hull_keys.get_mut(i) {
+                    if bow { k.bow = p } else { k.stern = p }
+                }
+            }
+            self.commit_draft();
+            self.mark_dirty();
+        } else {
+            let p = Pt::new(p.x, p.y);
+            self.edit_setup(|s| move_handle(s, h, p));
+        }
+        self.refresh_editor();
+        true
+    }
+
+    pub(super) fn release_handle(&self) -> bool {
+        self.state.borrow_mut().editor.grab.take().is_some()
+    }
+
+    /// Small rings on every grabbable point while no tool is active.
+    pub(super) fn handle_scene(&self, w: f64, h: f64) -> Scene {
+        let mut s = Scene::default();
+        let grab = self.state.borrow().editor.grab;
+        for (hd, p) in self.current_handles() {
+            let c = if Some(hd) == grab {
+                [255, 222, 58, 255]
+            } else {
+                [255, 255, 255, 150]
+            };
+            s.circle(p, 0.007 * h, c, 1.5, w, h);
+        }
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::LineSeg;
+
+    #[test]
+    fn grabs_and_moves_gate_end_and_roi_corner() {
+        let mut setup = CameraSetup {
+            horizon: Some(LineSeg::new(Pt { x: 0.1, y: 0.5 }, Pt { x: 0.9, y: 0.5 })),
+            stabilize_roi: Some(NormRect {
+                x: 0.2,
+                y: 0.2,
+                w: 0.2,
+                h: 0.2,
+            }),
+            ..Default::default()
+        };
+        let handles = setup_handles(&setup, None);
+        let h = hit(&handles, Pt { x: 0.905, y: 0.5 }, 1920.0, 1080.0);
+        assert_eq!(h, Some(Handle::Horizon(false)));
+        assert_eq!(hit(&handles, Pt { x: 0.5, y: 0.9 }, 1920.0, 1080.0), None);
+        move_handle(&mut setup, Handle::Roi(2), Pt { x: 0.5, y: 0.6 });
+        let r = setup.stabilize_roi.expect("roi");
+        assert!((r.x - 0.2).abs() < 1e-6 && (r.y - 0.2).abs() < 1e-6);
+        assert!((r.w - 0.3).abs() < 1e-6 && (r.h - 0.4).abs() < 1e-6);
+    }
+}

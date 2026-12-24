@@ -1,0 +1,405 @@
+//! "Solid boats": finds the moving boats in a fixed-camera clip, so stacked
+//! runs can show every boat at full strength and blend only the river.
+//!
+//! A clip's river is learned once from frames spread over the clip: the
+//! typical colour of each spot, and how much that spot changes by itself
+//! (waves do, rocks do not). What differs more than that is a boat, its
+//! paddler or its splash.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use rayon::prelude::*;
+
+use crate::video::{DecodeOptions, RgbaFrame, open_decoder, proxy_cache};
+
+/// Boats are looked for in a small picture: quick, and wave detail is gone.
+const WIDTH: u32 = 480;
+/// Frames looked at to learn a river, and the fewest that will do.
+const SAMPLES: u64 = 25;
+const MIN_SAMPLES: usize = 7;
+/// Learned rivers kept in memory (about half a megabyte each).
+const KEEP: usize = 48;
+
+/// Which stretch of which video a river was learned from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RiverKey {
+    pub path: PathBuf,
+    pub first: u64,
+    pub last: u64,
+}
+
+/// A clip without its boat.
+#[derive(Debug, PartialEq)]
+pub struct River {
+    width: usize,
+    height: usize,
+    /// Typical colour of each spot.
+    colour: Vec<[u8; 3]>,
+    /// How far each spot usually is from that colour.
+    restless: Vec<f32>,
+}
+
+/// Where the boat is, 0 (river) to 255 (boat), over the whole picture.
+#[derive(Debug, Clone)]
+pub struct Mask {
+    pub width: usize,
+    pub height: usize,
+    pub px: Vec<u8>,
+}
+
+/// What came of learning each clip, so one it does not work for is not tried
+/// again for every frame of an export.
+type Learned = Vec<(RiverKey, Result<Arc<River>, String>)>;
+
+static LEARNED: Mutex<Learned> = Mutex::new(Vec::new());
+
+/// The river of `key`, if it has been learned.
+pub fn learned(key: &RiverKey) -> Option<Arc<River>> {
+    outcome(key)?.ok()
+}
+
+fn outcome(key: &RiverKey) -> Option<Result<Arc<River>, String>> {
+    LEARNED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, r)| r.clone())
+}
+
+/// Lets clips it did not work for be tried again.
+pub fn forget_failures() {
+    LEARNED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|(_, r)| r.is_ok());
+}
+
+pub fn remember(key: RiverKey, river: Result<River, String>) -> Result<Arc<River>, String> {
+    let river = river.map(Arc::new);
+    let mut all = LEARNED.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|(k, _)| *k != key);
+    if all.len() >= KEEP {
+        drop(all.remove(0));
+    }
+    all.push((key, river.clone()));
+    river
+}
+
+/// The river of `key`, learned now if need be (takes a second or two).
+pub fn learn(key: &RiverKey, cancel: &AtomicBool) -> Result<Arc<River>, String> {
+    if let Some(known) = outcome(key) {
+        return known;
+    }
+    let river = look(key, cancel);
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    remember(key.clone(), river)
+}
+
+fn look(key: &RiverKey, cancel: &AtomicBool) -> Result<River, String> {
+    let count = (key.last.saturating_sub(key.first) + 1).min(SAMPLES);
+    let frames = (0..count).map(|i| key.first + (key.last - key.first) * i / (count - 1).max(1));
+    let options = DecodeOptions {
+        max_width: Some(WIDTH),
+        cache_radius: 1,
+        cache_budget_bytes: 16 << 20,
+        hardware: false,
+        proxy_epoch: 0,
+    };
+    // The small preview file jumps about much faster than a camera file.
+    let open = |path: &Path| open_decoder(path, options).map_err(|e| e.to_string());
+    let mut decoder = match proxy_cache::lookup(&key.path).map(|p| open(&p)) {
+        Some(Ok(d)) => d,
+        _ => open(&key.path)?,
+    };
+    let mut seen = Vec::new();
+    for f in frames {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        // One bad frame does not matter.
+        seen.extend(decoder.frame(f));
+    }
+    River::from_frames(&seen).ok_or_else(|| "the clip is too short".into())
+}
+
+impl River {
+    /// `None` when there are too few frames to tell boat from river.
+    pub fn from_frames(frames: &[RgbaFrame]) -> Option<Self> {
+        let first = frames.first()?;
+        let (width, height) = (first.width as usize, first.height as usize);
+        if frames.len() < MIN_SAMPLES
+            || width == 0
+            || height == 0
+            || frames
+                .iter()
+                .any(|f| (f.width, f.height) != (first.width, first.height))
+        {
+            return None;
+        }
+        let mid = frames.len() / 2;
+        let (colour, restless): (Vec<[u8; 3]>, Vec<f32>) = (0..width * height)
+            .into_par_iter()
+            .map_init(Vec::new, |v: &mut Vec<u8>, i| {
+                let at = |f: &RgbaFrame, c: usize| f.pixels()[i * 4 + c];
+                let mut middle = |values: &mut dyn Iterator<Item = u8>| {
+                    v.clear();
+                    v.extend(values);
+                    *v.select_nth_unstable(mid).1
+                };
+                let typical = [0, 1, 2].map(|c| middle(&mut frames.iter().map(|f| at(f, c))));
+                let change = middle(&mut frames.iter().map(|f| {
+                    (0..3)
+                        .map(|c| at(f, c).abs_diff(typical[c]))
+                        .max()
+                        .unwrap_or(0)
+                }));
+                (typical, f32::from(change))
+            })
+            .unzip();
+        let mut river = Self {
+            width,
+            height,
+            colour,
+            restless,
+        };
+        blur(&mut river.restless, width, height, 2);
+        Some(river)
+    }
+
+    /// Finds the boat in `frame`, a picture of the same clip at any size.
+    /// `sensitivity` runs from 0 (only what stands out most) to 1.
+    pub fn boat_in(&self, frame: &RgbaFrame, sensitivity: f32) -> Mask {
+        let (w, h) = (self.width, self.height);
+        let mut diff: Vec<[i16; 3]> = shrink(frame, w, h);
+        diff.par_iter_mut().zip(&self.colour).for_each(|(d, c)| {
+            for k in 0..3 {
+                d[k] -= i16::from(c[k]);
+            }
+        });
+        // The light changing over the whole picture is not a boat.
+        let light = overall_shift(&diff, w);
+        let mut away: Vec<f32> = diff
+            .par_iter()
+            .map(|d| {
+                (0..3)
+                    .map(|k| (d[k] - light[k]).unsigned_abs())
+                    .max()
+                    .unwrap_or(0)
+                    .into()
+            })
+            .collect();
+        for _ in 0..2 {
+            blur(&mut away, w, h, 1);
+        }
+        let strict = 2f32.powf(1.0 - 2.0 * sensitivity.clamp(0.0, 1.0));
+        let px = away
+            .par_iter()
+            .zip(&self.restless)
+            .map(|(a, r)| {
+                ((a - strict * (10.0 + 3.0 * r)) / (8.0 + r) * 255.0).clamp(0.0, 255.0) as u8
+            })
+            .collect();
+        Mask {
+            width: w,
+            height: h,
+            px,
+        }
+    }
+}
+
+/// `frame` at `w × h`, each pixel the average of up to 4 × 4 spread over it.
+fn shrink(frame: &RgbaFrame, w: usize, h: usize) -> Vec<[i16; 3]> {
+    let (fw, fh) = (frame.width as usize, frame.height as usize);
+    let src = frame.pixels().as_chunks::<4>().0;
+    let mut out = vec![[0i16; 3]; w * h];
+    if fw == 0 || fh == 0 {
+        return out;
+    }
+    let (nx, ny) = ((fw / w).clamp(1, 4), (fh / h).clamp(1, 4));
+    let spots = |i: usize, n: usize, from: usize, to: usize| {
+        ((2 * (i * n)..).step_by(2).take(n))
+            .map(move |k| ((k + 1) * from / (2 * n * to)).min(from - 1))
+    };
+    let columns: Vec<usize> = (0..w).flat_map(|x| spots(x, nx, fw, w)).collect();
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let mut sums = vec![[0u32; 3]; w];
+        for sy in spots(y, ny, fh, h) {
+            let line = &src[sy * fw..(sy + 1) * fw];
+            for (sum, xs) in sums.iter_mut().zip(columns.chunks_exact(nx)) {
+                for &x in xs {
+                    for k in 0..3 {
+                        sum[k] += u32::from(line[x][k]);
+                    }
+                }
+            }
+        }
+        let n = (nx * ny) as u32;
+        for (px, sum) in row.iter_mut().zip(&sums) {
+            *px = sum.map(|s| ((s + n / 2) / n) as i16);
+        }
+    });
+    out
+}
+
+/// The middle difference of each colour over the picture.
+fn overall_shift(diff: &[[i16; 3]], width: usize) -> [i16; 3] {
+    let mut counts = [[0u32; 511]; 3];
+    let mut n = 0;
+    for row in diff.chunks_exact(width).step_by(4) {
+        for d in row.iter().step_by(4) {
+            for k in 0..3 {
+                counts[k][(d[k] + 255).clamp(0, 510) as usize] += 1;
+            }
+            n += 1;
+        }
+    }
+    counts.map(|c| {
+        let mut seen = 0;
+        let middle = c.iter().position(|&k| {
+            seen += k;
+            seen * 2 >= n
+        });
+        middle.map_or(0, |m| m as i16 - 255)
+    })
+}
+
+/// Averages each value with its neighbours up to `r` away.
+fn blur(px: &mut [f32], w: usize, h: usize, r: usize) {
+    let n = (2 * r + 1) as f32;
+    px.par_chunks_mut(w)
+        .for_each_init(Vec::new, |line: &mut Vec<f32>, row| {
+            line.clear();
+            line.extend_from_slice(row);
+            for (x, out) in row.iter_mut().enumerate() {
+                *out = (0..=2 * r)
+                    .map(|k| line[(x + k).saturating_sub(r).min(w - 1)])
+                    .sum::<f32>()
+                    / n;
+            }
+        });
+    let lines = px.to_vec();
+    px.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        row.fill(0.0);
+        for k in 0..=2 * r {
+            let from = (y + k).saturating_sub(r).min(h - 1) * w;
+            for (out, v) in row.iter_mut().zip(&lines[from..from + w]) {
+                *out += v / n;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    const W: usize = 96;
+    const H: usize = 54;
+
+    /// A river (calm bank on top, waves below) with a red boat at `boat`.
+    pub fn picture(t: usize, boat: Option<usize>, light: i32) -> RgbaFrame {
+        let mut px = Vec::with_capacity(W * H * 4);
+        for y in 0..H {
+            for x in 0..W {
+                let wave = if y > 20 {
+                    ((x * 7 + y * 13 + t * 31) % 41) as i32 - 20
+                } else {
+                    0
+                };
+                let water = [90 + wave, 100 + wave, 95 + wave];
+                let on_boat =
+                    boat.is_some_and(|b| (b..b + 14).contains(&x) && (26..36).contains(&y));
+                let c = if on_boat { [220, 30, 30] } else { water };
+                px.extend(c.map(|v| (v + light).clamp(0, 255) as u8));
+                px.push(255);
+            }
+        }
+        RgbaFrame::new(W as u32, H as u32, px)
+    }
+
+    pub fn river() -> River {
+        let frames: Vec<_> = (0..25).map(|t| picture(t, Some(t * 3), 0)).collect();
+        River::from_frames(&frames).expect("river")
+    }
+
+    /// Lowest value on the boat (without its edge) and highest well away from it.
+    fn boat_and_water(m: &Mask, boat: usize) -> (u8, u8) {
+        let at = |x: usize, y: usize| m.px[y * W + x];
+        let on = (boat + 3..boat + 11)
+            .flat_map(|x| (29..33).map(move |y| at(x, y)))
+            .min()
+            .expect("boat");
+        let off = (0..W)
+            .filter(|x| x + 4 < boat || *x > boat + 18)
+            .flat_map(|x| (0..H).map(move |y| at(x, y)))
+            .max()
+            .expect("water");
+        (on, off)
+    }
+
+    #[test]
+    fn boats_stand_out_from_waves_and_changing_light() {
+        let river = river();
+        for (t, light) in [(100, 0), (101, 25), (102, -25)] {
+            let (on, off) = boat_and_water(&river.boat_in(&picture(t, Some(40), light), 0.5), 40);
+            assert!(
+                on == 255 && off == 0,
+                "light {light}: boat {on}, water {off}"
+            );
+        }
+        assert!(
+            river
+                .boat_in(&picture(7, None, 0), 0.5)
+                .px
+                .iter()
+                .all(|&m| m == 0)
+        );
+    }
+
+    #[test]
+    fn a_bigger_picture_gives_the_same_boat() {
+        let (small, river) = (picture(100, Some(40), 0), river());
+        let big: Vec<u8> = (0..H * 3)
+            .flat_map(|y| (0..W * 3).map(move |x| (y / 3 * W + x / 3) * 4))
+            .flat_map(|i| small.pixels()[i..i + 4].to_vec())
+            .collect();
+        let big = RgbaFrame::new(W as u32 * 3, H as u32 * 3, big);
+        assert_eq!(river.boat_in(&big, 0.5).px, river.boat_in(&small, 0.5).px);
+    }
+
+    #[test]
+    fn sensitivity_picks_up_more_and_short_clips_are_refused() {
+        let (river, frame) = (river(), picture(100, Some(40), 0));
+        let found = |s: f32| {
+            river
+                .boat_in(&frame, s)
+                .px
+                .iter()
+                .map(|&m| u64::from(m))
+                .sum::<u64>()
+        };
+        assert!(found(0.0) < found(0.5) && found(0.5) < found(1.0));
+        assert!(River::from_frames(&vec![frame; MIN_SAMPLES - 1]).is_none());
+    }
+
+    #[test]
+    fn a_clip_that_cannot_be_learned_is_tried_once() {
+        let key = RiverKey {
+            path: "/tmp/solid-boats-no-such-video.mp4".into(),
+            first: 0,
+            last: 50,
+        };
+        assert!(
+            learn(&key, &AtomicBool::new(false)).is_err()
+                && outcome(&key).is_some()
+                && learned(&key).is_none()
+        );
+        forget_failures();
+        assert!(outcome(&key).is_none());
+    }
+}

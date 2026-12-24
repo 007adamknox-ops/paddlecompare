@@ -1,0 +1,1309 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use super::timeline::{clip_to_master, master_to_clip};
+use super::{
+    Annotation, CameraSetup, ClipCut, ClipId, FrameRate, GateKind, LineSeg, NormRect, Pt, SourceId,
+    SourceVideo, TriggerGate, TriggerMarker, zoom_rect,
+};
+
+/// v2: camera setups, run metadata, pauses. v3: point/line trigger markers,
+/// gate distances, line/point telestrator shapes (older builds can't read them).
+pub const PROJECT_FORMAT_VERSION: u32 = 3;
+
+/// How the master clock maps onto each layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Timing {
+    /// Simulate the marked 2 s slalom pauses.
+    pub pauses: bool,
+    /// Re-sync every layer to the base layer at each shared split gate.
+    pub gate_lock: bool,
+    /// Which sync point lines the layers up at `t = 0` (0 = the main sync).
+    /// A layer without that sync point falls back to its main sync.
+    pub sync: usize,
+}
+
+impl Timing {
+    #[cfg(test)]
+    pub fn pauses(pauses: bool) -> Self {
+        Self {
+            pauses,
+            gate_lock: false,
+            sync: 0,
+        }
+    }
+}
+
+/// Piecewise-linear map through `anchors` (`(from, to)`, increasing), slope 1
+/// outside the anchored span.
+fn warp(anchors: &[(f64, f64)], x: f64) -> f64 {
+    let (Some(&(f0, t0)), Some(&(fl, tl))) = (anchors.first(), anchors.last()) else {
+        return x;
+    };
+    if x <= f0 {
+        return x + (t0 - f0);
+    }
+    if x >= fl {
+        return x + (tl - fl);
+    }
+    let k = anchors.partition_point(|&(f, _)| f <= x).max(1);
+    let ((fa, ta), (fb, tb)) = (anchors[k - 1], anchors[k]);
+    ta + (x - fa) * (tb - ta) / (fb - fa)
+}
+
+fn unwarp(anchors: &[(f64, f64)], y: f64) -> f64 {
+    let swapped: Vec<(f64, f64)> = anchors.iter().map(|&(a, b)| (b, a)).collect();
+    warp(&swapped, y)
+}
+
+/// `path` as seen from `folder` (both absolute), with `..` where needed.
+fn relative_to(path: &Path, folder: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() || !folder.is_absolute() {
+        return None;
+    }
+    let (p, f): (Vec<_>, Vec<_>) = (path.components().collect(), folder.components().collect());
+    let shared = p.iter().zip(&f).take_while(|(a, b)| a == b).count();
+    let up = std::iter::repeat_n(Component::ParentDir, f.len() - shared);
+    Some(up.chain(p[shared..].iter().copied()).collect())
+}
+
+/// `path` with its `..` parts worked out.
+fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Installs a migrated v1 trigger: a line replaces the start gate, a point
+/// becomes the first alignment marker.
+fn apply_legacy(setup: &mut CameraSetup, trigger: Result<TriggerGate, TriggerMarker>) {
+    match trigger {
+        Ok(gate) => {
+            setup.gates.retain(|g| g.kind != GateKind::Start);
+            setup.gates.insert(0, gate);
+        }
+        Err(marker) => setup.markers.insert(0, marker),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    /// Per-channel `|A - B|`.
+    Difference,
+    /// Luminance of `|A - B|` mapped through a false-colour ramp.
+    Heatmap,
+}
+
+impl BlendMode {
+    pub const ALL: [BlendMode; 3] = [Self::Normal, Self::Difference, Self::Heatmap];
+
+    pub fn index(self) -> i32 {
+        Self::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32
+    }
+
+    pub fn from_index(index: i32) -> Self {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ComparisonLayer {
+    pub clip_id: ClipId,
+    pub visible: bool,
+    pub opacity: f32,
+    pub frame_offset: i64,
+    #[serde(default)]
+    pub blend_mode: BlendMode,
+    /// This layer's zoom-follow path frames every layer (only one layer at a
+    /// time; see [`Project::layer_samples`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zoomed: bool,
+    /// Colour chosen for this layer's track line, HUD text and graph; `None`
+    /// = automatic by position in the stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+impl ComparisonLayer {
+    pub fn new(clip_id: ClipId, opacity: f32) -> Self {
+        Self {
+            clip_id,
+            visible: true,
+            opacity: opacity.clamp(0.0, 1.0),
+            frame_offset: 0,
+            blend_mode: BlendMode::Normal,
+            zoomed: false,
+            color: None,
+        }
+    }
+}
+
+/// A named set of clips, for swapping which runs are in the comparison.
+/// A clip may belong to any number of groups.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClipGroup {
+    pub id: u64,
+    pub name: String,
+    pub clips: Vec<ClipId>,
+}
+
+/// How a layer is framed while one layer's zoom is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoomView {
+    /// No layer is zoomed.
+    Off,
+    /// This is the zoomed layer.
+    Leader,
+    /// Same camera spot: seen through the leader's window.
+    Follows,
+    /// Different camera: follows its own zoom path.
+    Own,
+    /// Different camera and no zoom path of its own: shown whole.
+    Whole,
+}
+
+/// What one layer shows at a given master-clock position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayerSample {
+    pub source: SourceId,
+    pub frame: u64,
+    /// Zoom-follow crop for this frame, when the layer is zoomed.
+    pub crop: Option<NormRect>,
+    /// Clip time (seconds relative to sync) after pause mapping.
+    pub clip_seconds: f64,
+    /// Remaining freeze time if this layer is inside a simulated pause.
+    pub paused_remaining: Option<f64>,
+    /// The layer is outside its clip and holding its first/last frame.
+    pub held: bool,
+}
+
+/// v1 single trigger: a line becomes the start gate, a point becomes a point marker.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum LegacyTrigger {
+    Line { x1: f32, y1: f32, x2: f32, y2: f32 },
+    Point { x: f32, y: f32 },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub version: u32,
+    pub sources: Vec<SourceVideo>,
+    pub clips: Vec<ClipCut>,
+    /// Global tripod setup shared by clips without an override.
+    #[serde(default)]
+    pub setup: CameraSetup,
+    /// Bottom-most layer first; layer 0 is the base canvas.
+    #[serde(default)]
+    pub comparison: Vec<ComparisonLayer>,
+    /// Telestrator drawings, in one clip frame's normalised coordinates.
+    #[serde(default)]
+    pub annotations: Vec<Annotation>,
+    /// Named sets of clips for quickly swapping the comparison layers.
+    #[serde(default)]
+    pub groups: Vec<ClipGroup>,
+    next_id: u64,
+    #[serde(default, skip_serializing)]
+    global_trigger: Option<LegacyTrigger>,
+}
+
+impl Project {
+    pub fn new() -> Self {
+        Self {
+            version: PROJECT_FORMAT_VERSION,
+            next_id: 1,
+            ..Default::default()
+        }
+    }
+
+    /// Corrects a source whose frame rate was mis-detected when it was
+    /// imported, moving every frame mark on its clips to the same moment in
+    /// the video. A mark at old index `i` showed the first frame whose time
+    /// rounded to at least `i` at the old rate, so it maps to that frame's
+    /// true index at the new rate.
+    pub fn retime_source(&mut self, id: SourceId, fps: FrameRate, total_frames: u64) -> bool {
+        let Some(source) = self.sources.iter_mut().find(|s| s.id == id) else {
+            return false;
+        };
+        let old = source.fps;
+        let old_last = source.total_frames.saturating_sub(1);
+        if old == fps || old.num == 0 || fps.num == 0 {
+            return false;
+        }
+        source.fps = fps;
+        source.total_frames = total_frames;
+        let last = total_frames.saturating_sub(1);
+        let remap = |i: u64| -> u64 {
+            if i == 0 {
+                return 0;
+            }
+            let t = (i as f64 - 0.5) / old.as_f64();
+            ((t * fps.as_f64() - 1e-6).ceil().max(0.0) as u64).min(last)
+        };
+        let mut retimed = Vec::new();
+        for clip in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
+            clip.in_frame = remap(clip.in_frame);
+            // An out point on the old last frame meant "to the end of the video".
+            clip.out_frame = if clip.out_frame >= old_last {
+                last
+            } else {
+                remap(clip.out_frame)
+            }
+            .max(clip.in_frame);
+            clip.sync_frame = remap(clip.sync_frame).clamp(clip.in_frame, clip.out_frame);
+            for f in clip.extra_syncs.iter_mut().flatten() {
+                *f = remap(*f);
+            }
+            clip.clamp_extra_syncs();
+            for f in &mut clip.pause_frames {
+                *f = remap(*f);
+            }
+            clip.pause_frames.dedup();
+            for f in clip.gate_frames.values_mut() {
+                *f = remap(*f);
+            }
+            clip.gate_exact.clear();
+            for f in &mut clip.strokes {
+                *f = remap(*f);
+            }
+            clip.strokes.dedup();
+            for k in &mut clip.hull_keys {
+                k.frame = remap(k.frame);
+            }
+            clip.hull_keys.dedup_by_key(|k| k.frame);
+            retimed.push(clip.id);
+        }
+        let ratio = fps.as_f64() / old.as_f64();
+        for layer in self
+            .comparison
+            .iter_mut()
+            .filter(|l| retimed.contains(&l.clip_id))
+        {
+            layer.frame_offset = (layer.frame_offset as f64 * ratio).round() as i64;
+        }
+        true
+    }
+
+    /// Takes over how pictures are turned and sized when shown, given as
+    /// `(source, clockwise degrees, width, height)`, and turns everything
+    /// older builds placed on them (they showed phone videos the way they are
+    /// stored) so it stays on the same spots. Returns how many changed.
+    pub fn turn_sources(&mut self, shown: &[(SourceId, u16, u32, u32)]) -> usize {
+        let mut turns: Vec<(SourceId, u16)> = Vec::new();
+        for &(id, rotation, width, height) in shown {
+            if let Some(s) = self.sources.iter_mut().find(|s| s.id == id)
+                && s.rotation != rotation
+            {
+                turns.push((id, (rotation + 360 - s.rotation % 360) % 360));
+                (s.rotation, s.width, s.height) = (rotation, width, height);
+            }
+        }
+        if turns.is_empty() {
+            return 0;
+        }
+        let turn_of = |id: SourceId| turns.iter().find(|t| t.0 == id).map_or(0, |t| t.1);
+        // The shared setup turns too when all the clips it is used for do;
+        // otherwise each turned clip gets a turned copy of its own.
+        let mut users: Vec<u16> = self
+            .clips
+            .iter()
+            .filter(|c| c.setup_override.is_none())
+            .map(|c| turn_of(c.source_video_id))
+            .collect();
+        if users.is_empty() {
+            users = self.sources.iter().map(|s| turn_of(s.id)).collect();
+        }
+        let together = users
+            .first()
+            .copied()
+            .filter(|by| *by != 0 && users.iter().all(|u| u == by));
+        let shared = self.setup.clone();
+        if let Some(by) = together {
+            self.setup = shared.clone().turned(by);
+        }
+        let mut clips: Vec<(ClipId, u16)> = Vec::new();
+        for clip in &mut self.clips {
+            let by = turn_of(clip.source_video_id);
+            if by == 0 {
+                continue;
+            }
+            clips.push((clip.id, by));
+            for k in &mut clip.hull_keys {
+                (k.bow, k.stern) = (k.bow.turned(by), k.stern.turned(by));
+            }
+            if let Some(own) = clip.setup_override.take() {
+                clip.setup_override = Some(own.turned(by));
+            } else if together.is_none() && shared != CameraSetup::default() {
+                clip.setup_override = Some(shared.clone().turned(by));
+            }
+        }
+        for a in &mut self.annotations {
+            let by = match a.clip {
+                Some(id) => clips.iter().find(|c| c.0 == id).map(|c| c.1),
+                None => together,
+            };
+            if let Some(by) = by {
+                a.shape.turn(by);
+            }
+        }
+        turns.len()
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = fs::read_to_string(path)
+            .with_context(|| format!("reading project {}", path.display()))?;
+        let mut value: serde_json::Value = serde_json::from_str(&text)
+            .with_context(|| format!("parsing project {}", path.display()))?;
+        let version = value
+            .get("version")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1);
+        if version > u64::from(PROJECT_FORMAT_VERSION) {
+            bail!("project format v{version} is newer than this build supports");
+        }
+        // v1 clips carried `trigger_override`; lift them into per-clip setups.
+        let mut legacy_clip_triggers = Vec::new();
+        if let Some(clips) = value
+            .get_mut("clips")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for clip in clips {
+                let legacy = clip
+                    .as_object_mut()
+                    .and_then(|o| o.remove("trigger_override"));
+                legacy_clip_triggers
+                    .push(legacy.and_then(|v| serde_json::from_value::<LegacyTrigger>(v).ok()));
+            }
+        }
+        let mut project: Self = serde_json::from_value(value)
+            .with_context(|| format!("reading project {}", path.display()))?;
+        project.migrate(legacy_clip_triggers);
+        Ok(project)
+    }
+
+    fn migrate(&mut self, legacy_clip_triggers: Vec<Option<LegacyTrigger>>) {
+        let max_id = self
+            .sources
+            .iter()
+            .map(|s| s.id.0)
+            .chain(self.clips.iter().map(|c| c.id.0))
+            .chain(self.all_setups().flat_map(CameraSetup::trigger_ids))
+            .chain(self.groups.iter().map(|g| g.id))
+            .max()
+            .unwrap_or(0);
+        self.next_id = self.next_id.max(max_id + 1);
+
+        if let Some(legacy) = self.global_trigger.take() {
+            let trigger = self.legacy_trigger(legacy);
+            apply_legacy(&mut self.setup, trigger);
+        }
+        for (i, legacy) in legacy_clip_triggers.into_iter().enumerate() {
+            if let Some(legacy) = legacy
+                && i < self.clips.len()
+            {
+                let trigger = self.legacy_trigger(legacy);
+                let mut setup = self.setup.clone();
+                apply_legacy(&mut setup, trigger);
+                self.clips[i].setup_override = Some(setup);
+            }
+        }
+        self.version = PROJECT_FORMAT_VERSION;
+    }
+
+    /// Puts right clips whose marks contradict each other. Returns how many.
+    pub fn repair(&mut self) -> usize {
+        self.clips.iter_mut().map(|c| usize::from(c.repair())).sum()
+    }
+
+    fn legacy_trigger(&mut self, legacy: LegacyTrigger) -> Result<TriggerGate, TriggerMarker> {
+        let id = self.alloc_id();
+        match legacy {
+            LegacyTrigger::Line { x1, y1, x2, y2 } => Ok(TriggerGate {
+                id,
+                name: "Gate 1 · Start".into(),
+                kind: GateKind::Start,
+                line: LineSeg::new(Pt::new(x1, y1), Pt::new(x2, y2)),
+                distance_m: None,
+            }),
+            LegacyTrigger::Point { x, y } => Err(TriggerMarker::Point {
+                id,
+                name: "Point 1".into(),
+                at: Pt::new(x, y),
+            }),
+        }
+    }
+
+    fn all_setups(&self) -> impl Iterator<Item = &CameraSetup> {
+        std::iter::once(&self.setup)
+            .chain(self.clips.iter().filter_map(|c| c.setup_override.as_ref()))
+    }
+
+    /// Points videos that are not where they were at their copy beside the
+    /// project file in `folder`: at the same place relative to it, or right
+    /// next to it. Returns how many were found.
+    pub fn find_beside(&mut self, folder: &Path) -> usize {
+        let mut found = 0;
+        for s in &mut self.sources {
+            let relative = s.relative_path.take();
+            if s.file_path.exists() {
+                continue;
+            }
+            let name = s.file_path.file_name().map(PathBuf::from);
+            let here = [relative, name]
+                .into_iter()
+                .flatten()
+                .map(|p| tidy(&folder.join(p)))
+                .find(|p| p.exists());
+            if let Some(path) = here {
+                s.file_path = path;
+                found += 1;
+            }
+        }
+        found
+    }
+
+    /// Fails if `path` is one of the project's videos.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        crate::export::target::refuse_sources(path, &self.source_paths())?;
+        // Note where each video is as seen from the project file, so the
+        // folder can be moved or copied as a whole.
+        let mut out = self.clone();
+        let folder = std::path::absolute(path)?
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        for s in &mut out.sources {
+            s.relative_path = relative_to(&s.file_path, &folder);
+        }
+        let text = serde_json::to_string_pretty(&out)?;
+        // Write-then-rename so a crash never leaves a truncated project file.
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+        fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+        Ok(())
+    }
+
+    pub fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id.max(1);
+        self.next_id = id + 1;
+        id
+    }
+
+    pub fn new_clip_id(&mut self) -> ClipId {
+        ClipId(self.alloc_id())
+    }
+
+    pub fn source(&self, id: SourceId) -> Option<&SourceVideo> {
+        self.sources.iter().find(|s| s.id == id)
+    }
+
+    /// Where the videos are: files the app only ever reads.
+    pub fn source_paths(&self) -> Vec<PathBuf> {
+        self.sources.iter().map(|s| s.file_path.clone()).collect()
+    }
+
+    pub fn clip(&self, id: ClipId) -> Option<&ClipCut> {
+        self.clips.iter().find(|c| c.id == id)
+    }
+
+    pub fn clip_mut(&mut self, id: ClipId) -> Option<&mut ClipCut> {
+        self.clips.iter_mut().find(|c| c.id == id)
+    }
+
+    pub fn clip_source(&self, clip: &ClipCut) -> Option<&SourceVideo> {
+        self.source(clip.source_video_id)
+    }
+
+    /// The camera setup that applies to `clip` (its override, else the global one).
+    pub fn setup_for<'a>(&'a self, clip: &'a ClipCut) -> &'a CameraSetup {
+        clip.setup_override.as_ref().unwrap_or(&self.setup)
+    }
+
+    /// Adds a source unless the same file is already imported; returns its id either way.
+    pub fn add_source(&mut self, mut source: SourceVideo) -> SourceId {
+        if let Some(existing) = self
+            .sources
+            .iter()
+            .find(|s| s.file_path == source.file_path)
+        {
+            return existing.id;
+        }
+        source.id = SourceId(self.alloc_id());
+        let id = source.id;
+        self.sources.push(source);
+        id
+    }
+
+    /// Copies the chosen parts of clip `from` to the clips `to`; returns how
+    /// many clips took them over.
+    pub fn copy_to_clips(&mut self, from: ClipId, to: &[ClipId], parts: super::CopyParts) -> usize {
+        let Some(from) = self.clip(from).cloned() else {
+            return 0;
+        };
+        let Some(fps) = self.clip_source(&from).map(|s| s.fps) else {
+            return 0;
+        };
+        let rates: HashMap<SourceId, FrameRate> =
+            self.sources.iter().map(|s| (s.id, s.fps)).collect();
+        let mut copied = 0;
+        for clip in self
+            .clips
+            .iter_mut()
+            .filter(|c| c.id != from.id && to.contains(&c.id))
+        {
+            if let Some(&own) = rates.get(&clip.source_video_id) {
+                clip.take_over(&from, parts, (fps, own));
+                copied += 1;
+            }
+        }
+        copied
+    }
+
+    pub fn upsert_clip(&mut self, clip: ClipCut) {
+        match self.clip_mut(clip.id) {
+            Some(existing) => *existing = clip,
+            None => self.clips.push(clip),
+        }
+    }
+
+    /// Removes a clip and every comparison layer that referenced it.
+    pub fn remove_clip(&mut self, id: ClipId) -> Option<ClipCut> {
+        let index = self.clips.iter().position(|c| c.id == id)?;
+        self.comparison.retain(|l| l.clip_id != id);
+        for group in &mut self.groups {
+            group.clips.retain(|c| *c != id);
+        }
+        self.annotations.retain(|a| a.clip != Some(id));
+        Some(self.clips.remove(index))
+    }
+
+    /// Removes a source together with all clips cut from it.
+    pub fn remove_source(&mut self, id: SourceId) {
+        let doomed: Vec<ClipId> = self
+            .clips
+            .iter()
+            .filter(|c| c.source_video_id == id)
+            .map(|c| c.id)
+            .collect();
+        for clip in doomed {
+            self.remove_clip(clip);
+        }
+        self.sources.retain(|s| s.id != id);
+    }
+
+    /// Frame rate of the master comparison clock: that of the base layer's source.
+    pub fn master_fps(&self) -> FrameRate {
+        self.comparison
+            .first()
+            .and_then(|l| self.clip(l.clip_id))
+            .and_then(|c| self.clip_source(c))
+            .map(|s| s.fps)
+            .unwrap_or_default()
+    }
+
+    /// Deterministic mapping from a master-clock frame (relative to sync, in
+    /// base-layer fps) to what a layer shows. Goes through seconds so clips at
+    /// different frame rates stay time-aligned, through the pause timeline so
+    /// simulated 2 s slalom pauses freeze individual layers, and (with gate
+    /// lock) through a piecewise-linear warp that makes every layer reach each
+    /// shared split gate on the same master frame as the base layer.
+    pub fn layer_sample(
+        &self,
+        layer: &ComparisonLayer,
+        master_rel: i64,
+        timing: Timing,
+    ) -> Option<LayerSample> {
+        let clip = self.clip(layer.clip_id)?;
+        let source = self.clip_source(clip)?;
+        let master_s = self.master_fps().frame_to_seconds(master_rel);
+        let own_s = self.own_clock(layer, master_s, timing);
+        let offset_s =
+            source.fps.frame_to_seconds(layer.frame_offset) - self.sync_shift(layer, timing);
+        let t = master_to_clip(
+            own_s - offset_s,
+            &clip.pause_times(source.fps),
+            timing.pauses,
+        );
+        let (frame, held) = clip.source_frame_at(source.fps.seconds_to_frame(t.seconds));
+        let crop = clip.zoom.filter(|_| layer.zoomed).and_then(|z| {
+            zoom_rect(
+                clip,
+                &z,
+                frame,
+                source.fps.as_f64(),
+                f64::from(source.width),
+                f64::from(source.height),
+            )
+        });
+        Some(LayerSample {
+            source: source.id,
+            frame,
+            crop,
+            clip_seconds: t.seconds,
+            paused_remaining: t.paused_remaining,
+            held,
+        })
+    }
+
+    /// What every layer shows at `master_rel`. When a layer is zoomed, its
+    /// clip's crop at this moment frames all the layers, so the other runs are
+    /// seen through the same window as it follows that paddler.
+    ///
+    /// The window only makes sense for runs filmed from the same spot: a run
+    /// with a different camera setup or picture size follows its own zoom path
+    /// if it has one, and is otherwise shown whole (see [`Self::zoom_view`]).
+    pub fn layer_samples(&self, master_rel: i64, timing: Timing) -> Vec<Option<LayerSample>> {
+        let mut samples: Vec<Option<LayerSample>> = self
+            .comparison
+            .iter()
+            .map(|l| self.layer_sample(l, master_rel, timing))
+            .collect();
+        let Some(leader) = self.zoom_leader() else {
+            return samples;
+        };
+        let crop = samples.get(leader).copied().flatten().and_then(|s| s.crop);
+        for (i, sample) in samples.iter_mut().enumerate() {
+            let Some(s) = sample.as_mut() else { continue };
+            s.crop = match self.zoom_view(i) {
+                ZoomView::Leader | ZoomView::Follows => crop,
+                ZoomView::Own => self.clip(self.comparison[i].clip_id).and_then(|clip| {
+                    let source = self.clip_source(clip)?;
+                    zoom_rect(
+                        clip,
+                        &clip.zoom?,
+                        s.frame,
+                        source.fps.as_f64(),
+                        f64::from(source.width),
+                        f64::from(source.height),
+                    )
+                }),
+                ZoomView::Whole | ZoomView::Off => None,
+            };
+        }
+        samples
+    }
+
+    /// Whether two clips were filmed from the same spot (same camera setup and
+    /// picture size), so one's zoom window fits the other.
+    pub fn same_camera(&self, a: &ClipCut, b: &ClipCut) -> bool {
+        let size = |c: &ClipCut| self.clip_source(c).map(|s| (s.width, s.height));
+        self.setup_for(a) == self.setup_for(b) && size(a) == size(b)
+    }
+
+    /// How layer `index` is framed while a zoom is on.
+    pub fn zoom_view(&self, index: usize) -> ZoomView {
+        let Some(leader) = self.zoom_leader() else {
+            return ZoomView::Off;
+        };
+        if leader == index {
+            return ZoomView::Leader;
+        }
+        let clip = |i: usize| self.comparison.get(i).and_then(|l| self.clip(l.clip_id));
+        let (Some(lead), Some(this)) = (clip(leader), clip(index)) else {
+            return ZoomView::Off;
+        };
+        if self.same_camera(lead, this) {
+            ZoomView::Follows
+        } else if this.zoom.is_some() && this.hull_keys.len() >= 2 {
+            ZoomView::Own
+        } else {
+            ZoomView::Whole
+        }
+    }
+
+    /// Colour of layer `index`: the one chosen for it, or the automatic one.
+    pub fn layer_rgb(&self, index: usize) -> [u8; 3] {
+        self.comparison
+            .get(index)
+            .and_then(|l| l.color)
+            .unwrap_or_else(|| crate::overlay::layer_color(index))
+    }
+
+    /// The zoomed layer whose path frames the comparison, if any.
+    pub fn zoom_leader(&self) -> Option<usize> {
+        self.comparison
+            .iter()
+            .position(|l| l.zoomed && self.clip(l.clip_id).is_some_and(|c| c.zoom.is_some()))
+    }
+
+    /// Master-clock frame at which `layer` shows clip time `clip_seconds`.
+    pub fn master_frame_for(
+        &self,
+        layer: &ComparisonLayer,
+        clip_seconds: f64,
+        timing: Timing,
+    ) -> Option<i64> {
+        let own = self.own_clock_for_clip_time(layer, clip_seconds, timing)?;
+        let master_s = if timing.gate_lock {
+            unwarp(&self.gate_anchors(layer, timing), own)
+        } else {
+            own
+        };
+        Some(self.master_fps().seconds_to_frame(master_s))
+    }
+
+    /// The layer's own (pause-inclusive, offset-shifted) clock in seconds at
+    /// master time `master_s`. Real elapsed race time, before any gate-lock warp,
+    /// is measured on this clock.
+    pub fn own_clock(&self, layer: &ComparisonLayer, master_s: f64, timing: Timing) -> f64 {
+        if timing.gate_lock {
+            warp(&self.gate_anchors(layer, timing), master_s)
+        } else {
+            master_s
+        }
+    }
+
+    /// Whether every layer has sync point `slot`, so the comparison can align on it.
+    pub fn sync_available(&self, slot: usize) -> bool {
+        !self.comparison.is_empty()
+            && self.comparison.iter().all(|l| {
+                self.clip(l.clip_id)
+                    .is_some_and(|c| c.sync_at(slot).is_some())
+            })
+    }
+
+    /// How far (own-clock seconds, pauses included) the aligned sync point
+    /// lies after the layer's main sync. Zero for sync 1 or a missing point.
+    fn sync_shift(&self, layer: &ComparisonLayer, timing: Timing) -> f64 {
+        let Some(clip) = self.clip(layer.clip_id) else {
+            return 0.0;
+        };
+        let Some(fps) = self.clip_source(clip).map(|s| s.fps) else {
+            return 0.0;
+        };
+        let Some(at) = clip.sync_at(timing.sync).filter(|_| timing.sync > 0) else {
+            return 0.0;
+        };
+        let clip_s = fps.frame_to_seconds(at as i64 - clip.sync_frame as i64);
+        clip_to_master(clip_s, &clip.pause_times(fps), timing.pauses)
+    }
+
+    /// Own-clock time (see [`Project::own_clock`]) at which `layer` shows clip time `clip_seconds`.
+    pub fn own_clock_for_clip_time(
+        &self,
+        layer: &ComparisonLayer,
+        clip_seconds: f64,
+        timing: Timing,
+    ) -> Option<f64> {
+        let clip = self.clip(layer.clip_id)?;
+        let fps = self.clip_source(clip)?.fps;
+        Some(
+            clip_to_master(clip_seconds, &clip.pause_times(fps), timing.pauses)
+                + fps.frame_to_seconds(layer.frame_offset)
+                - self.sync_shift(layer, timing),
+        )
+    }
+
+    /// Own-clock time at which the layer's bow crossed trigger `id`, if recorded.
+    pub fn own_crossing(&self, layer: &ComparisonLayer, id: u64, timing: Timing) -> Option<f64> {
+        let clip = self.clip(layer.clip_id)?;
+        let fps = self.clip_source(clip)?.fps;
+        let f = clip.crossing(id)?;
+        self.own_clock_for_clip_time(layer, fps.exact_seconds(f - clip.sync_frame as f64), timing)
+    }
+
+    /// Gate-lock anchors `(base own-clock s, layer own-clock s)` for every split
+    /// gate both runs have a crossing for, strictly increasing in both. Empty
+    /// for the base layer.
+    pub fn gate_anchors(&self, layer: &ComparisonLayer, timing: Timing) -> Vec<(f64, f64)> {
+        let Some(base) = self.comparison.first() else {
+            return Vec::new();
+        };
+        if std::ptr::eq(base, layer) || base == layer {
+            return Vec::new();
+        }
+        let Some(base_clip) = self.clip(base.clip_id) else {
+            return Vec::new();
+        };
+        let mut pairs: Vec<(f64, f64)> = self
+            .setup_for(base_clip)
+            .gates
+            .iter()
+            .filter_map(|g| {
+                Some((
+                    self.own_crossing(base, g.id, timing)?,
+                    self.own_crossing(layer, g.id, timing)?,
+                ))
+            })
+            .collect();
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out: Vec<(f64, f64)> = Vec::with_capacity(pairs.len());
+        for (b, a) in pairs {
+            if out.last().is_none_or(|&(pb, pa)| b > pb && a > pa) {
+                out.push((b, a));
+            }
+        }
+        out
+    }
+
+    /// Union of all layers' ranges in master-clock frames.
+    pub fn comparison_range(&self, timing: Timing) -> (i64, i64) {
+        self.comparison
+            .iter()
+            .filter_map(|layer| {
+                let clip = self.clip(layer.clip_id)?;
+                let fps = self.clip_source(clip)?.fps;
+                let lo = fps.frame_to_seconds(clip.in_frame as i64 - clip.sync_frame as i64);
+                let hi = fps.frame_to_seconds(clip.out_frame as i64 - clip.sync_frame as i64);
+                Some((
+                    self.master_frame_for(layer, lo, timing)?,
+                    self.master_frame_for(layer, hi, timing)?,
+                ))
+            })
+            .reduce(|(a0, a1), (b0, b1)| (a0.min(b0), a1.max(b1)))
+            .unwrap_or((0, 0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(path: &str, fps: FrameRate) -> SourceVideo {
+        SourceVideo {
+            id: SourceId(0),
+            file_path: path.into(),
+            display_name: path.into(),
+            total_frames: 1000,
+            fps,
+            width: 1920,
+            height: 1080,
+            rotation: 0,
+            relative_path: None,
+        }
+    }
+
+    fn clip(p: &mut Project, src: SourceId, sync: u64) -> ClipId {
+        let id = p.new_clip_id();
+        let mut c = ClipCut::new(id, src);
+        (c.in_frame, c.out_frame, c.sync_frame) = (0, 999, sync);
+        p.upsert_clip(c);
+        id
+    }
+
+    #[test]
+    fn roundtrip_json_and_cascade_delete() {
+        let mut p = Project::new();
+        let sid = p.add_source(source("/tmp/a.mp4", FrameRate::new(60, 1)));
+        let cid = clip(&mut p, sid, 160);
+        p.comparison.push(ComparisonLayer::new(cid, 1.0));
+        let json = serde_json::to_string(&p).expect("serialize");
+        let back: Project = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.clips, p.clips);
+        p.remove_source(sid);
+        assert!(p.clips.is_empty() && p.comparison.is_empty());
+    }
+
+    #[test]
+    fn mixed_fps_alignment_and_pauses() {
+        let mut p = Project::new();
+        let a = p.add_source(source("/tmp/a.mp4", FrameRate::new(60, 1)));
+        let b = p.add_source(source("/tmp/b.mp4", FrameRate::new(30, 1)));
+        let ca = clip(&mut p, a, 200);
+        let cb = clip(&mut p, b, 50);
+        p.comparison.push(ComparisonLayer::new(ca, 1.0));
+        p.comparison.push(ComparisonLayer::new(cb, 0.5));
+        // One second after sync: 60 master frames → 30 frames on the 30 fps layer.
+        let fa = p
+            .layer_sample(&p.comparison[0], 60, Timing::pauses(false))
+            .expect("a")
+            .frame;
+        let fb = p
+            .layer_sample(&p.comparison[1], 60, Timing::pauses(false))
+            .expect("b")
+            .frame;
+        assert_eq!((fa, fb), (260, 80));
+
+        // Pause on layer b half a second after sync: at master +1 s it is frozen.
+        p.clip_mut(cb).expect("clip").toggle_pause(65);
+        let s = p
+            .layer_sample(&p.comparison[1], 60, Timing::pauses(true))
+            .expect("b");
+        assert_eq!(s.frame, 65);
+        assert!((s.paused_remaining.expect("paused") - 1.5).abs() < 1e-9);
+        // Base layer is unaffected.
+        assert_eq!(
+            p.layer_sample(&p.comparison[0], 60, Timing::pauses(true))
+                .expect("a")
+                .frame,
+            260
+        );
+    }
+
+    #[test]
+    fn gate_lock_meets_at_every_gate() {
+        let mut p = Project::new();
+        let s = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+        let ca = clip(&mut p, s, 100);
+        let cb = clip(&mut p, s, 100);
+        let gate = |id, kind| TriggerGate {
+            id,
+            name: String::new(),
+            kind,
+            line: LineSeg::new(Pt::new(0.0, 0.0), Pt::new(0.0, 1.0)),
+            distance_m: None,
+        };
+        p.setup.gates = vec![
+            gate(1, GateKind::Start),
+            gate(2, GateKind::Split),
+            gate(3, GateKind::Finish),
+        ];
+        // Base: start at sync, split after 10 s, finish after 20 s.
+        p.clip_mut(ca)
+            .expect("a")
+            .gate_frames
+            .extend([(1, 100), (2, 350), (3, 600)]);
+        // Layer: same start, slower first half (12 s), faster second (6 s).
+        p.clip_mut(cb)
+            .expect("b")
+            .gate_frames
+            .extend([(1, 100), (2, 400), (3, 550)]);
+        p.comparison.push(ComparisonLayer::new(ca, 1.0));
+        p.comparison.push(ComparisonLayer::new(cb, 0.5));
+        let lock = Timing {
+            pauses: false,
+            gate_lock: true,
+            sync: 0,
+        };
+        let b = &p.comparison[1];
+        // At the base's split (master 250) the layer shows its own split frame.
+        assert_eq!(p.layer_sample(b, 250, lock).expect("b").frame, 400);
+        assert_eq!(p.layer_sample(b, 500, lock).expect("b").frame, 550);
+        // Halfway through segment 1 (master 125 = 5 s) → 6 s into the layer.
+        assert_eq!(p.layer_sample(b, 125, lock).expect("b").frame, 250);
+        // Without the lock the layer simply runs on the master clock.
+        assert_eq!(
+            p.layer_sample(b, 250, Timing::default()).expect("b").frame,
+            350
+        );
+        // Inverse mapping agrees.
+        assert_eq!(p.master_frame_for(b, 12.0, lock), Some(250));
+    }
+
+    #[test]
+    fn aligns_on_a_later_sync_point() {
+        let mut p = Project::new();
+        let s = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+        let ca = clip(&mut p, s, 100);
+        let cb = clip(&mut p, s, 200);
+        p.clip_mut(ca).expect("a").extra_syncs[0] = Some(400);
+        p.comparison.push(ComparisonLayer::new(ca, 1.0));
+        p.comparison.push(ComparisonLayer::new(cb, 0.5));
+        let on2 = Timing {
+            sync: 1,
+            ..Timing::default()
+        };
+        // Layer b has no sync 2, so the comparison cannot align on it.
+        assert!(p.sync_available(0) && !p.sync_available(1));
+        p.clip_mut(cb).expect("b").extra_syncs[0] = Some(350);
+        assert!(p.sync_available(1) && !p.sync_available(2));
+        // At t = 0 both layers show their sync 2 frame.
+        assert_eq!(
+            p.layer_sample(&p.comparison[0], 0, on2).expect("a").frame,
+            400
+        );
+        assert_eq!(
+            p.layer_sample(&p.comparison[1], 0, on2).expect("b").frame,
+            350
+        );
+        // Clip time still counts from the main sync, and the inverse agrees.
+        assert!(
+            (p.layer_sample(&p.comparison[1], 0, on2)
+                .expect("b")
+                .clip_seconds
+                - 6.0)
+                .abs()
+                < 1e-9
+        );
+        assert_eq!(p.master_frame_for(&p.comparison[1], 6.0, on2), Some(0));
+        // Removing a clip drops it from groups.
+        p.groups.push(ClipGroup {
+            id: 99,
+            name: "K1M".into(),
+            clips: vec![ca, cb],
+        });
+        p.remove_clip(ca);
+        assert_eq!(p.groups[0].clips, vec![cb]);
+    }
+
+    #[test]
+    fn one_zoomed_layer_frames_them_all() {
+        use crate::model::{HullKeyFrame, ZoomPath};
+        let mut p = Project::new();
+        let s = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+        let ca = clip(&mut p, s, 100);
+        let cb = clip(&mut p, s, 200);
+        let key = |frame, x: f32| HullKeyFrame {
+            frame,
+            bow: Pt::new(x + 0.05, 0.5),
+            stern: Pt::new(x - 0.05, 0.5),
+            score: None,
+        };
+        let a = p.clip_mut(ca).expect("a");
+        a.hull_keys = vec![key(0, 0.2), key(1000, 0.8)];
+        a.zoom = Some(ZoomPath::default());
+        p.comparison.push(ComparisonLayer::new(ca, 1.0));
+        p.comparison.push(ComparisonLayer::new(cb, 0.5));
+        let t = Timing::default();
+        assert!(
+            p.layer_samples(0, t)
+                .iter()
+                .flatten()
+                .all(|s| s.crop.is_none())
+        );
+        p.comparison[0].zoomed = true;
+        assert_eq!(p.zoom_leader(), Some(0));
+        let samples = p.layer_samples(0, t);
+        let crop = samples[0].expect("a").crop.expect("zoomed");
+        assert_eq!(
+            samples[1].expect("b").crop,
+            Some(crop),
+            "b is seen through a's window"
+        );
+        assert_eq!(p.zoom_view(1), ZoomView::Follows);
+        // Filmed from another spot: b is shown whole instead.
+        let other = CameraSetup {
+            horizon: Some(LineSeg::new(Pt::new(0.0, 0.4), Pt::new(1.0, 0.45))),
+            ..CameraSetup::default()
+        };
+        p.clip_mut(cb).expect("b").setup_override = Some(other);
+        assert_eq!(p.zoom_view(1), ZoomView::Whole);
+        assert_eq!(p.layer_samples(0, t)[1].expect("b").crop, None);
+    }
+
+    #[test]
+    fn migrates_v1_trigger() {
+        let dir = std::env::temp_dir().join(format!("rvc-mig-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("v1.json");
+        let v1 = r#"{"version":1,"sources":[],"clips":[],"next_id":5,
+            "global_trigger":{"kind":"line","x1":0.1,"y1":0.2,"x2":0.9,"y2":0.2},"comparison":[]}"#;
+        fs::write(&path, v1).expect("write");
+        let p = Project::load(&path).expect("load");
+        assert_eq!(p.setup.gates.len(), 1);
+        assert_eq!(p.setup.gates[0].kind, GateKind::Start);
+        assert_eq!(p.version, PROJECT_FORMAT_VERSION);
+
+        // A v1 point trigger now survives as a point alignment marker.
+        let v1_point = r#"{"version":1,"sources":[],"clips":[],"next_id":5,
+            "global_trigger":{"kind":"point","x":0.25,"y":0.75},"comparison":[]}"#;
+        fs::write(&path, v1_point).expect("write");
+        let p = Project::load(&path).expect("load");
+        assert!(p.setup.gates.is_empty());
+        assert!(
+            matches!(p.setup.markers.as_slice(), [TriggerMarker::Point { at, .. }] if *at == Pt::new(0.25, 0.75))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retime_source_keeps_marks_on_the_same_moment() {
+        let mut p = Project::new();
+        let sid = p.add_source(SourceVideo {
+            id: SourceId(0),
+            file_path: "/x.mp4".into(),
+            display_name: "x".into(),
+            total_frames: 196,
+            fps: FrameRate::new(196_000_000, 6_005_999),
+            width: 1920,
+            height: 1080,
+            rotation: 0,
+            relative_path: None,
+        });
+        let id = p.new_clip_id();
+        let mut c = ClipCut::new(id, sid);
+        (c.in_frame, c.out_frame, c.sync_frame) = (0, 195, 177);
+        c.gate_frames.insert(7, 100);
+        c.gate_exact.insert(7, 100.3);
+        c.strokes = vec![100, 177];
+        p.upsert_clip(c);
+        assert!(p.retime_source(sid, FrameRate::new(30000, 1001), 196));
+        let c = p.clip(id).expect("clip");
+        // 177 at 32.63 fps ≈ 5.41 s → frame 163 at 29.97 fps.
+        assert_eq!((c.in_frame, c.sync_frame, c.out_frame), (0, 163, 195));
+        assert_eq!(c.gate_frames[&7], 92);
+        assert_eq!(c.crossing(7), Some(92.0));
+        assert_eq!(c.strokes, [92, 163], "strokes move with the other marks");
+        assert!(!p.retime_source(sid, FrameRate::new(30000, 1001), 196));
+    }
+
+    #[test]
+    fn turning_a_video_turns_what_is_on_it() {
+        use crate::model::{Annotation, HullKeyFrame, TelestratorShape};
+        let marker = |x, y| TriggerMarker::Point {
+            id: 1,
+            name: "Pole".into(),
+            at: Pt { x, y },
+        };
+        let build = |second_video: bool| {
+            let mut p = Project::new();
+            let a = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+            let b = if second_video {
+                p.add_source(source("/tmp/b.mp4", FrameRate::new(25, 1)))
+            } else {
+                a
+            };
+            let (ca, cb) = (clip(&mut p, a, 10), clip(&mut p, b, 10));
+            p.setup.markers = vec![marker(0.25, 0.5)];
+            p.setup.stabilize_roi = Some(NormRect {
+                x: 0.1,
+                y: 0.2,
+                w: 0.3,
+                h: 0.4,
+            });
+            let c = p.clip_mut(ca).expect("a");
+            c.hull_keys = vec![HullKeyFrame::manual(
+                10,
+                Pt { x: 0.25, y: 0.5 },
+                Pt { x: 0.0, y: 0.5 },
+            )];
+            let dot = |clip| Annotation {
+                shape: TelestratorShape::Point {
+                    at: Pt { x: 0.25, y: 0.5 },
+                    color: [0; 3],
+                },
+                clip,
+            };
+            p.annotations = vec![dot(Some(ca)), dot(Some(cb))];
+            (p, a, ca, cb)
+        };
+        let at = |a: &Annotation| match a.shape {
+            TelestratorShape::Point { at, .. } => at,
+            _ => unreachable!(),
+        };
+        // Everything is from the turned video: the shared setup turns once.
+        let (mut p, a, ca, cb) = build(false);
+        assert_eq!(p.turn_sources(&[(a, 90, 1080, 1920)]), 1);
+        assert_eq!(
+            (
+                p.sources[0].width,
+                p.sources[0].height,
+                p.sources[0].rotation
+            ),
+            (1080, 1920, 90)
+        );
+        assert_eq!(p.setup.markers, [marker(0.5, 0.25)]);
+        let roi = p.setup.stabilize_roi.expect("roi");
+        assert!(
+            (roi.x - 0.4).abs() < 1e-6
+                && (roi.y - 0.1).abs() < 1e-6
+                && (roi.w - 0.4).abs() < 1e-6
+                && (roi.h - 0.3).abs() < 1e-6
+        );
+        assert_eq!(
+            p.clip(ca).expect("a").hull_keys[0].bow,
+            Pt { x: 0.5, y: 0.25 }
+        );
+        assert!(p.clip(cb).expect("b").setup_override.is_none());
+        assert_eq!(p.turn_sources(&[(a, 90, 1080, 1920)]), 0, "only once");
+        // Shared with an upright video: only the turned video's clip changes.
+        let (mut p, a, ca, cb) = build(true);
+        assert_eq!(p.turn_sources(&[(a, 90, 1080, 1920)]), 1);
+        assert_eq!(p.setup.markers, [marker(0.25, 0.5)]);
+        assert_eq!(
+            p.setup_for(p.clip(ca).expect("a")).markers,
+            [marker(0.5, 0.25)]
+        );
+        assert_eq!(
+            p.setup_for(p.clip(cb).expect("b")).markers,
+            [marker(0.25, 0.5)]
+        );
+        assert_eq!(
+            (at(&p.annotations[0]), at(&p.annotations[1])),
+            (Pt { x: 0.5, y: 0.25 }, Pt { x: 0.25, y: 0.5 })
+        );
+    }
+
+    #[test]
+    fn a_project_folder_can_be_moved_with_its_videos() {
+        let dir = std::env::temp_dir().join(format!("rvc-move-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("old"), dir.join("new place"));
+        fs::create_dir_all(old.join("projects")).expect("dir");
+        fs::create_dir_all(old.join("videos/day 1")).expect("dir");
+        let videos = [
+            old.join("videos/day 1/run.mp4"),
+            old.join("projects/beside.mp4"),
+            old.join("videos/lost.mp4"),
+        ];
+        for v in &videos[..2] {
+            fs::write(v, "x").expect("video");
+        }
+        let mut p = Project::new();
+        for v in &videos {
+            p.add_source(source(&v.to_string_lossy(), FrameRate::new(25, 1)));
+        }
+        let c = p.sources[0].id;
+        clip(&mut p, c, 10);
+        p.save(&old.join("projects/p.json")).expect("save");
+        assert!(
+            p.sources.iter().all(|s| s.relative_path.is_none()),
+            "saving leaves the open project alone"
+        );
+
+        // Nothing moved: the same project comes back.
+        let mut same = Project::load(&old.join("projects/p.json")).expect("load");
+        assert_eq!(
+            same.sources[0].relative_path.as_deref(),
+            Some(Path::new("../videos/day 1/run.mp4"))
+        );
+        assert_eq!(same.find_beside(&old.join("projects")), 0);
+        assert_eq!(same, p);
+
+        fs::rename(&old, &new).expect("move");
+        let mut moved = Project::load(&new.join("projects/p.json")).expect("load");
+        assert_eq!(moved.find_beside(&new.join("projects")), 2);
+        let paths: Vec<&PathBuf> = moved.sources.iter().map(|s| &s.file_path).collect();
+        assert_eq!(
+            paths,
+            [
+                &new.join("videos/day 1/run.mp4"),
+                &new.join("projects/beside.mp4"),
+                &videos[2]
+            ]
+        );
+        assert_eq!(moved.clips, p.clips);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_is_never_saved_over_one_of_its_videos() {
+        let dir = std::env::temp_dir().join(format!("rvc-over-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let (video, link) = (dir.join("run.mp4"), dir.join("link.json"));
+        fs::write(&video, "the video").expect("video");
+        std::os::unix::fs::symlink(&video, &link).expect("link");
+        let mut p = Project::new();
+        p.add_source(source(&video.to_string_lossy(), FrameRate::new(25, 1)));
+        for path in [&video, &link] {
+            assert!(p.save(path).is_err(), "{}", path.display());
+        }
+        assert_eq!(fs::read_to_string(&video).expect("read"), "the video");
+        assert_eq!(
+            fs::read_dir(&dir).expect("dir").count(),
+            2,
+            "nothing left behind"
+        );
+        p.save(&dir.join("run.json")).expect("save");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

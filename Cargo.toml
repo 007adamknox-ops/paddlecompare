@@ -1,0 +1,77 @@
+[package]
+name = "paddlecompare"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Adam Knox"]
+description = "Multi-video motion comparison and non-destructive clip sorting for fixed-camera sports analysis"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/007adamknox-ops/paddlecompare"
+readme = "README.md"
+keywords = ["kayak", "slalom", "video", "comparison", "sports"]
+categories = ["multimedia::video"]
+# An application, not a library: never sent to crates.io by accident.
+publish = false
+
+[features]
+default = ["ffmpeg"]
+# FFmpeg decoding backend. Needs `ffmpeg-free-devel` (or RPM Fusion `ffmpeg-devel`) and `clang-devel`.
+# Build with `--no-default-features` to work on the UI/compositor without FFmpeg headers installed.
+ffmpeg = ["dep:ffmpeg-next"]
+
+[package.metadata.generate-rpm]
+# `cargo generate-rpm` (run by the release workflow) packages these.
+summary = "Kayak run comparison and video compression inspection"
+assets = [
+    { source = "target/release/paddlecompare", dest = "/usr/bin/paddlecompare", mode = "755" },
+    { source = "packaging/paddlecompare.desktop", dest = "/usr/share/applications/paddlecompare.desktop", mode = "644" },
+    { source = "packaging/paddlecompare.xml", dest = "/usr/share/mime/packages/paddlecompare.xml", mode = "644" },
+    { source = "packaging/paddlecompare.metainfo.xml", dest = "/usr/share/metainfo/paddlecompare.metainfo.xml", mode = "644" },
+    { source = "CHANGELOG.md", dest = "/usr/share/doc/paddlecompare/CHANGELOG.md", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/paddlecompare/README.md", mode = "644", doc = true },
+    { source = "LICENSE-MIT", dest = "/usr/share/licenses/paddlecompare/LICENSE-MIT", mode = "644" },
+    { source = "LICENSE-APACHE", dest = "/usr/share/licenses/paddlecompare/LICENSE-APACHE", mode = "644" },
+    { source = "packaging/paddlecompare.svg", dest = "/usr/share/icons/hicolor/scalable/apps/paddlecompare.svg", mode = "644" },
+]
+auto-req = "auto"
+
+[package.metadata.generate-rpm.requires]
+# VMAF and GIF export run the ffmpeg program: RPM Fusion's `ffmpeg` or
+# Fedora's `ffmpeg-free`.
+"/usr/bin/ffmpeg" = "*"
+# Sound during playback (pw-cat).
+pipewire-utils = "*"
+
+[dependencies]
+# unstable-winit-030: file drag-and-drop events from the window.
+slint = { version = "1.19", features = ["unstable-winit-030"] }
+rfd = "0.18"
+ffmpeg-next = { version = "9.1", optional = true }
+rayon = "1.10"
+crossbeam-channel = "0.5"
+libc = "0.2"
+futures-channel = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+# Offscreen overlay rasterisation for PNG/MP4 export.
+tiny-skia = "0.11"
+ab_glyph = "0.2"
+fontdb = "0.24"
+png = "0.18"
+
+[dev-dependencies]
+# Runs the real window without a screen (src/app/end_to_end.rs). Always the
+# same version as slint.
+i-slint-backend-testing = "=1.19.1"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.dev]
+# Decoding and per-pixel compositing are unusably slow without optimisation.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

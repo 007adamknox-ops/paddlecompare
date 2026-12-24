@@ -1,0 +1,87 @@
+<img src="packaging/paddlecompare.svg" alt="PaddleCompare logo" width="96">
+
+# PaddleCompare
+
+A desktop app for Fedora Linux that lays videos over or next to each other, so
+you can compare them frame by frame. It is written in Rust with
+[Slint](https://slint.dev), and made for two jobs:
+
+- **Kayak slalom and wildwater coaching:** cut runs out of long videos, line
+  them up at the start or any gate, time the splits, add penalties, track the
+  boat, measure speed, pitch and stroke rate, draw on the picture, and export.
+- **Video compression checks:** inspect two or more encodes of the same
+  footage with a wipe, a loupe, difference and heatmap views, and PSNR, SSIM
+  and VMAF scores.
+
+Your video files are never changed.
+
+![The Clip Editor with gates, river features and a tracked boat](docs/images/clip-editor.jpg)
+
+## User guide
+
+The [user guide](docs/README.md) has a quick start, step-by-step tutorials and
+a page for every screen. The same guide is in `docs/word` as Word documents.
+
+## Install
+
+Releases come with an RPM for Fedora 45:
+
+```bash
+sudo dnf install ./paddlecompare-*.x86_64.rpm
+```
+
+It uses the FFmpeg libraries and the `ffmpeg` program. Either
+[RPM Fusion](https://rpmfusion.org)'s `ffmpeg` or Fedora's own `ffmpeg-free`
+provides them. With `ffmpeg-free` some formats cannot be read or written.
+
+`paddlecompare --version` tells which version you have; the
+[changelog](CHANGELOG.md) says what is new in it.
+
+## Build from source
+
+Install a [Rust toolchain](https://rustup.rs) (1.95 or newer) and the
+libraries the app is built with. `ffmpeg-devel` comes from
+[RPM Fusion](https://rpmfusion.org); Fedora's own `ffmpeg-free-devel` also works.
+
+```bash
+sudo dnf install gcc gcc-c++ clang-devel pkgconf-pkg-config ffmpeg-devel fontconfig-devel freetype-devel libxkbcommon-devel wayland-devel libX11-devel
+```
+
+```bash
+cargo run --release
+```
+
+You can give it a project or videos to open: `cargo run --release -- run1.mp4 run2.mp4`.
+
+To have it among your applications with its icon, without the RPM, run this
+after a release build, and again after each new one (`--remove` takes it out):
+
+```bash
+packaging/install.sh
+```
+
+While the app runs it uses two programs, both part of a normal Fedora desktop
+or installed with the RPM: `ffmpeg` (GIF export and VMAF) and `pw-cat` from
+`pipewire-utils` (sound during playback).
+
+## Check a change
+
+```bash
+cargo clippy --all-targets -- -D warnings
+```
+
+```bash
+cargo test
+```
+
+Both also have to pass with `--no-default-features`, which leaves FFmpeg out.
+[CLAUDE.md](CLAUDE.md) describes how the code is laid out.
+
+## Author
+
+PaddleCompare is made by Adam Knox. Its window is drawn with
+[Slint](https://slint.dev).
+
+## Licence
+
+Either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer.

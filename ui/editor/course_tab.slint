@@ -1,0 +1,204 @@
+// Course page: everything that belongs to the camera's view of the river.
+
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { EditorBridge, EditorTool } from "../bridge.slint";
+import { EvenTool, ToolButton, ToolPanel, PanelCaption } from "../widgets/tool_bar.slint";
+import { Theme } from "../theme.slint";
+import { Accent, MarkerRow, GateRow, EditorTab, ToolHelp } from "rows.slint";
+
+export component CourseTab inherits EditorTab {
+    ToolHelp { }
+
+    ToolPanel {
+        title: "Alignment points & split gates";
+        subtitle: "On the water: line runs up on them and take split times";
+        accent: Accent.align;
+        active: root.tool == EditorTool.point || root.tool == EditorTool.line || root.tool == EditorTool.split-gate;
+
+        HorizontalLayout {
+            spacing: 5px;
+            EvenTool {
+                shortcut: "1";
+                tip: "Place a fixed point on the water to align clips on"; icon: "●"; text: "Point"; accent: Accent.align;
+                active: root.tool == EditorTool.point;
+                clicked => { EditorBridge.select-tool(EditorTool.point); root.refocus(); }
+            }
+            EvenTool {
+                shortcut: "2";
+                tip: "Draw a reference line across the water to align clips on"; icon: "/"; text: "Line"; accent: Accent.align;
+                active: root.tool == EditorTool.line;
+                clicked => { EditorBridge.select-tool(EditorTool.line); root.refocus(); }
+            }
+            EvenTool {
+                shortcut: "3";
+                tip: "Draw start, split and finish timing gates across the course"; icon: "‖"; text: "Split Gates"; accent: Accent.align;
+                active: root.tool == EditorTool.split-gate;
+                clicked => { EditorBridge.select-tool(EditorTool.split-gate); root.refocus(); }
+            }
+        }
+        if root.tool == EditorTool.split-gate: HorizontalLayout {
+            spacing: 4px;
+            PanelCaption { text: "Next gate"; vertical-alignment: center; }
+            ToolButton {
+                horizontal-stretch: 1; tip: "The next gate you draw is the start gate"; text: "Gate 1 · Start"; accent: #50e678;
+                active: EditorBridge.gate-kind == 0;
+                clicked => { EditorBridge.gate-kind = 0; root.refocus(); }
+            }
+            ToolButton {
+                horizontal-stretch: 1; tip: "The next gate you draw is a split (intermediate) gate"; text: "Split"; accent: #ffd400;
+                active: EditorBridge.gate-kind == 1;
+                clicked => { EditorBridge.gate-kind = 1; root.refocus(); }
+            }
+            ToolButton {
+                horizontal-stretch: 1; tip: "The next gate you draw is the finish gate"; text: "Finish"; accent: #ff5050;
+                active: EditorBridge.gate-kind == 2;
+                clicked => { EditorBridge.gate-kind = 2; root.refocus(); }
+            }
+        }
+        if EditorBridge.markers.length > 0: PanelCaption { text: "Markers — this clip's bow crossing"; }
+        for m[i] in EditorBridge.markers: MarkerRow {
+            name: m.name;
+            is-point: m.is-point;
+            crossing: m.crossing;
+            has-crossing: m.has-crossing;
+            is-sync: m.is-sync;
+            record => { EditorBridge.record-marker(i); root.refocus(); }
+            sync => { EditorBridge.sync-to-marker(i); root.refocus(); }
+            clear => { EditorBridge.clear-marker-crossing(i); root.refocus(); }
+            remove => { EditorBridge.delete-marker(i); root.refocus(); }
+            renamed(t) => { EditorBridge.rename-trigger(false, i, t); }
+        }
+        if EditorBridge.gates.length > 0: PanelCaption { text: "Split gates — course order, metres from previous gate"; }
+        for g[i] in EditorBridge.gates: GateRow {
+            name: g.name;
+            kind: g.kind;
+            crossing: g.crossing;
+            has-crossing: g.has-crossing;
+            distance: g.distance;
+            record => { EditorBridge.record-gate(i); root.refocus(); }
+            clear => { EditorBridge.clear-gate-crossing(i); root.refocus(); }
+            remove => { EditorBridge.delete-gate(i); root.refocus(); }
+            distance-edited(t) => { EditorBridge.set-gate-distance(i, t); }
+            renamed(t) => { EditorBridge.rename-trigger(true, i, t); }
+        }
+        if EditorBridge.markers.length + EditorBridge.gates.length > 0: ToolButton {
+            tip: "Find when the bow crossed each gate and marker, using the bow & stern track"; icon: "⟳"; text: "Auto-detect crossings from bow track"; accent: Accent.align;
+            clicked => { EditorBridge.auto-gates(); root.refocus(); }
+        }
+    }
+
+    ToolPanel {
+        title: "River features";
+        subtitle: "Main current, eddies, wave trains and ideal apexes";
+        accent: Accent.telemetry;
+        active: root.tool == EditorTool.water-feature;
+
+        HorizontalLayout {
+            spacing: 5px;
+            ToolButton {
+                shortcut: "4";
+                horizontal-stretch: 1;
+                tip: "Map river features: main current, eddies, wave trains and ideal apexes"; icon: "≈"; text: "Current / Wave / Apex"; accent: Accent.telemetry;
+                active: root.tool == EditorTool.water-feature;
+                clicked => { EditorBridge.select-tool(EditorTool.water-feature); root.refocus(); }
+            }
+        }
+        if root.tool == EditorTool.water-feature: VerticalLayout {
+            spacing: 4px;
+            // Feature category, 2 × 2 so the labels stay readable.
+            HorizontalLayout {
+                spacing: 4px;
+                EvenTool {
+                    tip: "Choose which river feature the next shape marks"; text: EditorBridge.water-kinds[0];
+                    accent: Accent.telemetry;
+                    active: EditorBridge.water-kind == 0;
+                    clicked => { EditorBridge.water-kind = 0; root.refocus(); }
+                }
+                EvenTool {
+                    tip: "Choose which river feature the next shape marks"; text: EditorBridge.water-kinds[1];
+                    accent: Accent.telemetry;
+                    active: EditorBridge.water-kind == 1;
+                    clicked => { EditorBridge.water-kind = 1; root.refocus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                EvenTool {
+                    tip: "Choose which river feature the next shape marks"; text: EditorBridge.water-kinds[2];
+                    accent: Accent.telemetry;
+                    active: EditorBridge.water-kind == 2;
+                    clicked => { EditorBridge.water-kind = 2; root.refocus(); }
+                }
+                EvenTool {
+                    tip: "Choose which river feature the next shape marks"; text: EditorBridge.water-kinds[3];
+                    accent: Accent.telemetry;
+                    active: EditorBridge.water-kind == 3;
+                    clicked => { EditorBridge.water-kind = 3; root.refocus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                Rectangle { horizontal-stretch: 1; }
+                ToolButton { tip: "Remove the last river feature drawn"; icon: "↶"; text: "Undo last feature"; clicked => { EditorBridge.undo-water(); root.refocus(); } }
+            }
+        }
+    }
+
+    ToolPanel {
+        title: "Steady camera";
+        subtitle: "A box round something fixed (rock, bank) cancels camera shake";
+        accent: Accent.telemetry;
+        active: root.tool == EditorTool.stabilization-roi;
+
+        HorizontalLayout {
+            spacing: 5px;
+            ToolButton {
+                shortcut: "6";
+                horizontal-stretch: 1;
+                tip: "Drag a box round something fixed (rock, bank) used to cancel camera shake"; icon: "□"; text: "ROI Lock"; accent: Accent.telemetry;
+                active: root.tool == EditorTool.stabilization-roi;
+                clicked => { EditorBridge.select-tool(EditorTool.stabilization-roi); root.refocus(); }
+            }
+        }
+        if root.tool == EditorTool.stabilization-roi: HorizontalLayout {
+            Rectangle { horizontal-stretch: 1; }
+            ToolButton { tip: "Remove the camera-shake reference box"; text: "Clear ROI"; clicked => { EditorBridge.clear-roi(); root.refocus(); } }
+        }
+    }
+
+    ToolPanel {
+        title: "Where this is kept";
+        subtitle: "For every clip from the same tripod position, or this clip only";
+        accent: Accent.align;
+        active: false;
+
+        HorizontalLayout {
+            spacing: 6px;
+            PanelCaption { text: "Save to"; vertical-alignment: center; }
+            ComboBox { accessible-label: "Save new marks to";
+                horizontal-stretch: 1;
+                model: ["Global tripod setup", "This clip only (camera moved)"];
+                current-index <=> EditorBridge.setup-scope;
+                selected => { EditorBridge.scope-changed(); root.refocus(); }
+            }
+        }
+        PanelCaption { text: "Saved camera setups (same spot, another day)"; }
+        HorizontalLayout {
+            spacing: 6px;
+            LineEdit { accessible-label: "Name for this camera setup"; horizontal-stretch: 1; placeholder-text: "Name, e.g. Lee Valley cam 2"; text <=> EditorBridge.setup-template-name; }
+            ToolButton { tip: "Save this setup's gates, markers, calibration, horizon, river features and stabilise area under the name"; text: "Save"; accent: Accent.align; clicked => { EditorBridge.save-setup-template(); root.refocus(); } }
+        }
+        if EditorBridge.setup-templates.length > 0: HorizontalLayout {
+            spacing: 6px;
+            ComboBox { accessible-label: "Saved camera setup";
+                horizontal-stretch: 1;
+                model: EditorBridge.setup-templates;
+                current-index <=> EditorBridge.setup-template-index;
+            }
+            ToolButton { tip: "Replace the setup in the 'Save to' scope above with this saved one"; text: "Apply"; accent: Accent.align; clicked => { EditorBridge.apply-setup-template(); root.refocus(); } }
+            ToolButton { tip: "Delete this saved setup (clips already using it keep theirs)"; label: "Delete this saved setup"; text: "🗑"; clicked => { EditorBridge.delete-setup-template(); root.refocus(); } }
+        }
+
+        Text { text: EditorBridge.setup-summary; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+    }
+}

@@ -1,0 +1,267 @@
+// Letterboxed video with vector overlay, pointer reporting in normalised frame
+// coordinates, a nearest-neighbour loupe, a draggable split-screen wipe bar,
+// and zoom / pan (wheel zooms about the cursor; middle/right-drag pans, as does
+// left-drag when no drawing tool is active; double-click or "Fit" resets).
+
+import { OverlayPath, OverlayLabel } from "../bridge.slint";
+import { VectorOverlay } from "vector_overlay.slint";
+
+export component VideoCanvas inherits Rectangle {
+    in property <image> frame;
+    in property <[OverlayPath]> overlay-paths;
+    in property <[OverlayLabel]> overlay-labels;
+    in property <length> label-size: 12px;
+    in property <float> line-width-scale: 1;
+    in property <bool> show-overlays: true;
+    in property <bool> crosshair;
+    // Empty border around the picture (share of the frame on each side) that
+    // still takes clicks, e.g. to place a bow that has left the picture.
+    // Pointer positions there are reported below 0 or above 1.
+    in property <float> margin: 0;
+    in property <string> placeholder: "No video loaded";
+
+    in property <bool> loupe-enabled;
+    in property <int> loupe-zoom: 4;   // screen px per frame pixel
+    in property <bool> wipe-enabled;
+    in property <bool> wipe-vertical: true;
+    in property <float> wipe-pos: 0.5;
+
+    callback pressed(float, float);
+    callback dragged(float, float);
+    callback released(float, float);
+    callback wipe-moved(float);
+
+    // Zoom / pan (view-only: never changes the frame or overlay data).
+    in-out property <float> zoom: 1;
+    in-out property <length> pan-x;
+    in-out property <length> pan-y;
+    public function reset-zoom() {
+        zoom = 1;
+        pan-x = 0;
+        pan-y = 0;
+    }
+    public function zoom-by(factor: float) {
+        apply-zoom(factor, root.width / 2, root.height / 2);
+    }
+    // Keeps the frame point under (ax, ay) fixed while zooming.
+    function apply-zoom(factor: float, ax: length, ay: length) {
+        let z = max(1, min(16, zoom * factor));
+        let u = (ax - content-x) / max(1px, content-w);
+        let v = (ay - content-y) / max(1px, content-h);
+        let new-w = fit-w * z;
+        let new-h = fit-h * z;
+        pan-x = ax - u * new-w - (root.width - new-w) / 2;
+        pan-y = ay - v * new-h - (root.height - new-h) / 2;
+        zoom = z;
+    }
+
+    background: #0c0c0e;
+    clip: true;
+
+    // `image-fit: contain` geometry, computed explicitly so the overlay, the
+    // pointer mapping and the loupe share exactly the image's on-screen rectangle.
+    property <float> src-w: max(1, frame.width);
+    property <float> src-h: max(1, frame.height);
+    property <float> scale: min(root.width / 1px / (src-w * (1 + 2 * margin)), root.height / 1px / (src-h * (1 + 2 * margin)));
+    property <length> fit-w: src-w * scale * 1px;
+    property <length> fit-h: src-h * scale * 1px;
+    property <length> content-w: fit-w * zoom;
+    property <length> content-h: fit-h * zoom;
+    // Pan is clamped so the frame can't be dragged off screen.
+    property <length> max-pan-x: max(0px, (content-w - root.width) / 2);
+    property <length> max-pan-y: max(0px, (content-h - root.height) / 2);
+    property <length> content-x: (root.width - content-w) / 2 + max(-max-pan-x, min(max-pan-x, pan-x));
+    property <length> content-y: (root.height - content-h) / 2 + max(-max-pan-y, min(max-pan-y, pan-y));
+    property <bool> panning;
+    property <length> pan-start-x;
+    property <length> pan-start-y;
+    property <length> grab-x;
+    property <length> grab-y;
+    property <bool> has-frame: frame.width > 0;
+
+    if !has-frame: Text {
+        text: placeholder;
+        color: #777;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    Image {
+        x: content-x;
+        y: content-y;
+        width: content-w;
+        height: content-h;
+        source: frame;
+        image-fit: fill;
+    }
+
+    VectorOverlay {
+        x: content-x;
+        y: content-y;
+        width: content-w;
+        height: content-h;
+        visible: has-frame && show-overlays;
+        paths: overlay-paths;
+        labels: overlay-labels;
+        label-size: root.label-size;
+        width-scale: root.line-width-scale;
+    }
+
+    // Outline of the picture when there is a border to click in.
+    if margin > 0 && has-frame: Rectangle {
+        x: content-x - 1px;
+        y: content-y - 1px;
+        width: content-w + 2px;
+        height: content-h + 2px;
+        border-width: 1px;
+        border-color: #ffffff50;
+    }
+
+    touch := TouchArea {
+        x: content-x - margin * content-w;
+        y: content-y - margin * content-h;
+        width: content-w * (1 + 2 * margin);
+        height: content-h * (1 + 2 * margin);
+        mouse-cursor: panning ? MouseCursor.grabbing : crosshair ? MouseCursor.crosshair : zoom > 1 ? MouseCursor.grab : MouseCursor.default;
+
+        // Pointer in frame units (0–1 on the picture, beyond it in the border).
+        property <float> fx: (self.mouse-x - margin * content-w) / max(1px, content-w);
+        property <float> fy: (self.mouse-y - margin * content-h) / max(1px, content-h);
+        property <float> nx: max(-margin, min(1 + margin, fx));
+        property <float> ny: max(-margin, min(1 + margin, fy));
+        // Pointer in canvas coordinates (independent of the current pan).
+        property <length> abs-x: self.x + self.mouse-x;
+        property <length> abs-y: self.y + self.mouse-y;
+
+        pointer-event(event) => {
+            let pan-button = event.button == PointerEventButton.middle || event.button == PointerEventButton.right
+                || (event.button == PointerEventButton.left && !crosshair && zoom > 1);
+            if event.kind == PointerEventKind.down && pan-button {
+                panning = true;
+                grab-x = abs-x;
+                grab-y = abs-y;
+                pan-start-x = max(-max-pan-x, min(max-pan-x, pan-x));
+                pan-start-y = max(-max-pan-y, min(max-pan-y, pan-y));
+            } else if event.kind == PointerEventKind.up && panning {
+                panning = false;
+            } else if event.kind == PointerEventKind.move && panning {
+                pan-x = pan-start-x + (abs-x - grab-x);
+                pan-y = pan-start-y + (abs-y - grab-y);
+            } else if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    root.pressed(nx, ny);
+                } else if event.kind == PointerEventKind.up {
+                    root.released(nx, ny);
+                }
+            }
+        }
+        moved => {
+            if self.pressed && !panning {
+                root.dragged(nx, ny);
+            }
+        }
+        scroll-event(event) => {
+            if event.delta-y != 0 {
+                apply-zoom(event.delta-y > 0 ? 1.2 : 1 / 1.2, abs-x, abs-y);
+                return accept;
+            }
+            reject
+        }
+        double-clicked => {
+            if !crosshair {
+                root.reset-zoom();
+            }
+        }
+    }
+
+    // Zoom readout and Fit button while zoomed in.
+    if zoom > 1.01: Rectangle {
+        x: root.width - self.width - 8px;
+        y: root.height - self.height - 8px;
+        width: zoom-row.preferred-width;
+        height: zoom-row.preferred-height;
+        background: #000000c0;
+        border-radius: 5px;
+        zoom-row := HorizontalLayout {
+            padding: 4px;
+            padding-left: 8px;
+            spacing: 8px;
+            Text { text: "\{round(zoom * 100)} %"; color: white; font-size: 11px; vertical-alignment: center; }
+            Rectangle {
+                width: fit-text.preferred-width + 12px;
+                border-radius: 4px;
+                background: fit-touch.has-hover ? #4a8cff : #2a2e36;
+                fit-text := Text { text: "Fit"; color: white; font-size: 11px; }
+                fit-touch := TouchArea { mouse-cursor: pointer; clicked => { root.reset-zoom(); } }
+            }
+        }
+    }
+
+    // Split-screen divider (base layer on the left/top, overlays on the right/bottom).
+    if wipe-enabled && has-frame: Rectangle {
+        x: wipe-vertical ? content-x + wipe-pos * content-w - 1px : content-x;
+        y: wipe-vertical ? content-y : content-y + wipe-pos * content-h - 1px;
+        width: wipe-vertical ? 2px : content-w;
+        height: wipe-vertical ? content-h : 2px;
+        background: #ffffffd0;
+    }
+    if wipe-enabled && has-frame: Rectangle {
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: #ffffff;
+        border-width: 2px;
+        border-color: #222;
+        x: wipe-vertical ? content-x + wipe-pos * content-w - 11px : content-x + content-w / 2 - 11px;
+        y: wipe-vertical ? content-y + content-h / 2 - 11px : content-y + wipe-pos * content-h - 11px;
+        Text { text: wipe-vertical ? "⇔" : "⇕"; color: #222; horizontal-alignment: center; vertical-alignment: center; }
+        handle := TouchArea {
+            mouse-cursor: wipe-vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+            moved => {
+                if self.pressed {
+                    if wipe-vertical {
+                        root.wipe-moved(max(0, min(1, (parent.x + self.mouse-x - content-x) / content-w)));
+                    } else {
+                        root.wipe-moved(max(0, min(1, (parent.y + self.mouse-y - content-y) / content-h)));
+                    }
+                }
+            }
+        }
+    }
+
+    // Loupe: nearest-neighbour magnification of the frame under the cursor.
+    property <length> loupe-size: 200px;
+    property <int> loupe-span: max(2, round(loupe-size / 1px / loupe-zoom));
+    property <int> cursor-px: round(max(0, min(1, touch.nx)) * src-w);
+    property <int> cursor-py: round(max(0, min(1, touch.ny)) * src-h);
+    if loupe-enabled && has-frame && touch.has-hover: Rectangle {
+        x: min(root.width - loupe-size - 4px, touch.x + touch.mouse-x + 24px);
+        y: max(4px, touch.y + touch.mouse-y - loupe-size - 24px);
+        width: loupe-size;
+        height: loupe-size;
+        border-width: 2px;
+        border-color: #ffde3a;
+        background: black;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: frame;
+            image-fit: fill;
+            image-rendering: pixelated;
+            source-clip-x: max(0, min(frame.width - loupe-span, cursor-px - loupe-span / 2));
+            source-clip-y: max(0, min(frame.height - loupe-span, cursor-py - loupe-span / 2));
+            source-clip-width: loupe-span;
+            source-clip-height: loupe-span;
+        }
+        Rectangle { width: 1px; height: 14px; background: #ffde3a; }
+        Rectangle { width: 14px; height: 1px; background: #ffde3a; }
+        Text {
+            x: 4px;
+            y: parent.height - self.height - 2px;
+            text: "\{loupe-zoom}× · \{cursor-px}, \{cursor-py}";
+            color: #ffde3a;
+            font-size: 11px;
+        }
+    }
+}

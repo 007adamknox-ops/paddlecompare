@@ -1,0 +1,53 @@
+// Sync page: what the runs are lined up on, and the race simulation.
+
+import { GroupBox } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+import { ToolButton } from "../widgets/tool_bar.slint";
+import { Theme } from "../theme.slint";
+import { Accent, Toggle, ComparePage } from "shared.slint";
+
+export component SyncPage inherits ComparePage {
+    GroupBox {
+        title: "Line the runs up";
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 5px;
+                Text { text: "Align on"; vertical-alignment: center; }
+                for k in 3: ToolButton {
+                    text: "Sync \{k + 1}";
+                    tip: CompareBridge.sync-available[k]
+                        ? "Line every layer up on its sync \{k + 1} point at t = 0"
+                        : "Every layer needs a sync \{k + 1} point (set it in the Clip Editor) to align on it";
+                    accent: Accent.view;
+                    enabled: CompareBridge.sync-available[k];
+                    active: CompareBridge.sync-slot == k;
+                    clicked => { CompareBridge.set-sync-slot(k); root.refocus(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 5px;
+                ToolButton {
+                    icon: "♪";
+                    text: CompareBridge.sound-syncing ? "Listening…" : "Sync by sound";
+                    tip: "Cameras at different spots: line every layer up with layer 1 on a sound both recorded (start beep, clap, whistle). Sets each layer's frame offset";
+                    accent: Accent.view;
+                    enabled: !CompareBridge.sound-syncing && CompareBridge.layers.length > 1;
+                    clicked => { CompareBridge.sync-by-sound(); root.refocus(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if CompareBridge.sound-report != "": HorizontalLayout {
+                spacing: 6px;
+                Text { text: CompareBridge.sound-report; color: Theme.hint; font-size: 11px; wrap: word-wrap; horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: start;
+                    ToolButton { text: "Undo"; tip: "Put the layer offsets back as they were before the sound sync"; clicked => { CompareBridge.undo-sound-sync(); root.refocus(); } }
+                }
+            }
+            Toggle { text: "Slalom 2 s pauses"; checked <=> CompareBridge.pauses-enabled; }
+            Toggle { text: "Gate-lock: re-sync at every split gate"; checked <=> CompareBridge.gate-lock; }
+        }
+    }
+}

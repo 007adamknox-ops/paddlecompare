@@ -1,0 +1,62 @@
+// Transport buttons shared by the Clip Editor, the comparison and theatre
+// mode: sound on or off, and looped playback.
+
+import { AppBridge, CompareBridge, EditorBridge } from "../bridge.slint";
+import { ToolButton } from "tool_bar.slint";
+
+export component SoundButton inherits ToolButton {
+    callback refocus();
+    icon: AppBridge.sound-on ? "🔊" : "🔇";
+    label: AppBridge.sound-on ? "Sound on" : "Sound off";
+    tip: AppBridge.sound-on ? "Sound is on during normal and slow playback: click to mute" : "Sound is off: click to hear the video while it plays";
+    visible: AppBridge.sound-available;
+    clicked => { AppBridge.sound-on = !AppBridge.sound-on; AppBridge.sound-toggled(); root.refocus(); }
+}
+
+// Clip Editor: repeats the clip between In and Out.
+export component EditorLoopButton inherits ToolButton {
+    callback refocus();
+    icon: "⟲";
+    text: "Loop";
+    label: "Loop the clip";
+    tip: "Play the clip from In to Out over and over (B)";
+    active: EditorBridge.loop-enabled;
+    clicked => { EditorBridge.loop-enabled = !EditorBridge.loop-enabled; root.refocus(); }
+}
+
+// Comparison: a menu, because the section can be set in several ways.
+export component CompareLoopButton inherits Rectangle {
+    in property <bool> compact;   // only the icon, for small windows
+    callback refocus();
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        ToolButton {
+            icon: "⟲";
+            text: root.compact ? "▾" : CompareBridge.loop-enabled && CompareBridge.loop-marked ? "Section ▾" : "Loop ▾";
+            label: "Loop playback";
+            min-width: root.compact ? 44px : 88px;   // the same for both texts
+            tip: "Play the comparison, or one part of it, over and over (B; [ and ] mark a part)";
+            active: CompareBridge.loop-enabled;
+            clicked => { menu.show({ x: 0px, y: 0px }); }
+        }
+    }
+    menu := ContextMenuArea {
+        width: 0px;
+        height: 0px;
+        Menu {
+            MenuItem {
+                title: (CompareBridge.loop-enabled ? "✓  " : "     ") + "Loop playback    B";
+                activated => { CompareBridge.loop-enabled = !CompareBridge.loop-enabled; CompareBridge.loop-toggled(); root.refocus(); }
+            }
+            MenuSeparator { }
+            MenuItem { title: "Section starts here    ["; activated => { CompareBridge.loop-mark(true); root.refocus(); } }
+            MenuItem { title: "Section ends here    ]"; activated => { CompareBridge.loop-mark(false); root.refocus(); } }
+            MenuItem { title: "Section between the gates around here"; activated => { CompareBridge.loop-gate(); root.refocus(); } }
+            MenuItem {
+                title: "Whole comparison";
+                enabled: CompareBridge.loop-marked;
+                activated => { CompareBridge.loop-clear(); root.refocus(); }
+            }
+        }
+    }
+}

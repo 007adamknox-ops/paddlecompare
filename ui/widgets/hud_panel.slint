@@ -1,0 +1,28 @@
+// Chronometer / split-time HUD box drawn over a video canvas.
+
+import { HudLine } from "../bridge.slint";
+
+export component HudPanel inherits Rectangle {
+    in property <[HudLine]> lines;
+    in property <length> font-size: 13px;
+
+    width: hud.preferred-width;
+    height: hud.preferred-height;
+    background: #000000b0;
+    border-radius: 6px;
+    // The margins belong to the layout: it fills the box, so lines placed
+    // without them would be spread out past the bottom edge.
+    hud := VerticalLayout {
+        padding: 6px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 2px;
+        for line in root.lines: Text {
+            text: line.text;
+            color: line.color;
+            font-family: "monospace";
+            font-size: root.font-size;
+            font-weight: 700;
+        }
+    }
+}

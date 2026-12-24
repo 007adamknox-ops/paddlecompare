@@ -1,0 +1,58 @@
+# Builds, tests and lints on Fedora 45 (the app's target), with and without
+# the FFmpeg backend.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: fedora:45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: FFmpeg backend
+            flags: ""
+          - name: Without FFmpeg
+            flags: --no-default-features
+    steps:
+      - name: System packages
+        run: |
+          dnf -y install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm
+          dnf -y install git gcc gcc-c++ clang-devel pkgconf-pkg-config ffmpeg-devel \
+            fontconfig-devel freetype-devel libxkbcommon-devel wayland-devel libX11-devel dejavu-sans-fonts
+
+      - uses: actions/checkout@v7
+
+      - name: Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-fedora45-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-fedora45-${{ matrix.name }}-
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets ${{ matrix.flags }} -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked ${{ matrix.flags }}

@@ -1,0 +1,128 @@
+// The row along the top of the window: File, View and Preview menus, undo,
+// the three workspaces, and settings and help.
+
+import { Button } from "std-widgets.slint";
+import { AppBridge, SettingsBridge } from "bridge.slint";
+import { TabStrip } from "widgets/tab_strip.slint";
+import { Theme } from "theme.slint";
+
+component Divider inherits Rectangle {
+    width: 1px;
+    background: Theme.bg4b;
+}
+
+export component Toolbar inherits Rectangle {
+    height: 46px;
+    background: Theme.bg1;
+
+    pure function tick(on: bool) -> string { return on ? "✓  " : "     "; }
+
+    HorizontalLayout {
+        padding: 7px;
+        spacing: 6px;
+
+        Rectangle {
+            HorizontalLayout {
+                Button {
+                    Tooltip { text: @markdown("New, open, recent projects and save"); }
+                    text: "File ▾";
+                    clicked => { file-menu.show({ x: 0px, y: 34px }); }
+                }
+            }
+            file-menu := ContextMenuArea {
+                width: 0px;
+                height: 0px;
+                Menu {
+                    MenuItem { title: "New project    Ctrl+N"; activated => { AppBridge.new-project(); } }
+                    MenuItem { title: "Open…    Ctrl+O"; activated => { AppBridge.open-project(); } }
+                    Menu {
+                        title: "Open recent";
+                        enabled: AppBridge.recent-projects.length > 0;
+                        for path[i] in AppBridge.recent-projects: MenuItem { title: path; activated => { AppBridge.open-recent(i); } }
+                    }
+                    MenuSeparator { }
+                    MenuItem { title: "Save    Ctrl+S"; activated => { AppBridge.save-project(); } }
+                    MenuItem { title: "Save as…    Ctrl+Shift+S"; activated => { AppBridge.save-project-as(); } }
+                }
+            }
+        }
+        Rectangle {
+            HorizontalLayout {
+                Button {
+                    Tooltip { text: @markdown("Theatre, full screen, second window and theme"); }
+                    text: "View ▾";
+                    clicked => { view-menu.show({ x: 0px, y: 34px }); }
+                }
+            }
+            view-menu := ContextMenuArea {
+                width: 0px;
+                height: 0px;
+                Menu {
+                    MenuItem { title: "Theatre: video fills the window    F"; activated => { AppBridge.toggle-theatre(); } }
+                    MenuItem { title: tick(AppBridge.fullscreen) + "Full screen    F11"; activated => { AppBridge.toggle-fullscreen(); } }
+                    MenuItem { title: tick(AppBridge.viewer-open) + "Pop-out viewer (TV or second screen)"; activated => { AppBridge.pop-out-viewer(); } }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: tick(SettingsBridge.light-theme) + "Light theme";
+                        activated => { SettingsBridge.light-theme = !SettingsBridge.light-theme; SettingsBridge.changed(); }
+                    }
+                    MenuItem { title: "Keyboard shortcuts    ?"; activated => { AppBridge.show-shortcuts = true; } }
+                }
+            }
+        }
+        Rectangle {
+            HorizontalLayout {
+                Button {
+                    Tooltip { text: @markdown("How the preview is made: lower sizes play smoother. Exports always use full quality"); }
+                    text: "Preview: " + AppBridge.proxy-options[AppBridge.proxy-index] + " ▾";
+                    clicked => { preview-menu.show({ x: 0px, y: 34px }); }
+                }
+            }
+            preview-menu := ContextMenuArea {
+                width: 0px;
+                height: 0px;
+                Menu {
+                    for name[i] in AppBridge.proxy-options: MenuItem {
+                        title: tick(i == AppBridge.proxy-index) + name;
+                        activated => { AppBridge.proxy-index = i; AppBridge.set-proxy(i); }
+                    }
+                    MenuSeparator { }
+                    MenuItem {
+                        title: AppBridge.building-proxies ? "Cancel building proxies" : "Build proxies (small copies, so scrubbing is fast)";
+                        activated => { AppBridge.build-proxies(); }
+                    }
+                    MenuItem {
+                        title: tick(AppBridge.hw-decode) + "GPU decode";
+                        activated => { AppBridge.hw-decode = !AppBridge.hw-decode; AppBridge.set-hw-decode(AppBridge.hw-decode); }
+                    }
+                }
+            }
+        }
+        Divider { }
+        Button { Tooltip { text: @markdown("Save the project (Ctrl+S)"); } text: "Save"; clicked => { AppBridge.save-project(); } }
+        Button { Tooltip { text: @markdown("Undo (Ctrl+Z)"); } text: "↶"; accessible-label: "Undo"; enabled: AppBridge.can-undo; clicked => { AppBridge.undo(); } }
+        Button { Tooltip { text: @markdown("Redo (Ctrl+Shift+Z or Ctrl+Y)"); } text: "↷"; accessible-label: "Redo"; enabled: AppBridge.can-redo; clicked => { AppBridge.redo(); } }
+        Divider { }
+        TabStrip {
+            horizontal-stretch: 0;
+            tabs: ["Clip Editor", "Overlay & Compare", "Leaderboard / Summary"];
+            font-size: 13px;
+            tab-height: 32px;
+            // No tab stands out while the settings page covers the workspace.
+            current: SettingsBridge.open ? -1 : AppBridge.current-tab;
+            selected(i) => {
+                SettingsBridge.open = false;
+                AppBridge.current-tab = i;
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button { Tooltip { text: @markdown("Theatre: the video fills the window (F)"); } text: "Theatre"; clicked => { AppBridge.toggle-theatre(); } }
+        Button {
+            Tooltip { text: @markdown("Settings: tracking points, overlay lines, zoom, video and autosave"); }
+            text: "⚙ Settings";
+            primary: SettingsBridge.open;
+            clicked => { SettingsBridge.open = !SettingsBridge.open; }
+        }
+        Button { Tooltip { text: @markdown("Keyboard shortcuts (?)"); } text: "?"; accessible-label: "Keyboard shortcuts"; clicked => { AppBridge.show-shortcuts = true; } }
+    }
+}

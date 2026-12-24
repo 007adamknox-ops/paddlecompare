@@ -1,0 +1,96 @@
+// "Leaderboard / Summary": every extracted clip with run metadata, splits and speeds.
+
+import { Button, ComboBox, LineEdit, StandardTableView } from "std-widgets.slint";
+import { LeaderboardBridge } from "bridge.slint";
+import { ViewKeys } from "widgets/keys.slint";
+import { SpeedGraph } from "widgets/speed_graph.slint";
+import { Theme } from "theme.slint";
+
+export component Leaderboard inherits ViewKeys {
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: LeaderboardBridge.summary; color: Theme.muted; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+            Button {
+                Tooltip { text: @markdown("Save the table, with one column per split gate, as a CSV file that Excel, LibreOffice and Google Sheets open"); }
+                text: "Export CSV…";
+                clicked => { LeaderboardBridge.export-csv(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: "Show:"; color: Theme.subtle; vertical-alignment: center; }
+            ComboBox { accessible-label: "Show runs of group";
+                Tooltip { text: @markdown("Only runs in this clip group"); }
+                model: LeaderboardBridge.group-choices;
+                current-index <=> LeaderboardBridge.filter-group;
+                selected => { LeaderboardBridge.filters-changed(); }
+            }
+            ComboBox { accessible-label: "Show runs of discipline";
+                model: LeaderboardBridge.discipline-choices;
+                current-index <=> LeaderboardBridge.filter-discipline;
+                selected => { LeaderboardBridge.filters-changed(); }
+            }
+            ComboBox { accessible-label: "Show runs of class";
+                model: LeaderboardBridge.class-choices;
+                current-index <=> LeaderboardBridge.filter-class;
+                selected => { LeaderboardBridge.filters-changed(); }
+            }
+            LineEdit { accessible-label: "Search paddler or clip";
+                horizontal-stretch: 1;
+                placeholder-text: "Paddler or clip name…";
+                text <=> LeaderboardBridge.filter-text;
+                edited => { LeaderboardBridge.filters-changed(); }
+            }
+            if LeaderboardBridge.filter-group > 0 || LeaderboardBridge.filter-discipline > 0 || LeaderboardBridge.filter-class > 0 || LeaderboardBridge.filter-text != "": Button {
+                text: "Show all";
+                clicked => {
+                    LeaderboardBridge.filter-group = 0;
+                    LeaderboardBridge.filter-discipline = 0;
+                    LeaderboardBridge.filter-class = 0;
+                    LeaderboardBridge.filter-text = "";
+                    LeaderboardBridge.filters-changed();
+                }
+            }
+        }
+        table := StandardTableView {
+            vertical-stretch: 1;
+            // The headings fit in the smallest window; the splits take most of any extra room.
+            columns: [
+                { title: "Paddler", min-width: 92px, horizontal-stretch: 1 },
+                { title: "Clip", min-width: 84px, horizontal-stretch: 1 },
+                { title: "Discipline", min-width: 105px, horizontal-stretch: 1 },
+                { title: "Class", min-width: 75px, horizontal-stretch: 1 },
+                { title: "Penalty", min-width: 100px, horizontal-stretch: 1 },
+                { title: "Splits (s)", min-width: 98px, horizontal-stretch: 12 },
+                { title: "Run (s)", min-width: 88px, horizontal-stretch: 1 },
+                { title: "Total (s)", min-width: 100px, horizontal-stretch: 1 },
+                { title: "Δ fastest", min-width: 96px, horizontal-stretch: 1 },
+                { title: "Peak km/h", min-width: 110px, horizontal-stretch: 1 },
+                { title: "Avg km/h", min-width: 108px, horizontal-stretch: 1 },
+                { title: "Strokes/min", min-width: 118px, horizontal-stretch: 1 },
+            ];
+            rows: LeaderboardBridge.rows;
+            sort-ascending(col) => { LeaderboardBridge.sort-by(col, true); }
+            sort-descending(col) => { LeaderboardBridge.sort-by(col, false); }
+            row-pointer-event(row, event, pos) => {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left && event.modifiers.control {
+                    LeaderboardBridge.open-row(row);
+                }
+            }
+        }
+        Text { text: "Click a column header to sort · Ctrl+click a row to open the clip in the editor"; color: Theme.faint; font-size: 11px; }
+        Text { text: "Time lost at each gate: seconds behind the best split at that gate (lower is better; 0 = fastest there)"; color: Theme.subtle; font-size: 12px; }
+        SpeedGraph {
+            height: 200px;
+            series: LeaderboardBridge.gap-series;
+            x-labels: LeaderboardBridge.gap-gates;
+            max-label: LeaderboardBridge.gap-max-label;
+            min-label: "0 s";
+            note: LeaderboardBridge.gap-note;
+            show-playhead: false;
+        }
+    }
+}

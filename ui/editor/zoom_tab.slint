@@ -1,0 +1,103 @@
+// Zoom page: a close-up that follows the boat.
+
+import { Slider } from "std-widgets.slint";
+import { EditorBridge, EditorTool } from "../bridge.slint";
+import { EvenTool, ToolButton, ToolPanel, PanelCaption } from "../widgets/tool_bar.slint";
+import { Theme } from "../theme.slint";
+import { Accent, EditorTab } from "rows.slint";
+
+export component ZoomTab inherits EditorTab {
+    ToolPanel {
+        title: "Zoom follow";
+        subtitle: "A zoomed-in view that follows the paddler, from the bow and stern track";
+        accent: Accent.telemetry;
+        active: EditorBridge.zoom-enabled;
+
+        HorizontalLayout {
+            spacing: 4px;
+            ToolButton {
+                horizontal-stretch: 1;
+                tip: EditorBridge.zoom-enabled
+                    ? "Remove this clip's zoom path"
+                    : "Make a zoomed-in view that follows this paddler. Needs a bow & stern track (at least two keys)";
+                icon: "⌕";
+                text: EditorBridge.zoom-enabled ? "Zoom path on" : "Make zoom path";
+                accent: Accent.telemetry;
+                active: EditorBridge.zoom-enabled;
+                enabled: EditorBridge.zoom-available || EditorBridge.zoom-enabled;
+                clicked => { EditorBridge.set-zoom-enabled(!EditorBridge.zoom-enabled); root.refocus(); }
+            }
+            ToolButton {
+                tip: "Show the zoom crop as a box on the video here";
+                icon: "▭";
+                text: "Preview";
+                accent: Accent.telemetry;
+                enabled: EditorBridge.zoom-enabled;
+                active: EditorBridge.zoom-preview && EditorBridge.zoom-enabled;
+                clicked => { EditorBridge.zoom-preview = !EditorBridge.zoom-preview; EditorBridge.zoom-edited(); root.refocus(); }
+            }
+        }
+        if !EditorBridge.zoom-available && !EditorBridge.zoom-enabled: Text {
+            text: "Track the boat first: Bow & Stern, then Auto-track.";
+            color: Theme.dim;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+        if EditorBridge.zoom-enabled: VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                EvenTool {
+                    tip: "The crop grows and shrinks so the boat stays the same size, near or far from the camera";
+                    text: "Keep boat size";
+                    accent: Accent.telemetry;
+                    active: EditorBridge.zoom-mode == 0;
+                    clicked => { EditorBridge.zoom-mode = 0; EditorBridge.zoom-edited(); root.refocus(); }
+                }
+                EvenTool {
+                    tip: "A steady magnification that just follows the boat";
+                    text: "Fixed zoom";
+                    accent: Accent.telemetry;
+                    active: EditorBridge.zoom-mode == 1;
+                    clicked => { EditorBridge.zoom-mode = 1; EditorBridge.zoom-edited(); root.refocus(); }
+                }
+            }
+            if EditorBridge.zoom-mode == 0: HorizontalLayout {
+                spacing: 6px;
+                PanelCaption { text: "Boat fills"; vertical-alignment: center; min-width: 62px; }
+                Slider { accessible-label: "Boat fills";
+                    Tooltip { text: @markdown("How much of the view's width the boat should span"); }
+                    minimum: 0.15;
+                    maximum: 0.9;
+                    value <=> EditorBridge.zoom-fill;
+                    changed => { EditorBridge.zoom-edited(); }
+                }
+                PanelCaption { text: "\{round(EditorBridge.zoom-fill * 100)} %"; vertical-alignment: center; min-width: 34px; }
+            }
+            if EditorBridge.zoom-mode == 1: HorizontalLayout {
+                spacing: 6px;
+                PanelCaption { text: "Zoom"; vertical-alignment: center; min-width: 62px; }
+                Slider { accessible-label: "Zoom";
+                    Tooltip { text: @markdown("How far to zoom in"); }
+                    minimum: 1.2;
+                    maximum: 6;
+                    value <=> EditorBridge.zoom-factor;
+                    changed => { EditorBridge.zoom-edited(); }
+                }
+                PanelCaption { text: "\{round(EditorBridge.zoom-factor * 10) / 10}×"; vertical-alignment: center; min-width: 34px; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                PanelCaption { text: "Smoothing"; vertical-alignment: center; min-width: 62px; }
+                Slider { accessible-label: "Smoothing";
+                    Tooltip { text: @markdown("Averages the track over this many seconds so the view glides instead of shaking with every stroke"); }
+                    minimum: 0;
+                    maximum: 2;
+                    value <=> EditorBridge.zoom-smoothing;
+                    changed => { EditorBridge.zoom-edited(); }
+                }
+                PanelCaption { text: "\{round(EditorBridge.zoom-smoothing * 10) / 10} s"; vertical-alignment: center; min-width: 34px; }
+            }
+        }
+    }
+}

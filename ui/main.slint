@@ -1,0 +1,140 @@
+import { Button, Palette } from "std-widgets.slint";
+import { ShortcutsHelp } from "widgets/shortcuts_help.slint";
+import { AppBridge, EditorBridge, SettingsBridge } from "bridge.slint";
+import { SettingsPage } from "settings_page.slint";
+import { ClipEditor } from "clip_editor.slint";
+import { ComparisonView } from "comparison_view.slint";
+import { Leaderboard } from "leaderboard.slint";
+import { TheatreView } from "theatre_view.slint";
+import { Theme } from "theme.slint";
+import { StatusBar, ErrorBar, MessageBar } from "widgets/status_bar.slint";
+import { Dialog } from "widgets/dialog.slint";
+import { CopyDialog } from "editor/copy_dialog.slint";
+import { AppKeys } from "widgets/keys.slint";
+import { Toolbar } from "toolbar.slint";
+export { ViewerWindow } from "viewer_window.slint";
+
+export {
+    AppBridge, EditorBridge, CompareBridge, LeaderboardBridge, SettingsBridge, JobItem, SourceItem, ClipItem, LayerItem, GateItem, CopyTarget,
+    MarkerItem, EditorTool, TeleTool,
+    OverlayPath, OverlayLabel, TimelineTick, HudLine, GraphSeries
+} from "bridge.slint";
+
+export component AppWindow inherits Window {
+    title: "PaddleCompare — \{AppBridge.project-name}";
+    icon: @image-url("../packaging/paddlecompare-256.png");
+    preferred-width: 1600px;
+    preferred-height: 960px;
+    min-width: 1200px;
+    min-height: 700px;
+
+    in-out property <int> current-tab <=> AppBridge.current-tab;
+
+    // Theme: the app's own colours and the standard widgets follow the setting.
+    property <bool> light-theme: SettingsBridge.light-theme;
+    changed light-theme => { root.apply-theme(); }
+    init => { root.apply-theme(); }
+    function apply-theme() {
+        Theme.light = SettingsBridge.light-theme;
+        Palette.color-scheme = SettingsBridge.light-theme ? ColorScheme.light : ColorScheme.dark;
+    }
+
+    // Hands the keyboard to the view on screen: after a dialog, a menu or a
+    // change of workspace.
+    function focus-view() { AppBridge.focus-request += 1; }
+    property <bool> dialog-open: AppBridge.opening != "" || AppBridge.confirm-text != "" || AppBridge.unsaved-prompt != "" || AppBridge.show-shortcuts || EditorBridge.copy-open;
+    changed dialog-open => { if !dialog-open { root.focus-view(); } }
+    changed current-tab => { AppBridge.tab-changed(root.current-tab); }
+
+    AppKeys {
+        if AppBridge.theatre: TheatreView {
+            source: AppBridge.current-tab;
+        }
+
+        if !AppBridge.theatre: VerticalLayout {
+            Toolbar { }
+
+            if AppBridge.notice != "": MessageBar {
+                background: Theme.notice-bar;
+                ink: Theme.notice-ink;
+                text: "ⓘ " + AppBridge.notice;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if AppBridge.notice-can-locate: Button {
+                        Tooltip { text: @markdown("Find a moved video; others in the same new folder are found automatically"); }
+                        text: "Locate…";
+                        primary: true;
+                        clicked => { AppBridge.locate-missing(); }
+                    }
+                    if AppBridge.notice-can-save: Button {
+                        Tooltip { text: @markdown("Save the project now so the change is kept"); }
+                        text: "Save now"; primary: true;
+                        clicked => { AppBridge.save-project(); }
+                    }
+                    Button { text: "Dismiss"; clicked => { AppBridge.dismiss-notice(); } }
+                }
+            }
+
+            if AppBridge.error != "": ErrorBar { }
+
+            if AppBridge.recovery-available: MessageBar {
+                background: Theme.recovery-bar;
+                ink: Theme.recovery-ink;
+                text: "⚠ " + AppBridge.recovery-label;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { Tooltip { text: @markdown("Bring back the unsaved work recovered after a crash"); } text: "Restore"; primary: true; clicked => { AppBridge.restore-recovery(); } }
+                    Button { Tooltip { text: @markdown("Throw away the recovered work"); } text: "Discard"; clicked => { AppBridge.discard-recovery(); } }
+                }
+            }
+
+            if SettingsBridge.open: SettingsPage { vertical-stretch: 1; }
+
+            if !SettingsBridge.open: Rectangle {
+                vertical-stretch: 1;
+                ClipEditor { active: root.current-tab == 0; visible: self.active; }
+                ComparisonView { active: root.current-tab == 1; visible: self.active; roomy: root.width >= 1500px; }
+                Leaderboard { active: root.current-tab == 2; visible: self.active; }
+            }
+
+            StatusBar { }
+        }
+    }
+
+    if AppBridge.show-shortcuts: ShortcutsHelp { }
+
+    // Jobs and errors also matter while the video fills the window.
+    if AppBridge.theatre && AppBridge.error != "": ErrorBar { y: 0; width: 100%; }
+
+    if EditorBridge.copy-open: CopyDialog { }
+
+    if AppBridge.opening != "": Dialog {
+        cancelled => { AppBridge.cancel-open(); }
+        title: "Opening project";
+        text: AppBridge.opening;
+        busy: true;
+        Rectangle { horizontal-stretch: 1; }
+        Button { text: "Cancel"; clicked => { AppBridge.cancel-open(); } }
+    }
+
+    if AppBridge.confirm-text != "": Dialog {
+        accepted => { AppBridge.confirm-yes(); }
+        cancelled => { AppBridge.confirm-no(); }
+        title: AppBridge.confirm-title;
+        text: AppBridge.confirm-text;
+        Rectangle { horizontal-stretch: 1; }
+        Button { text: "Cancel"; clicked => { AppBridge.confirm-no(); } }
+        Button { text: AppBridge.confirm-action; primary: true; clicked => { AppBridge.confirm-yes(); } }
+    }
+
+    if AppBridge.unsaved-prompt != "": Dialog {
+        accepted => { AppBridge.unsaved-save(); }
+        cancelled => { AppBridge.unsaved-cancel(); }
+        title: "Unsaved changes";
+        text: AppBridge.unsaved-prompt;
+        Button { text: "Don't save"; clicked => { AppBridge.unsaved-discard(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Button { text: "Cancel"; clicked => { AppBridge.unsaved-cancel(); } }
+        Button { text: "Save"; primary: true; clicked => { AppBridge.unsaved-save(); } }
+    }
+}

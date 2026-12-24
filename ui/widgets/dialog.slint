@@ -1,0 +1,77 @@
+// Questions and notices over the dimmed window.
+import { ProgressIndicator } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+// Dims the window and keeps the mouse and the keyboard in what is on top of
+// it: Tab goes round its controls, Enter is the main button, Esc cancels.
+export component Modal inherits Rectangle {
+    callback accepted();
+    callback cancelled();
+    // Shift+Tab from the first control goes round to the last one.
+    property <bool> to-last;
+
+    background: #000000b0;
+    TouchArea { }   // block the window underneath
+    before := FocusScope {
+        changed has-focus => {
+            if self.has-focus { root.to-last = true; after.focus(); }
+        }
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            // Tab moves on by itself; other keys must not reach the
+            // shortcuts underneath.
+            if e.text == Key.Tab || e.text == Key.Backtab { return reject; }
+            if e.repeat { return accept; }
+            if e.text == Key.Escape { root.cancelled(); }
+            if e.text == Key.Return { root.accepted(); }
+            accept
+        }
+        @children
+    }
+    after := FocusScope {
+        changed has-focus => {
+            if self.has-focus {
+                if !root.to-last { keys.focus(); }
+                root.to-last = false;
+            }
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.cancelled(); return accept; }
+            if e.text == Key.Return { root.accepted(); return accept; }
+            if e.text == Key.Tab { keys.focus(); return accept; }
+            if e.text == Key.Backtab { return reject; }
+            accept
+        }
+    }
+    init => { keys.focus(); }
+}
+
+// A question or notice. Buttons go in as children; `accepted` is Enter and
+// does what the main one does.
+export component Dialog inherits Modal {
+    in property <string> title;
+    in property <string> text;
+    // Shows a moving bar: something is being waited for.
+    in property <bool> busy;
+
+    Rectangle {
+        width: 460px;
+        height: box.preferred-height;
+        background: Theme.bg1;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        box := VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            Text { text: root.title; color: Theme.text-strong; font-size: 16px; font-weight: 700; wrap: word-wrap; }
+            Text { text: root.text; color: Theme.soft; wrap: word-wrap; }
+            if root.busy: ProgressIndicator { indeterminate: true; }
+            HorizontalLayout {
+                spacing: 8px;
+                @children
+            }
+        }
+    }
+}

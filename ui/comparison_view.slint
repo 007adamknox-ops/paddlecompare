@@ -1,0 +1,206 @@
+// "Overlay & Compare" workspace: the tool row on top, layers, sync, quality
+// and export pages on the left, and the comparison with its timeline and
+// graphs.
+
+import { Button, ComboBox } from "std-widgets.slint";
+import { AppBridge, CompareBridge, TeleTool } from "bridge.slint";
+import { EvenTool, ToolButton } from "widgets/tool_bar.slint";
+import { PlayerKeys } from "widgets/keys.slint";
+import { HudPanel } from "widgets/hud_panel.slint";
+import { VideoCanvas } from "widgets/video_canvas.slint";
+import { TimelineBar } from "widgets/timeline_bar.slint";
+import { CompareLoopButton, SoundButton } from "widgets/transport.slint";
+import { SpeedGraph } from "widgets/speed_graph.slint";
+import { Accent } from "compare/shared.slint";
+import { CompareSidePanel } from "compare/side_panel.slint";
+import { CompareToolRow } from "compare/tool_row.slint";
+
+export component ComparisonView inherits Rectangle {
+    in property <bool> active;
+    // Wide enough for named drawing tools.
+    in property <bool> roomy;
+    forward-focus: keys;
+    property <[int]> zooms: [2, 4, 6, 8];
+
+    keys := PlayerKeys {
+        active: root.active;
+        step(d) => { CompareBridge.step(d); }
+        shuttle(d) => { CompareBridge.shuttle(d); }
+        toggle-play => { CompareBridge.toggle-play(); }
+        zoom-by(f) => { compare-canvas.zoom-by(f); }
+        fit => { compare-canvas.reset-zoom(); }
+        own-key(event) => {
+            if event.text == Key.Escape { CompareBridge.select-tele-tool(TeleTool.none); return accept; }
+            if event.text == "q" || event.text == "Q" { CompareBridge.select-tele-tool(TeleTool.line); return accept; }
+            if event.text == "w" || event.text == "W" { CompareBridge.select-tele-tool(TeleTool.point); return accept; }
+            if event.text == "e" || event.text == "E" { CompareBridge.select-tele-tool(TeleTool.arrow); return accept; }
+            if event.text == "r" || event.text == "R" { CompareBridge.select-tele-tool(TeleTool.freehand); return accept; }
+            if event.text == "t" || event.text == "T" { CompareBridge.select-tele-tool(TeleTool.circle); return accept; }
+            if event.text == "y" || event.text == "Y" { CompareBridge.select-tele-tool(TeleTool.protractor); return accept; }
+            if event.text == "u" || event.text == "U" { CompareBridge.select-tele-tool(TeleTool.text); return accept; }
+            if event.text == "m" || event.text == "M" { CompareBridge.select-tele-tool(TeleTool.measure); return accept; }
+            if event.text == "b" || event.text == "B" { CompareBridge.loop-enabled = !CompareBridge.loop-enabled; CompareBridge.loop-toggled(); return accept; }
+            if event.text == "[" { CompareBridge.loop-mark(true); return accept; }
+            if event.text == "]" { CompareBridge.loop-mark(false); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            CompareToolRow { roomy: root.roomy; refocus => { keys.focus(); } }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 8px;
+                CompareSidePanel { refocus => { keys.focus(); } }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        compare-canvas := VideoCanvas {
+                            frame: CompareBridge.frame;
+                            overlay-paths: CompareBridge.overlay-paths;
+                            overlay-labels: CompareBridge.overlay-labels;
+                            crosshair: CompareBridge.active-tele-tool != TeleTool.none;
+                            placeholder: CompareBridge.layers.length > 0 ? "Loading the picture…" : "Add two or more extracted clips as layers";
+                            loupe-enabled: CompareBridge.loupe-enabled;
+                            loupe-zoom: zooms[CompareBridge.loupe-zoom-index];
+                            wipe-enabled: CompareBridge.wipe-enabled && CompareBridge.layout == 0;
+                            wipe-vertical: CompareBridge.wipe-vertical;
+                            wipe-pos: CompareBridge.wipe-pos;
+                            pressed(x, y) => { keys.focus(); CompareBridge.canvas-pressed(x, y); }
+                            dragged(x, y) => { CompareBridge.canvas-dragged(x, y); }
+                            released(x, y) => { CompareBridge.canvas-released(x, y); }
+                            wipe-moved(p) => { CompareBridge.wipe-pos = p; CompareBridge.toggles-changed(); }
+                        }
+                        // Live chronometer / split-time HUD.
+                        if CompareBridge.show-hud && CompareBridge.layout == 0 && CompareBridge.hud-lines.length > 0: HudPanel {
+                            x: 10px;
+                            y: 10px;
+                            lines: CompareBridge.hud-lines;
+                        }
+                        if CompareBridge.tele-hint != "": Rectangle {
+                            x: parent.width - self.width - 10px;
+                            y: 10px;
+                            width: hint.preferred-width + 16px;
+                            height: hint.preferred-height + 8px;
+                            background: #000000c0;
+                            border-radius: 6px;
+                            hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
+                        }
+                    }
+
+                    TimelineBar {
+                        position: CompareBridge.position;
+                        ticks: CompareBridge.ticks;
+                        sparkline: CompareBridge.sparkline;
+                        range-start: CompareBridge.loop-start;
+                        range-end: CompareBridge.loop-end;
+                        enabled: CompareBridge.layers.length > 0;
+                        scrub(p) => { CompareBridge.scrub(p); keys.focus(); }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button { accessible-label: "Play backwards"; Tooltip { text: @markdown("Play backwards; press again to go faster"); } text: "◀◀ J"; clicked => { CompareBridge.shuttle(-1); keys.focus(); } }
+                        Button { accessible-label: "Back one frame"; Tooltip { text: @markdown("Step back one frame"); } text: "◀ −1"; clicked => { CompareBridge.step(-1); keys.focus(); } }
+                        Button {
+                            min-width: 92px;   // the same for both texts
+                            Tooltip { text: @markdown("Play or pause (Space)"); }
+                            text: CompareBridge.playing ? "⏸ Pause" : "▶ Play";
+                            accessible-label: CompareBridge.playing ? "Pause" : "Play";
+                            primary: true;
+                            clicked => { CompareBridge.toggle-play(); keys.focus(); }
+                        }
+                        Button { accessible-label: "Forward one frame"; Tooltip { text: @markdown("Step forward one frame"); } text: "+1 ▶"; clicked => { CompareBridge.step(1); keys.focus(); } }
+                        Button { Tooltip { text: @markdown("Jump to the sync point (t = 0)"); } text: "t = 0"; clicked => { CompareBridge.go-zero(); keys.focus(); } }
+                        ComboBox { accessible-label: "Playback speed";
+                            Tooltip { text: @markdown("Playback speed"); }
+                            width: root.roomy ? 110px : 88px;
+                            model: CompareBridge.speeds;
+                            current-index <=> CompareBridge.speed-index;
+                            selected => { CompareBridge.set-speed(self.current-index); keys.focus(); }
+                        }
+                        CompareLoopButton { compact: !root.roomy; refocus => { keys.focus(); } }
+                        if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
+                        Button {
+                            Tooltip { text: @markdown("Show or hide the speed, gap and stroke-rate graph to give the video more room"); }
+                            text: CompareBridge.graph-open ? "Graph ▾" : "Graph ▸";
+                            clicked => { CompareBridge.graph-open = !CompareBridge.graph-open; keys.focus(); }
+                        }
+                        Text {
+                            text: CompareBridge.timecode;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                            font-family: "monospace";
+                            font-size: root.roomy ? 14px : 12px;
+                        }
+                    }
+
+                    if CompareBridge.graph-open: HorizontalLayout {
+                        height: 130px;
+                        spacing: 6px;
+                        SpeedGraph {
+                            horizontal-stretch: 1;
+                            series: CompareBridge.graph-series;
+                            playhead: CompareBridge.graph-playhead;
+                            max-label: CompareBridge.graph-max-label;
+                            min-label: CompareBridge.graph-min-label;
+                            zero: CompareBridge.graph-zero;
+                            note: CompareBridge.graph-note;
+                        }
+                        VerticalLayout {
+                            width: 110px;
+                            alignment: start;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                EvenTool {
+                                    text: "Speed";
+                                    accent: Accent.inspect;
+                                    active: CompareBridge.graph-mode == 0;
+                                    clicked => { CompareBridge.graph-mode = 0; CompareBridge.graph-unit-changed(); keys.focus(); }
+                                }
+                                EvenTool {
+                                    text: "Gap";
+                                    accent: Accent.inspect;
+                                    active: CompareBridge.graph-mode == 1;
+                                    clicked => { CompareBridge.graph-mode = 1; CompareBridge.graph-unit-changed(); keys.focus(); }
+                                }
+                            }
+                            ToolButton {
+                                text: "Stroke rate";
+                                tip: "Stroke rate (strokes per minute) from the strokes marked in the Clip Editor";
+                                accent: Accent.inspect;
+                                active: CompareBridge.graph-mode == 2;
+                                clicked => { CompareBridge.graph-mode = 2; CompareBridge.graph-unit-changed(); keys.focus(); }
+                            }
+                            if CompareBridge.graph-mode == 0: HorizontalLayout {
+                                spacing: 4px;
+                                EvenTool {
+                                    text: "m/s";
+                                    accent: Accent.inspect;
+                                    active: CompareBridge.graph-unit == 0;
+                                    clicked => { CompareBridge.graph-unit = 0; CompareBridge.graph-unit-changed(); keys.focus(); }
+                                }
+                                EvenTool {
+                                    text: "km/h";
+                                    accent: Accent.inspect;
+                                    active: CompareBridge.graph-unit == 1;
+                                    clicked => { CompareBridge.graph-unit = 1; CompareBridge.graph-unit-changed(); keys.focus(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

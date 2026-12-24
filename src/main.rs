@@ -1,0 +1,63 @@
+//! PaddleCompare — multi-video motion comparison, kayak run analysis and
+//! compression inspection.
+
+mod app;
+// Without FFmpeg there is no audio to analyse; the matching code is kept for tests.
+#[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+mod audiosync;
+mod autosplit;
+mod compositor;
+mod dirs;
+mod engine;
+mod export;
+mod metrics;
+mod model;
+mod overlay;
+mod render;
+mod solid;
+#[cfg(feature = "ffmpeg")]
+mod sound;
+mod sys;
+mod tracking;
+mod video;
+
+use anyhow::Result;
+
+use crate::engine::RenderEngine;
+
+slint::include_modules!();
+
+fn main() -> Result<()> {
+    if let Some(text) = app::command_line_answer(std::env::args_os().skip(1)) {
+        use std::io::Write;
+        // Whoever reads this may stop early (`| head -1`).
+        let _ = std::io::stdout().write_all(text.as_bytes());
+        return Ok(());
+    }
+    sys::return_freed_frames();
+    // Start the shared worker threads here, at normal priority: threads take
+    // the priority of whoever starts them.
+    let _ = rayon::ThreadPoolBuilder::new().build_global();
+    dirs::adopt_old();
+    video::init_backend()?;
+    app::settings::apply_startup();
+    let ui = AppWindow::new()?;
+    // The desktop finds the name and icon through packaging/paddlecompare.desktop.
+    slint::set_xdg_app_id("paddlecompare")?;
+
+    let weak = ui.as_weak();
+    let engine = RenderEngine::spawn(app::proxy_options(app::default_proxy()), move |event| {
+        let weak = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                app::apply_render_event(&ui, event);
+            }
+        });
+    })?;
+
+    let controller = app::Controller::install(&ui, engine)?;
+    let ended = ui.run();
+    controller.shutdown();
+    ended?;
+    Ok(())
+}

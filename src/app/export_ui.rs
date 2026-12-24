@@ -1,0 +1,828 @@
+//! PNG still / MP4 export: builds frame descriptions with the same
+//! `build_compare_frame` the live view uses, then hands them to the export
+//! worker and tracks its progress.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use rfd::AsyncFileDialog;
+use slint::ComponentHandle;
+
+use super::compare::{CompareOpts, SolidOpts, build_compare_frame};
+use super::convert::counted;
+use super::jobs::Job;
+use super::{Controller, with_controller};
+use crate::export::{self, ExportEvent, ExportFrame, ExportJob, ExportKind};
+use crate::model::{Project, Pt};
+use crate::overlay::hud_scene;
+use crate::{AppWindow, CompareBridge};
+
+pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
+    let cmp = ui.global::<CompareBridge>();
+    on!(ctrl, cmp, on_export_png, |c| c
+        .spawn(|c| c.export(Out::Png)));
+    on!(ctrl, cmp, on_export_mp4, |c| c
+        .spawn(|c| c.export(Out::Mp4)));
+    on!(ctrl, cmp, on_export_phone, |c| c
+        .spawn(|c| c.export(Out::Phone)));
+    on!(ctrl, cmp, on_export_gif, |c| c
+        .spawn(|c| c.export(Out::Gif)));
+    on!(ctrl, cmp, on_export_batch, |c| c
+        .spawn(|c| c.export_batch()));
+    on!(ctrl, cmp, on_export_mark_in, |c| c.set_export_point(true));
+    on!(ctrl, cmp, on_export_mark_out, |c| c.set_export_point(false));
+    on!(ctrl, cmp, on_export_clear_range, |c| {
+        {
+            let mut st = c.state.borrow_mut();
+            st.compare.export_in = None;
+            st.compare.export_out = None;
+        }
+        c.refresh_export_range();
+    });
+}
+
+/// Master frames a video export covers: the comparison, narrowed to the
+/// In/Out points if set.
+fn export_frames(
+    p: &Project,
+    export_in: Option<i64>,
+    export_out: Option<i64>,
+    timing: crate::model::Timing,
+) -> (i64, i64) {
+    super::compare::section(p.comparison_range(timing), export_in, export_out)
+}
+
+/// A file-name-safe version of a run's name.
+fn file_stem(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let s = s.trim_matches('_').to_owned();
+    if s.is_empty() { "layer".to_owned() } else { s }
+}
+
+/// One export frame: composite spec plus overlays, HUD and wipe divider baked
+/// into a single scene.
+fn export_frame(project: &Project, master: i64, opts: &CompareOpts) -> ExportFrame {
+    let bundle = build_compare_frame(project, master, opts);
+    let mut scene = bundle.scene;
+    if let Some(w) = opts.wipe.filter(|_| !opts.layout.is_tiled()) {
+        let (a, b) = if w.vertical {
+            (
+                Pt {
+                    x: w.position,
+                    y: 0.0,
+                },
+                Pt {
+                    x: w.position,
+                    y: 1.0,
+                },
+            )
+        } else {
+            (
+                Pt {
+                    x: 0.0,
+                    y: w.position,
+                },
+                Pt {
+                    x: 1.0,
+                    y: w.position,
+                },
+            )
+        };
+        scene.line(a, b, [255, 255, 255, 230], 2.0);
+    }
+    scene.extend(hud_scene(&bundle.hud));
+    ExportFrame {
+        spec: bundle.spec,
+        scene,
+    }
+}
+
+/// A job writing master frames `lo..=hi` of `project`.
+fn export_job(
+    kind: ExportKind,
+    project: Project,
+    (lo, hi): (i64, i64),
+    opts: CompareOpts,
+    slow: u32,
+) -> ExportJob {
+    ExportJob {
+        kind,
+        sources: project.source_paths(),
+        count: usize::try_from(hi - lo + 1).unwrap_or(0),
+        fps: project.master_fps(),
+        ghost_reach: opts
+            .ghosts
+            .map_or(0, |g| u64::from(g.count) * u64::from(g.spacing)),
+        frame: Box::new(move |i| export_frame(&project, lo + i as i64, &opts)),
+        slow,
+    }
+}
+
+/// What an export writes.
+#[derive(Clone, Copy, PartialEq)]
+enum Out {
+    Png,
+    Mp4,
+    /// 720p MP4 for phones and messaging apps.
+    Phone,
+    Gif,
+}
+
+impl Controller {
+    async fn export(self: Rc<Self>, out: Out) {
+        let video = out != Out::Png;
+        if self.exporting() {
+            self.set_status("An export is already running");
+            return;
+        }
+        if self.state.borrow().project.comparison.is_empty() {
+            self.set_status("Add at least one layer before exporting");
+            return;
+        }
+        if video && !cfg!(feature = "ffmpeg") {
+            self.set_status("MP4 export needs the ffmpeg feature");
+            return;
+        }
+        self.pause_compare();
+        let (ext, name, filter, title) = match out {
+            Out::Png => ("png", "comparison.png", "PNG image", "Export still"),
+            Out::Mp4 => ("mp4", "comparison.mp4", "MP4 video", "Export video"),
+            Out::Phone => (
+                "mp4",
+                "comparison-phone.mp4",
+                "MP4 video",
+                "Export video for phones",
+            ),
+            Out::Gif => ("gif", "comparison.gif", "GIF animation", "Export GIF"),
+        };
+        let Some(file) = AsyncFileDialog::new()
+            .set_title(title)
+            .add_filter(filter, &[ext])
+            .set_file_name(name)
+            .save_file()
+            .await
+        else {
+            return;
+        };
+        let mut path: PathBuf = file.path().to_path_buf();
+        // The file dialog asked about replacing the name typed, not this one.
+        let mut unasked = false;
+        if path.extension().is_none() {
+            path.set_extension(ext);
+            unasked = path.exists();
+        }
+
+        // Exports render every tile at full source resolution.
+        let opts = self.export_opts();
+        let job = {
+            let st = self.state.borrow();
+            let p = &st.project;
+            let range = if video {
+                export_frames(p, st.compare.export_in, st.compare.export_out, opts.timing)
+            } else {
+                (st.compare.master, st.compare.master)
+            };
+            let kind = match out {
+                Out::Png => ExportKind::Png(path),
+                Out::Mp4 => ExportKind::Mp4(path),
+                Out::Phone => ExportKind::PhoneMp4(path),
+                Out::Gif => ExportKind::Gif(path),
+            };
+            let slow = self
+                .ui
+                .upgrade()
+                .map_or(1, |ui| ui.global::<CompareBridge>().get_export_slow())
+                .max(1) as u32;
+            export_job(kind, p.clone(), range, opts, slow)
+        };
+        self.start_exports(vec![job], unasked).await;
+    }
+
+    /// Runs `jobs` one after another. Refuses to write over the project's
+    /// videos, and with `ask` checks before replacing other files.
+    async fn start_exports(self: Rc<Self>, mut jobs: Vec<ExportJob>, ask: bool) {
+        for job in &jobs {
+            if let Err(e) = export::target::refuse_sources(job.kind.path(), &job.sources) {
+                self.set_error(format!("Nothing was exported: {e}"));
+                return;
+            }
+        }
+        if ask && !self.may_replace(jobs.iter().map(|j| j.kind.path())).await {
+            self.set_status("Nothing was exported");
+            return;
+        }
+        if self.exporting() {
+            self.set_status("An export is already running"); // begun while the user was asked
+            return;
+        }
+        let total = jobs.len();
+        jobs.reverse();
+        let Some(first) = jobs.pop() else { return };
+        *self.export_queue.borrow_mut() = (jobs, total);
+        self.start_export(first);
+    }
+
+    /// Asks before replacing those of `paths` that are already there.
+    pub(super) async fn may_replace(&self, paths: impl Iterator<Item = &Path>) -> bool {
+        let there: Vec<_> = paths
+            .filter(|p| p.exists())
+            .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+            .collect();
+        if there.is_empty() {
+            return true;
+        }
+        let text = format!(
+            "Already in this folder: {}. What {} now will be lost.",
+            there.join(", "),
+            if there.len() == 1 {
+                "it holds"
+            } else {
+                "they hold"
+            }
+        );
+        self.agreed(
+            &format!("Replace {}?", counted(there.len(), "file")),
+            &text,
+            "Replace",
+        )
+        .await
+    }
+
+    /// The comparison as shown, at full resolution and with nothing left to
+    /// learn in the background.
+    fn export_opts(&self) -> CompareOpts {
+        let opts = self.compare_opts();
+        CompareOpts {
+            max_width: None,
+            solid: opts.solid.map(|s| SolidOpts { wait: true, ..s }),
+            ..opts
+        }
+    }
+
+    fn start_export(&self, job: ExportJob) {
+        let count = job.count;
+        let sink = |e: ExportEvent| {
+            let _ =
+                slint::invoke_from_event_loop(move || with_controller(|c| c.on_export_event(e)));
+        };
+        let prefix = self.batch_prefix();
+        match export::spawn(job, sink) {
+            Ok(handle) => {
+                *self.export.borrow_mut() = Some(handle);
+                self.job_running(
+                    Job::Export,
+                    format!("{prefix}Exporting {}", counted(count, "frame")),
+                    Some(0.0),
+                );
+            }
+            Err(e) => {
+                self.export_queue.borrow_mut().0.clear();
+                self.job_ended(Job::Export);
+                self.set_error(format!("The export could not start: {e:#}"));
+            }
+        }
+    }
+
+    /// "Video 2 of 4 · " while a batch runs, else empty.
+    fn batch_prefix(&self) -> String {
+        let q = self.export_queue.borrow();
+        if q.1 > 1 {
+            format!("Video {} of {} · ", q.1 - q.0.len(), q.1)
+        } else {
+            String::new()
+        }
+    }
+
+    /// Sets the export In (or Out) point at the playhead.
+    fn set_export_point(&self, is_in: bool) {
+        {
+            let mut st = self.state.borrow_mut();
+            let m = st.compare.master;
+            if is_in {
+                st.compare.export_in = Some(m);
+                st.compare.export_out = st.compare.export_out.filter(|&o| o > m);
+            } else {
+                st.compare.export_out = Some(m);
+                st.compare.export_in = st.compare.export_in.filter(|&i| i < m);
+            }
+        }
+        self.refresh_export_range();
+    }
+
+    pub(super) fn refresh_export_range(&self) {
+        let label = {
+            let st = self.state.borrow();
+            let (a, b) = (st.compare.export_in, st.compare.export_out);
+            if a.is_none() && b.is_none() {
+                None
+            } else {
+                let fps = st.project.master_fps();
+                let t = |f: Option<i64>, end: &str| {
+                    f.map_or_else(
+                        || end.to_owned(),
+                        |f| format!("{:.2} s", fps.frame_to_seconds(f)),
+                    )
+                };
+                Some(format!("Video range {} → {}", t(a, "start"), t(b, "end")))
+            }
+        };
+        self.with_ui(|ui| {
+            let b = ui.global::<CompareBridge>();
+            b.set_export_range_set(label.is_some());
+            b.set_export_range_label(
+                label
+                    .unwrap_or_else(|| "Whole comparison".to_owned())
+                    .into(),
+            );
+        });
+    }
+
+    /// Exports the comparison and then each layer on its own into one folder.
+    async fn export_batch(self: Rc<Self>) {
+        if self.exporting() {
+            self.set_status("An export is already running");
+            return;
+        }
+        if self.state.borrow().project.comparison.is_empty() {
+            self.set_status("Add at least one layer before exporting");
+            return;
+        }
+        if !cfg!(feature = "ffmpeg") {
+            self.set_status("MP4 export needs the ffmpeg feature");
+            return;
+        }
+        self.pause_compare();
+        let Some(dir) = AsyncFileDialog::new()
+            .set_title("Batch export: pick a folder")
+            .pick_folder()
+            .await
+        else {
+            return;
+        };
+        let dir = dir.path().to_path_buf();
+        let opts = self.export_opts();
+        let slow = self
+            .ui
+            .upgrade()
+            .map_or(1, |ui| ui.global::<CompareBridge>().get_export_slow())
+            .max(1) as u32;
+        let jobs = {
+            let st = self.state.borrow();
+            let p = &st.project;
+            let (ein, eout) = (st.compare.export_in, st.compare.export_out);
+            let mut jobs = Vec::new();
+            let range = export_frames(p, ein, eout, opts.timing);
+            jobs.push(export_job(
+                ExportKind::Mp4(dir.join("comparison.mp4")),
+                p.clone(),
+                range,
+                opts,
+                slow,
+            ));
+            for (i, layer) in p.comparison.iter().enumerate() {
+                let Some(clip) = p.clip(layer.clip_id) else {
+                    continue;
+                };
+                // That layer alone, solid, in its own colour, on the same clock.
+                let mut solo = p.clone();
+                let mut only = layer.clone();
+                only.visible = true;
+                only.opacity = 1.0;
+                only.color = Some(p.layer_rgb(i));
+                solo.comparison = vec![only];
+                let solo_opts = CompareOpts {
+                    layout: crate::render::Layout::Overlay,
+                    wipe: None,
+                    ..opts
+                };
+                let range = export_frames(&solo, ein, eout, solo_opts.timing);
+                let name = if clip.run.paddler_name.is_empty() {
+                    &clip.name
+                } else {
+                    &clip.run.paddler_name
+                };
+                let path = dir.join(format!("{:02}_{}.mp4", i + 1, file_stem(name)));
+                jobs.push(export_job(
+                    ExportKind::Mp4(path),
+                    solo,
+                    range,
+                    solo_opts,
+                    slow,
+                ));
+            }
+            jobs
+        };
+        self.start_exports(jobs, true).await;
+    }
+
+    /// Whether an export is being written, or more of a batch is to come.
+    pub(super) fn exporting(&self) -> bool {
+        self.export
+            .borrow()
+            .as_ref()
+            .is_some_and(|h| !h.is_finished())
+            || !self.export_queue.borrow().0.is_empty()
+    }
+
+    pub(super) fn cancel_export(&self) {
+        self.export_queue.borrow_mut().0.clear();
+        if let Some(h) = self.export.borrow().as_ref() {
+            h.cancel();
+        }
+    }
+
+    fn on_export_event(&self, event: ExportEvent) {
+        let finished = |label: String| {
+            self.job_ended(Job::Export);
+            self.set_status(label);
+        };
+        match event {
+            ExportEvent::Progress(p) => self.job_progress(Job::Export, p),
+            ExportEvent::Done(path) => {
+                let next = self.export_queue.borrow_mut().0.pop();
+                match next {
+                    Some(job) => self.start_export(job),
+                    None => {
+                        let total = self.export_queue.borrow().1;
+                        if total > 1 {
+                            let dir = path
+                                .parent()
+                                .map_or_else(String::new, |d| d.display().to_string());
+                            finished(format!("Exported {total} videos to {dir}"));
+                        } else {
+                            finished(format!("Exported {}", path.display()));
+                        }
+                    }
+                }
+            }
+            ExportEvent::Failed(msg) => {
+                self.export_queue.borrow_mut().0.clear();
+                self.job_ended(Job::Export);
+                self.set_error(format!("Export failed: {msg}"));
+            }
+            ExportEvent::Cancelled => finished("Export cancelled".to_owned()),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "ffmpeg"))]
+mod tests {
+    use std::process::Command;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::model::{
+        Annotation, ClipCut, ComparisonLayer, FrameRate, HullKeyFrame, SourceId, SourceVideo,
+        TelestratorShape,
+    };
+    use crate::render::Wipe;
+
+    /// Full export path: two layers (one with a simulated 2 s slalom pause),
+    /// hull trails, telestrator, HUD and wipe → PNG still and H.264 MP4.
+    #[test]
+    fn exports_png_and_mp4_with_pause_extended_timeline() {
+        let dir = std::env::temp_dir().join(format!("rvc-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let src = dir.join("src.mp4");
+        let ok = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=25:duration=2",
+            ])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=2"])
+            .args([
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
+            .arg(&src)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("ffmpeg CLI/libx264 unavailable; skipping");
+            return;
+        }
+
+        let mut p = Project::new();
+        let sid = p.add_source(SourceVideo {
+            id: SourceId(0),
+            file_path: src.clone(),
+            display_name: "src.mp4".into(),
+            total_frames: 50,
+            fps: FrameRate::new(25, 1),
+            width: 320,
+            height: 180,
+            rotation: 0,
+            relative_path: None,
+        });
+        let mut ids = Vec::new();
+        for (i, pause) in [(0u64, None), (1, Some(10u64))] {
+            let id = p.new_clip_id();
+            let mut c = ClipCut::new(id, sid);
+            c.name = format!("run {i}");
+            c.out_frame = 49;
+            if let Some(f) = pause {
+                c.toggle_pause(f);
+            }
+            for f in [0u64, 49] {
+                let x = 0.1 + 0.015 * f as f32;
+                c.upsert_hull_key(HullKeyFrame {
+                    frame: f,
+                    bow: Pt::new(x + 0.05, 0.5),
+                    stern: Pt::new(x - 0.05, 0.52),
+                    score: None,
+                });
+            }
+            p.upsert_clip(c);
+            ids.push(id);
+        }
+        p.comparison = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| ComparisonLayer::new(id, if i == 0 { 1.0 } else { 0.5 }))
+            .collect();
+        p.annotations.push(Annotation {
+            shape: TelestratorShape::Arrow {
+                from: Pt::new(0.2, 0.2),
+                to: Pt::new(0.6, 0.7),
+                color: [255, 0, 0],
+            },
+            clip: None,
+        });
+
+        let opts = CompareOpts {
+            timing: crate::model::Timing::pauses(true),
+            trails: true,
+            hull: true,
+            hud: true,
+            annotations: true,
+            wipe: Some(Wipe {
+                vertical: true,
+                position: 0.5,
+            }),
+            ..CompareOpts::default()
+        };
+        let (lo, hi) = p.comparison_range(opts.timing);
+        // 50 frames plus the 2 s (50-frame) pause on layer 2.
+        assert_eq!(hi - lo + 1, 100);
+
+        let run_job = |job: ExportJob| {
+            let (tx, rx) = mpsc::channel();
+            let handle = export::spawn(job, move |e| {
+                if !matches!(e, ExportEvent::Progress(_)) {
+                    let _ = tx.send(e);
+                }
+            })
+            .expect("spawn");
+            let event = rx
+                .recv_timeout(Duration::from_secs(120))
+                .expect("export finished");
+            drop(handle);
+            event
+        };
+        let run_slow = |kind: ExportKind, range: (i64, i64), slow: u32| {
+            run_job(export_job(kind, p.clone(), range, opts, slow))
+        };
+        let run = |kind: ExportKind, range: (i64, i64)| run_slow(kind, range, 1);
+
+        let png = dir.join("still.png");
+        let event = run(ExportKind::Png(png.clone()), (20, 20));
+        assert!(matches!(event, ExportEvent::Done(_)), "png export failed");
+        assert!(std::fs::metadata(&png).expect("png written").len() > 1000);
+
+        // Half-speed phone clip: twice the frames, sound stretched to match.
+        let phone = dir.join("phone.mp4");
+        let part = (lo, lo + 24);
+        match run_slow(ExportKind::PhoneMp4(phone.clone()), part, 2) {
+            ExportEvent::Done(_) => {}
+            ExportEvent::Failed(m) => panic!("phone export failed: {m}"),
+            _ => panic!("unexpected export event"),
+        }
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,nb_frames,duration",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&phone)
+            .output()
+            .expect("ffprobe");
+        let out = String::from_utf8_lossy(&probe.stdout);
+        assert!(
+            out.contains("video,") && out.contains(",50"),
+            "phone video: {out}"
+        );
+        let audio_secs: f64 = out
+            .lines()
+            .find(|l| l.starts_with("audio"))
+            .and_then(|l| l.split(',').nth(1)?.parse().ok())
+            .expect("phone clip has sound");
+        assert!(
+            (audio_secs - 2.0).abs() < 0.1,
+            "slow-motion sound {audio_secs} s"
+        );
+        let gif = dir.join("clip.gif");
+        match run(ExportKind::Gif(gif.clone()), part) {
+            ExportEvent::Done(_) => {}
+            ExportEvent::Failed(m) => panic!("gif export failed: {m}"),
+            _ => panic!("unexpected export event"),
+        }
+        assert_eq!(&std::fs::read(&gif).expect("gif written")[..4], b"GIF8");
+
+        let mp4 = dir.join("compare.mp4");
+        match run(ExportKind::Mp4(mp4.clone()), (lo, hi)) {
+            ExportEvent::Done(_) => {}
+            ExportEvent::Failed(m) => panic!("mp4 export failed: {m}"),
+            _ => panic!("unexpected export event"),
+        }
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v:0", "-count_frames"])
+            .args([
+                "-show_entries",
+                "stream=codec_name,width,height,nb_read_frames",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&mp4)
+            .output()
+            .expect("ffprobe");
+        let out = String::from_utf8_lossy(&probe.stdout);
+        assert_eq!(out.trim(), "h264,320,180,100", "ffprobe: {out}");
+        // The base run's sound is passed through as AAC covering the video.
+        let probe = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "a:0"])
+            .args([
+                "-show_entries",
+                "stream=codec_name,sample_rate,duration",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&mp4)
+            .output()
+            .expect("ffprobe");
+        let out = String::from_utf8_lossy(&probe.stdout);
+        let fields: Vec<&str> = out.trim().split(',').collect();
+        assert_eq!(
+            fields.get(..2),
+            Some(&["aac", "48000"][..]),
+            "ffprobe audio: {out}"
+        );
+        let secs: f64 = fields
+            .get(2)
+            .and_then(|d| d.parse().ok())
+            .expect("audio duration");
+        assert!((secs - 4.0).abs() < 0.1, "audio duration {secs}");
+        // Real tone in the first second, not silence.
+        let vol = Command::new("ffmpeg")
+            .args(["-v", "info", "-t", "1", "-i"])
+            .arg(&mp4)
+            .args(["-af", "volumedetect", "-vn", "-f", "null", "-"])
+            .output()
+            .expect("ffmpeg volumedetect");
+        let log = String::from_utf8_lossy(&vol.stderr);
+        let mean: f64 = log
+            .lines()
+            .find_map(|l| l.split("mean_volume:").nth(1))
+            .and_then(|v| v.trim().trim_end_matches("dB").trim().parse().ok())
+            .expect("mean volume");
+        assert!(mean > -40.0, "audio is silent: {mean} dB");
+
+        // Side-by-side still: two full-resolution tiles next to each other.
+        let sbs = dir.join("sbs.png");
+        let tiled = CompareOpts {
+            layout: crate::render::Layout::SideBySide,
+            ..opts
+        };
+        let event = run_job(export_job(
+            ExportKind::Png(sbs.clone()),
+            p.clone(),
+            (20, 20),
+            tiled,
+            1,
+        ));
+        assert!(
+            matches!(event, ExportEvent::Done(_)),
+            "side-by-side export failed"
+        );
+        let decoder = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(&sbs).expect("open"),
+        ));
+        let info = decoder.read_info().expect("png header");
+        assert_eq!((info.info().width, info.info().height), (640, 180));
+
+        // Pairs: each tile is exactly the overlay of those two runs.
+        let mut three = p.clone();
+        let mut third = p.comparison[1].clone();
+        (third.frame_offset, third.opacity) = (-9, 1.0 / 3.0);
+        three.comparison.push(third);
+        let mut renderer = crate::render::Renderer::new(crate::video::DecodeOptions {
+            max_width: None,
+            cache_radius: 1,
+            cache_budget_bytes: 16 << 20,
+            hardware: false,
+            proxy_epoch: 0,
+        });
+        let mut show = |p: &Project, layout| {
+            let opts = CompareOpts {
+                layout,
+                ..CompareOpts::default()
+            };
+            let c = renderer
+                .composite::<Vec<u8>>(&build_compare_frame(p, 20, &opts).spec)
+                .expect("picture");
+            assert!(c.errors.is_empty(), "{:?}", c.errors);
+            (c.width as usize, c.pixels)
+        };
+        let (width, both) = show(&three, crate::render::Layout::Pairs);
+        assert_eq!((width, both.len()), (640, 640 * 180 * 4));
+        for (tile, other) in [(0, 1), (1, 2)] {
+            let mut pair = three.clone();
+            pair.comparison = vec![three.comparison[0].clone(), three.comparison[other].clone()];
+            pair.comparison[1].opacity = 0.5;
+            let (_, alone) = show(&pair, crate::render::Layout::Overlay);
+            let side: Vec<u8> = both
+                .as_chunks::<{ 320 * 4 }>()
+                .0
+                .iter()
+                .skip(tile)
+                .step_by(2)
+                .flatten()
+                .copied()
+                .collect();
+            assert!(
+                side == alone,
+                "tile {tile} is not the overlay of its two runs"
+            );
+        }
+        // A source video is never written over, and a cancelled export leaves
+        // the file that was there and nothing half-written.
+        let before = std::fs::read(&src).expect("source");
+        for kind in [
+            ExportKind::Mp4(src.clone()),
+            ExportKind::Png(src.clone()),
+            ExportKind::Gif(src.clone()),
+        ] {
+            let ExportEvent::Failed(why) = run(kind, (lo, lo + 5)) else {
+                panic!("exported over a source video")
+            };
+            assert!(why.contains("choose another name"), "{why}");
+        }
+        assert!(
+            std::fs::read(&src).expect("source") == before,
+            "the source video changed"
+        );
+        let (tx, rx) = mpsc::channel();
+        let old = std::fs::read(&mp4).expect("old export");
+        let handle = export::spawn(
+            export_job(ExportKind::Mp4(mp4.clone()), p.clone(), (lo, hi), opts, 4),
+            move |e| {
+                let _ = tx.send(e);
+            },
+        )
+        .expect("spawn");
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(60)),
+            Ok(ExportEvent::Progress(_))
+        ));
+        handle.cancel();
+        assert!(matches!(rx.iter().last(), Some(ExportEvent::Cancelled)));
+        drop(handle);
+        assert!(
+            std::fs::read(&mp4).expect("old export") == old,
+            "cancelling changed the file that was there"
+        );
+        let parts = std::fs::read_dir(&dir)
+            .expect("dir")
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().contains(".part."))
+            .count();
+        assert_eq!(parts, 0, "half-written files left behind");
+        if std::env::var_os("RVC_KEEP_EXPORT").is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+        } else {
+            eprintln!("kept export in {}", dir.display());
+        }
+    }
+}

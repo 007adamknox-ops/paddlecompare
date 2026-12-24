@@ -1,0 +1,84 @@
+# CLAUDE.md — PaddleCompare
+
+## Project Overview
+
+PaddleCompare is a native Linux (**Fedora 45**) desktop application written in **Rust** using **Slint UI** for the graphical interface.
+
+### Core Purpose
+
+A multi-video motion comparison, non-destructive clip-sorting, sports performance analysis, and video compression inspection application tailored for:
+
+1. **Kayak Slalom \& Wildwater Racing (Downriver Sprint \& Classic):** Import one or multiple uncut/pre-cut video files, extract individual runs non-destructively, align runs via custom trigger gates or frame stepping, simulate 2-second slalom gate penalties, map river currents/wave trains, trace boat trajectories, measure hull pitch/trim and paddle/body angles, plot calibrated velocity curves, and compare split times across paddlers.
+2. **Video Compression Inspection:** Overlay two or more encodes of the same camera angle with adjustable opacity, split-screen wipe, pixel-level loupe magnification, and objective PSNR/SSIM quality metrics to inspect compression artifacts and motion discrepancies.
+
+---
+
+## Target Environment \& Tech Stack
+
+- **OS:** Fedora Linux 45
+- **Language:** Rust (2021/2024 edition, stable toolchain)
+- **GUI Framework:** `slint` (with `slint-build` in `build.rs`)
+- **File Dialogs:** `rfd` (native Linux XDG portal support)
+- **Video Decoding \& Encoding:** `ffmpeg-next` (frame-accurate seeking, multi-stream decoding, and offscreen H.264/MP4 export)
+- **Parallel Pixel Compositing \& Metrics:** `rayon`
+- **Project Serialization:** `serde` + `serde_json`
+
+---
+
+## Directory \& Module Architecture
+
+```
+paddlecompare/
+├── README.md                     # Overview, install and build steps; LICENSE-MIT and LICENSE-APACHE beside it
+├── CHANGELOG.md                  # What changed for users, newest first
+├── CLAUDE.md
+├── docs/                         # User guide (README, reference, tutorials, Word copies, images); release/audit.md
+├── Cargo.toml
+├── build.rs
+├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg
+├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive on the GitHub release
+├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user
+├── ui/
+│   ├── theme.slint               # Theme global: dark / light colours (video, theatre and pop-out stay dark)
+│   ├── main.slint                # Root window: toolbar, banners, the three workspaces, status bar, dialogs
+│   ├── toolbar.slint             # File / View / Preview menus, save, undo/redo, workspace tabs, theatre, settings, ?
+│   ├── settings_page.slint       # Settings page: appearance (light theme, pop-out text size), bow/stern point display, overlay & compare display, zoom defaults, video (incl. renderer), autosave, about (logo, version, author, Slint)
+│   ├── bridge.slint              # Shared structs, EditorTool/TeleTool enums + AppBridge/EditorBridge/CompareBridge/LeaderboardBridge/SettingsBridge globals
+│   ├── clip_editor.slint         # Source/clip bins (thumbnails, auto-split), viewport, filmstrip + timeline, transport
+│   ├── editor/                   # side_panel (page tabs), clip_tab (marks, strokes, run form), course_tab (gates, markers, river, ROI, saved setups),
+│   │                             #   boat_tab (tracking incl. track all, calibration, waterline), zoom_tab, calibration_wizard, copy_dialog (copy marks and details to other clips), rows (bin/marker/gate rows, Accent, ToolHelp)
+│   ├── comparison_view.slint     # Canvas, HUD, timeline, transport and graphs (speed/gap/stroke rate)
+│   ├── compare/                  # tool_row (Draw / Layout / Inspect / Show), side_panel (page tabs), layers_page (solid boats switch, + groups), sync_page (sync 1/2/3, by sound, pauses, gate-lock),
+│   │                             #   quality_page (PSNR/SSIM/VMAF, worst frames, frame-type strips), export_page (in/out range, batch, phone MP4, GIF), shared
+│   ├── theatre_view.slint        # Full-window video with auto-hiding transport (theatre mode)
+│   ├── viewer_window.slint       # Pop-out comparison viewer window (second screen / TV)
+│   ├── leaderboard.slint         # Leaderboard tab: filters (group, discipline, class, name), sortable run metadata, split times, speeds, stroke rate, CSV export, per-gate time-lost chart
+│   └── widgets/                  # keys (PlayerKeys: playback/zoom keys of every view; AppKeys: window-wide keys; FocusRing: Tab/Space/Enter for our own controls), dialog (Modal: Tab stays inside, Enter, Esc), tab_strip, status_bar (jobs, MessageBar, ErrorBar),
+│                                 #   transport (sound button, loop buttons), video_canvas (zoom/pan, wipe, loupe), vector_overlay, timeline_bar, speed_graph, layer_row, mark_field, tool_bar (hover tooltips), hud_panel, shortcuts_help
+└── src/
+    ├── main.rs                   # App bootstrap: allocator and worker threads, backend init, saved settings, render engine, controller install/shutdown
+    ├── dirs.rs                   # The app's settings, data and cache folders (renamed once from rust_video_comp)
+    ├── sys.rs                    # The computer: GPU detection, low-priority background threads, returning freed frames
+    ├── app/                      # UI-thread controllers (`on!` connects bridge callbacks): editor/ (view, clips, playback, triggers, calibration), tools, handles (drag existing points),
+    │                             #   compare/ (frame building, playback, layers, graph, tele, groups, metrics, encode: frame types/VMAF/worst frames),
+    │                             #   clock (real-time playback), jobs (status-bar jobs with cancel, error bar, confirm dialog), view (theatre/pop-out),
+    │                             #   history (undo/redo incl. settings), session (autosave, recovery per running copy, recent, per-project position), settings (saved preferences),
+    │                             #   setups (saved camera setups), unsaved ("Save changes?"), telemetry_ui (GoPro GPS speed, find strokes), thumbs (+ filmstrip), sound_ui (sound during playback),
+    │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui,
+    │                             #   leaderboard (filters), project_io (+ locate moved videos, "Open with" files),
+    │                             #   end_to_end (tests: the real window without a screen, import to crash recovery, background jobs), by_keyboard (test: shared controls by keyboard)
+    ├── engine.rs                 # Coalescing background render worker (editor frame / compare composite, idle prefetch)
+    ├── render.rs                 # Composite spec (overlay / side-by-side / top-bottom / grid / pairs, ghosts) → decoded, stabilised, blended frame
+    ├── solid.rs                  # "Solid boats": learns a clip's river (median of 25 frames + how restless each spot is), finds the boat in a frame as a mask
+    ├── tracking.rs               # Background whole-boat tracker (forwards/backwards, scored keys; bow may leave the frame) → hull keyframes, zoom-follow
+    ├── sound.rs                  # Sound during playback: decoded ahead, sent to pw-cat, kept in step with the picture
+    ├── audiosync.rs              # Sync by sound: onset curves + best-lag match between two soundtracks
+    ├── autosplit.rs              # Motion-activity scan that splits long footage into runs
+    ├── model/                    # Non-destructive project data model, timing (pauses, gate-lock, sync 1–3), penalties, calibration, kinematics (smoothed speed), strokes (auto detection), zoom-follow crop path
+    ├── overlay/                  # Renderer-agnostic overlay scene (gates, water, trails, telestrator, HUD) for Slint and export
+    ├── video/                    # ffmpeg-next decoders (NVDEC on NVIDIA, VAAPI on other cards, CPU fallback; never NVIDIA through VAAPI: wrong frames after seeks), decoder pool, saved proxy cache, ±60 frame ring buffer,
+    │                             #   gpmf (GoPro GPS / accelerometer), frameinfo (I/P/B type and size per frame)
+    ├── compositor/               # rayon RGBA alpha-blending, solid boats over the blend, wipe and tile regions, bilinear zoom crops, 2D template-matching stabilization
+    ├── metrics/                  # Background PSNR/SSIM worker
+    └── export/                   # Offscreen export loop, target (written beside the chosen file, renamed when complete, never over a source video), tiny-skia overlay rasteriser, PNG, H.264+AAC MP4 (slow motion with pitch-kept sound, phone size), GIF, multi-page PDF
+```

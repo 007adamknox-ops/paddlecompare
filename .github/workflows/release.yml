@@ -1,0 +1,83 @@
+# Builds an installable Fedora 45 RPM (and a plain binary archive) and
+# attaches them to a GitHub release. Runs when a version tag is pushed:
+#   git tag v0.2.0 && git push origin v0.2.0
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    steps:
+      - name: System packages
+        run: |
+          dnf -y install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm
+          dnf -y install git gcc gcc-c++ clang-devel pkgconf-pkg-config ffmpeg-devel rpm-build \
+            fontconfig-devel freetype-devel libxkbcommon-devel wayland-devel libX11-devel dejavu-sans-fonts
+
+      - uses: actions/checkout@v7
+
+      - name: The tag is this version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag is $GITHUB_REF_NAME but Cargo.toml says $version" >&2
+            exit 1
+          fi
+
+      - name: Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --component clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # Nothing is published that does not pass the same checks as CI.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked --release
+
+      - name: RPM
+        run: |
+          cargo install --locked cargo-generate-rpm
+          cargo generate-rpm
+          ls -l target/generate-rpm
+
+      - name: Binary archive
+        run: |
+          mkdir -p dist/paddlecompare
+          cp target/release/paddlecompare packaging/paddlecompare.desktop packaging/paddlecompare.xml packaging/paddlecompare.metainfo.xml packaging/paddlecompare.svg README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE dist/paddlecompare/
+          tar -C dist -czf "dist/paddlecompare-${GITHUB_REF_NAME}-x86_64-linux.tar.gz" paddlecompare
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dnf -y install gh
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" target/generate-rpm/*.rpm dist/*.tar.gz --clobber
+
+      - name: Keep the files (manual runs)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: paddlecompare-rpm
+          path: |
+            target/generate-rpm/*.rpm
+            dist/*.tar.gz

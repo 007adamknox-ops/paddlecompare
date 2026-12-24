@@ -1,0 +1,95 @@
+// Keyboard handling shared by every view. A key goes to the view first
+// (PlayerKeys, or ViewKeys where nothing plays), and what it does not use
+// moves up to AppKeys, which wraps the whole window.
+
+import { AppBridge } from "../bridge.slint";
+import { Theme } from "../theme.slint";
+
+// Takes the keyboard whenever its view comes on screen and after a dialog
+// closes, so shortcuts work without clicking the video first.
+export component ViewKeys inherits FocusScope {
+    in property <bool> active: true;
+    property <int> request: AppBridge.focus-request;
+    init => { if active { self.focus(); } }
+    changed active => { if active { self.focus(); } }
+    changed request => { if active { self.focus(); } }
+}
+
+// Makes a control of our own usable from the keyboard: Tab reaches it, Space
+// or Enter presses it, and a ring shows where the keyboard is. Put it inside
+// the control, which it fills.
+export component FocusRing inherits FocusScope {
+    in property <length> radius: 5px;
+    callback pressed();
+    // A click hands the keyboard to the view, as before.
+    focus-on-click: false;
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.alt || (event.text != " " && event.text != Key.Return) { return reject; }
+        if !event.repeat {
+            root.pressed();
+            // Stay here, also where a click goes back to the video.
+            root.focus();
+        }
+        accept
+    }
+    if root.has-focus: Rectangle {
+        border-width: 2px;
+        border-color: Theme.focus;
+        border-radius: root.radius;
+    }
+}
+
+// Playback and zoom keys, the same in every view that shows video.
+export component PlayerKeys inherits ViewKeys {
+    callback step(int);
+    callback shuttle(int);
+    callback toggle-play();
+    callback zoom-by(float);
+    callback fit();
+    // The view's own keys, asked first (never with Ctrl or Alt held).
+    callback own-key(KeyEvent) -> EventResult;
+
+    key-pressed(event) => {
+        if event.modifiers.control || event.modifiers.alt {
+            if event.modifiers.control && event.text == "0" { root.fit(); return accept; }
+            return reject;
+        }
+        if root.own-key(event) == EventResult.accept { return accept; }
+        if event.text == Key.LeftArrow { root.step(event.modifiers.shift ? -10 : -1); return accept; }
+        if event.text == Key.RightArrow { root.step(event.modifiers.shift ? 10 : 1); return accept; }
+        if event.text == " " { root.toggle-play(); return accept; }
+        if event.text == "j" || event.text == "J" { root.shuttle(-1); return accept; }
+        if event.text == "k" || event.text == "K" { root.shuttle(0); return accept; }
+        if event.text == "l" || event.text == "L" { root.shuttle(1); return accept; }
+        if event.text == "+" || event.text == "=" { root.zoom-by(1.25); return accept; }
+        if event.text == "-" { root.zoom-by(0.8); return accept; }
+        reject
+    }
+}
+
+// Keys that work everywhere: project, undo, full window, help.
+export component AppKeys inherits FocusScope {
+    // A click on empty space belongs to the view inside, which has more keys.
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    key-pressed(event) => {
+        if event.modifiers.control && !event.modifiers.alt {
+            if event.text == "z" || event.text == "Z" {
+                if event.modifiers.shift { AppBridge.redo(); } else { AppBridge.undo(); }
+                return accept;
+            }
+            if event.text == "y" || event.text == "Y" { AppBridge.redo(); return accept; }
+            if event.text == "s" || event.text == "S" {
+                if event.modifiers.shift { AppBridge.save-project-as(); } else { AppBridge.save-project(); }
+                return accept;
+            }
+            if event.text == "o" || event.text == "O" { AppBridge.open-project(); return accept; }
+            if event.text == "n" || event.text == "N" { AppBridge.new-project(); return accept; }
+            return reject;
+        }
+        if event.text == Key.F11 { AppBridge.toggle-fullscreen(); return accept; }
+        if event.text == "?" { AppBridge.show-shortcuts = true; return accept; }
+        if event.text == "f" || event.text == "F" { AppBridge.toggle-theatre(); return accept; }
+        reject
+    }
+}

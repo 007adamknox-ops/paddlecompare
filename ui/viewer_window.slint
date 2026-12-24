@@ -1,0 +1,93 @@
+// Pop-out viewer: a second, display-oriented window showing the comparison
+// (for a second monitor or TV). Rust mirrors the comparison canvas into it.
+
+import { HudLine, OverlayLabel, OverlayPath, TimelineTick } from "bridge.slint";
+import { VideoCanvas } from "widgets/video_canvas.slint";
+import { TimelineBar } from "widgets/timeline_bar.slint";
+import { PlayerKeys } from "widgets/keys.slint";
+import { HudPanel } from "widgets/hud_panel.slint";
+
+export component ViewerWindow inherits Window {
+    title: "PaddleCompare — Viewer";
+    icon: @image-url("../packaging/paddlecompare-256.png");
+    preferred-width: 1280px;
+    preferred-height: 760px;
+    background: black;
+
+    in property <image> frame;
+    in property <[OverlayPath]> overlay-paths;
+    in property <[OverlayLabel]> overlay-labels;
+    in property <[HudLine]> hud-lines;
+    in property <bool> show-hud;
+    in property <bool> wipe-enabled;
+    in property <bool> wipe-vertical;
+    in property <float> wipe-pos;
+    in property <float> position;
+    in property <[TimelineTick]> ticks;
+    in property <float> range-start: -1;
+    in property <float> range-end: -1;
+    in property <string> timecode;
+    in property <bool> playing;
+    in property <bool> fullscreen;
+    // Text and line size for a TV across the room (Settings).
+    in property <float> text-scale: 1.5;
+
+    callback toggle-fullscreen();
+    callback toggle-play();
+    callback step(int);
+    callback shuttle(int);
+    callback scrub(float);
+
+    forward-focus: keys;
+    keys := PlayerKeys {
+        step(d) => { root.step(d); }
+        shuttle(d) => { root.shuttle(d); }
+        toggle-play => { root.toggle-play(); }
+        zoom-by(f) => { canvas.zoom-by(f); }
+        fit => { canvas.reset-zoom(); }
+        own-key(event) => {
+            if event.text == Key.F11 || event.text == "f" || event.text == "F" { root.toggle-fullscreen(); return accept; }
+            if event.text == Key.Escape && root.fullscreen { root.toggle-fullscreen(); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            Rectangle {
+                vertical-stretch: 1;
+                canvas := VideoCanvas {
+                    frame: root.frame;
+                    overlay-paths: root.overlay-paths;
+                    overlay-labels: root.overlay-labels;
+                    wipe-enabled: root.wipe-enabled;
+                    wipe-vertical: root.wipe-vertical;
+                    wipe-pos: root.wipe-pos;
+                    placeholder: "Waiting for the comparison…";
+                    label-size: 12px * root.text-scale;
+                    line-width-scale: root.text-scale;
+                    pressed(x, y) => { keys.focus(); }
+                }
+                if root.show-hud && root.hud-lines.length > 0: HudPanel {
+                    x: 16px;
+                    y: 16px;
+                    lines: root.hud-lines;
+                    font-size: 13px * root.text-scale;
+                }
+            }
+            // Slim transport strip; hidden in full screen for a clean picture.
+            if !root.fullscreen: HorizontalLayout {
+                padding: 6px;
+                spacing: 8px;
+                TimelineBar {
+                    horizontal-stretch: 1;
+                    position: root.position;
+                    ticks: root.ticks;
+                    range-start: root.range-start;
+                    range-end: root.range-end;
+                    scrub(p) => { root.scrub(p); keys.focus(); }
+                }
+                Text { text: root.timecode; color: #e6e6e6; font-family: "monospace"; vertical-alignment: center; }
+                Text { text: "F full screen · Space play"; color: #8a8f99; font-size: 11px; vertical-alignment: center; }
+            }
+        }
+    }
+}

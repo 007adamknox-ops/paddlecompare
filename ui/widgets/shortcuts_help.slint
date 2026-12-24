@@ -1,0 +1,97 @@
+// Keyboard shortcuts sheet, shown over the whole window with "?".
+
+import { AppBridge } from "../bridge.slint";
+import { Theme } from "../theme.slint";
+
+component KeyRow inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> what;
+    spacing: 10px;
+    Rectangle {
+        width: 120px;
+        Text { x: 0; text: keys; color: Theme.light ? #8a6400 : #ffde3a; font-family: "monospace"; font-size: 12px; vertical-alignment: center; }
+    }
+    Text { text: what; color: Theme.soft; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; }
+}
+
+component Heading inherits Text {
+    color: Theme.text-strong;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+export component ShortcutsHelp inherits Rectangle {
+    background: #000000c8;
+    TouchArea { clicked => { AppBridge.show-shortcuts = false; } }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == "?" { AppBridge.show-shortcuts = false; return accept; }
+            reject
+        }
+    }
+    Rectangle {
+        width: min(parent.width - 40px, 980px);
+        height: min(parent.height - 40px, sheet.preferred-height);
+        background: Theme.bg1;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: #3a404c;
+        TouchArea { }   // clicks on the sheet do not close it
+        sheet := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                Text { text: "Keyboard shortcuts"; color: Theme.text-strong; font-size: 18px; font-weight: 700; horizontal-stretch: 1; }
+                Text { text: "? or Esc to close"; color: Theme.dim2; font-size: 12px; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 28px;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    Heading { text: "Playback (both tabs)"; }
+                    KeyRow { keys: "Space"; what: "Play / pause"; }
+                    KeyRow { keys: "← / →"; what: "Step one frame"; }
+                    KeyRow { keys: "Shift + ← / →"; what: "Step ten frames"; }
+                    KeyRow { keys: "J / K / L"; what: "Shuttle back / stop / forward"; }
+                    KeyRow { keys: "B"; what: "Loop playback on / off"; }
+                    KeyRow { keys: "+ / − / Ctrl+0"; what: "Zoom in / out / fit"; }
+                    Rectangle { height: 6px; }
+                    Heading { text: "Everywhere"; }
+                    KeyRow { keys: "Ctrl+S"; what: "Save (with Shift: save as)"; }
+                    KeyRow { keys: "Ctrl+O / Ctrl+N"; what: "Open / new project"; }
+                    KeyRow { keys: "Ctrl+Z / Ctrl+Y"; what: "Undo / redo"; }
+                    KeyRow { keys: "F / F11"; what: "Theatre mode / full screen"; }
+                    KeyRow { keys: "?"; what: "This sheet"; }
+                    Rectangle { height: 6px; }
+                    Heading { text: "Overlay & Compare"; }
+                    KeyRow { keys: "Q W E R T"; what: "Line, point, arrow, pen, circle"; }
+                    KeyRow { keys: "Y / U"; what: "Angle protractor / text note"; }
+                    KeyRow { keys: "M"; what: "Distance (metres)"; }
+                    KeyRow { keys: "[ / ]"; what: "Loop from / to here"; }
+                    KeyRow { keys: "Esc"; what: "Put the pen down"; }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 4px;
+                    Heading { text: "Clip Editor"; }
+                    KeyRow { keys: "I / O"; what: "Set the clip's in / out point"; }
+                    KeyRow { keys: "G"; what: "Set the sync frame here"; }
+                    KeyRow { keys: "P"; what: "Add / remove a simulated pause"; }
+                    KeyRow { keys: "S"; what: "Mark / remove a paddle stroke"; }
+                    KeyRow { keys: "N / Shift+N"; what: "Next / previous track point to check"; }
+                    KeyRow { keys: "0"; what: "Put the tool down"; }
+                    KeyRow { keys: "1 / 2"; what: "Alignment point / line"; }
+                    KeyRow { keys: "3"; what: "Split gate"; }
+                    KeyRow { keys: "4"; what: "River feature"; }
+                    KeyRow { keys: "5"; what: "Bow & stern (boat track)"; }
+                    KeyRow { keys: "6"; what: "Stabilise area"; }
+                    KeyRow { keys: "7 / 8"; what: "Speed calibration: two marks / water rectangle"; }
+                    KeyRow { keys: "9"; what: "Horizon (waterline)"; }
+                    KeyRow { keys: "Enter / Esc"; what: "Finish / cancel the shape being drawn"; }
+                }
+            }
+        }
+    }
+}

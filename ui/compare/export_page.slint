@@ -1,0 +1,62 @@
+// Export page: pictures, report and videos.
+
+import { Button, GroupBox } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+import { EvenButton, EvenTool, ToolButton } from "../widgets/tool_bar.slint";
+import { Theme } from "../theme.slint";
+import { Accent, ComparePage } from "shared.slint";
+
+export component ExportPage inherits ComparePage {
+    GroupBox {
+        title: "Export";
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton { Tooltip { text: @markdown("Save the current frame as a picture"); } text: "Still (PNG)…"; clicked => { CompareBridge.export-png(); } }
+                EvenButton { Tooltip { text: @markdown("Save a one-page report with stills, splits and graphs"); } text: "Report (PDF)…"; clicked => { CompareBridge.export-report(); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton { Tooltip { text: @markdown("Export the comparison as a video"); } text: "Video (MP4)…"; clicked => { CompareBridge.export-mp4(); } }
+                HorizontalLayout {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Text { text: "Speed"; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 0; }
+                    for f in [1, 2, 4]: EvenTool {
+                        text: f == 1 ? "1×" : f == 2 ? "½×" : "¼×";
+                        tip: f == 1 ? "Export at normal speed" : f == 2 ? "Export at half speed (slow motion)" : "Export at quarter speed (slow motion)";
+                        accent: Accent.inspect;
+                        active: CompareBridge.export-slow == f;
+                        clicked => { CompareBridge.export-slow = f; }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton { Tooltip { text: @markdown("Small 720p video for WhatsApp, Instagram or email (uses the In / Out range)"); } text: "For phones (MP4)…"; clicked => { CompareBridge.export-phone(); } }
+                EvenButton { Tooltip { text: @markdown("Short animated GIF (keep the In / Out range short). Needs the ffmpeg program"); } text: "GIF…"; clicked => { CompareBridge.export-gif(); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                ToolButton { tip: "Start video exports at the playhead"; text: "[ In"; accent: Accent.inspect; clicked => { CompareBridge.export-mark-in(); root.refocus(); } }
+                ToolButton { tip: "End video exports at the playhead"; text: "Out ]"; accent: Accent.inspect; clicked => { CompareBridge.export-mark-out(); root.refocus(); } }
+                if CompareBridge.export-range-set: ToolButton { tip: "Export the whole comparison again"; label: "Export the whole comparison"; text: "✕"; clicked => { CompareBridge.export-clear-range(); root.refocus(); } }
+                Text { text: CompareBridge.export-range-label; color: Theme.subtle; font-size: 11px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+            Button {
+                Tooltip { text: @markdown("Pick a folder and export the comparison **plus each layer on its own** as separate videos, one after another"); }
+                text: "Batch: comparison + each layer…";
+                clicked => { CompareBridge.export-batch(); }
+            }
+            if CompareBridge.export-slow > 1: Text {
+                text: "Slow-motion video keeps the sound, slowed to match at the same pitch.";
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

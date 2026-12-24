@@ -1,0 +1,135 @@
+// Tool-group building blocks: a highlightable tool button, buttons that share
+// a row equally, and a titled sidebar panel for one tool group.
+
+import { Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { FocusRing } from "keys.slint";
+
+// One tool (or toggle). `active` gives it the group's accent fill and border.
+export component ToolButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <color> accent: #4a8cff;
+    in property <string> shortcut;   // shown as a small key hint
+    in property <string> tip;        // hover description
+    // What a screen reader says: the text, or this for buttons with only an icon.
+    in property <string> label;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: label != "" ? label : text != "" ? text : tip;
+    accessible-description: tip;
+    accessible-enabled: enabled;
+    accessible-checkable: active;
+    accessible-checked: active;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    min-width: lay.preferred-width;
+    min-height: 28px;
+    horizontal-stretch: 0;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: active ? accent : touch.has-hover && enabled ? Theme.border : Theme.bg4b;
+    background: active ? accent.transparentize(0.72) : touch.has-hover && enabled ? Theme.bg3 : Theme.button;
+    opacity: enabled ? 1 : 0.4;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    lay := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+        if root.icon != "": Text {
+            text: root.icon;
+            color: root.active ? (Theme.light ? root.accent.darker(0.6) : root.accent) : Theme.subtle;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.active ? Theme.text-strong : Theme.subtle;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        if root.shortcut != "": Text {
+            text: root.shortcut;
+            color: Theme.caption;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+    }
+    // Active underline, readable even without colour vision.
+    if root.active: Rectangle {
+        x: 6px;
+        y: parent.height - 3px;
+        width: parent.width - 12px;
+        height: 2px;
+        background: root.accent;
+        border-radius: 1px;
+    }
+    FocusRing {
+        enabled: root.enabled;
+        pressed => { root.clicked(); }
+    }
+    // Last child, so it sits above the click area and sees the hover first
+    // (it passes every event on to the button underneath).
+    if root.tip != "": Tooltip { text: @markdown("\{root.tip}"); }
+}
+
+// A tool button that shares its row equally with its neighbours, whatever
+// their texts.
+export component EvenTool inherits ToolButton {
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+}
+
+// The same for standard buttons.
+export component EvenButton inherits Button {
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+}
+
+// A titled panel holding one tool group in a sidebar. The border lights up in
+// the group's accent while one of its tools is selected.
+export component ToolPanel inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <color> accent: #4a8cff;
+    in property <bool> active;
+
+    background: Theme.bg0b;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: active ? accent : Theme.bg3b;
+
+    VerticalLayout {
+        padding: 9px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle { width: 4px; background: root.accent; border-radius: 2px; }
+            VerticalLayout {
+                spacing: 1px;
+                Text { text: root.title; font-size: 13px; font-weight: 700; color: Theme.heading; }
+                if root.subtitle != "": Text { text: root.subtitle; font-size: 10px; color: Theme.dim; wrap: word-wrap; }
+            }
+        }
+        @children
+    }
+}
+
+
+// Small section caption inside a panel.
+export component PanelCaption inherits Text {
+    font-size: 11px;
+    color: Theme.muted;
+}

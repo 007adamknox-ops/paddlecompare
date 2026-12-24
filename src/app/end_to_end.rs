@@ -1,0 +1,982 @@
+//! The whole app without a screen: its real window and controller, driven the
+//! way a user would through one session, a crash and the next sessions.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use std::{env, fs};
+
+use i_slint_backend_testing::{AccessibleRole, ElementQuery};
+use slint::platform::WindowEvent;
+use slint::{ComponentHandle, Model};
+
+use super::Controller;
+use crate::engine::RenderEngine;
+use crate::export::{ExportEvent, ExportFrame, ExportJob, ExportKind};
+use crate::model::{HullKeyFrame, Project, Pt};
+use crate::{AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, SettingsBridge};
+
+const DIR: &str = "RVC_TEST_DIR";
+
+/// A test video with a tone; `false` if there is no ffmpeg program here.
+fn video(path: &Path, picture: &str, rate: u32, seconds: u32, tone: u32) -> bool {
+    Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("testsrc2=size={picture}:rate={rate}:duration={seconds}"),
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("sine=frequency={tone}:duration={seconds}"),
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(path)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A red and blue boat 120 px long with its paddler, that goes behind a rock
+/// wider than itself. The tracker loses it there.
+fn rock_video(path: &Path) -> bool {
+    Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+        .arg("color=c=0x6b7568:size=640x360:rate=25:duration=6")
+        .args(["-f", "lavfi", "-i"])
+        .arg("color=c=0xd02020:size=120x16:rate=25:duration=6")
+        .args(["-filter_complex", "[1]pad=120:56:0:40:0x6b7568,drawbox=x=60:y=40:w=60:h=16:color=0x2846dc:t=fill,drawbox=x=46:y=8:w=18:h=32:color=0xf0c828:t=fill[b];[0][b]overlay=x='40+60*t':y=132:eval=frame,drawbox=x=260:y=60:w=200:h=240:color=0x8a8076:t=fill"])
+        .args(["-c:v", "mpeg4", "-q:v", "3"])
+        .arg(path)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A stand-in for a program the app runs.
+fn program(path: &Path, script: &str) {
+    fs::write(path, format!("#!/bin/sh\n{script}\n")).expect("program");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("program");
+}
+
+/// Runs the ignored test `name` in a process of its own: Slint has one event
+/// loop per process, and the app's folders are chosen by environment
+/// variables. `prepare` fills the test's folder first.
+fn run_apart(name: &str, prepare: impl FnOnce(&Path) -> bool) {
+    let dir = env::temp_dir().join(format!("rvc-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).expect("dir");
+    if !prepare(&dir) {
+        return; // no ffmpeg program here
+    }
+    let path = env::join_paths(
+        std::iter::once(dir.join("bin"))
+            .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
+    )
+    .expect("path");
+    let run = Command::new(env::current_exe().expect("test program"))
+        .args([
+            &format!("app::end_to_end::{name}"),
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(DIR, &dir)
+        .env("PATH", path)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        // No graphics card can decode video with these.
+        .env("CUDA_VISIBLE_DEVICES", "")
+        .env("LIBVA_DRIVERS_PATH", dir.join("bin"))
+        .env("LIBVA_DRIVER_NAME", "none")
+        .output()
+        .expect("start");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success() && text.contains("SESSION COMPLETE"),
+        "{text}"
+    );
+    assert!(
+        !["vaapi", "cuda"]
+            .iter()
+            .any(|w| text.to_lowercase().contains(w)),
+        "FFmpeg complained about the graphics card: {text}"
+    );
+}
+
+/// The other half of [`run_apart`]: plays `script` inside the event loop.
+fn play<F: Future<Output = ()> + 'static>(script: impl FnOnce(PathBuf) -> F + 'static) {
+    let Some(dir) = env::var_os(DIR).map(PathBuf::from) else {
+        return;
+    };
+    // Never the user's own folders.
+    assert!(crate::dirs::data().is_some_and(|d| d.starts_with(&dir)));
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    crate::video::init_backend().expect("video");
+    slint::spawn_local(async move {
+        script(dir).await;
+        println!("SESSION COMPLETE");
+        let _ = slint::quit_event_loop();
+    })
+    .expect("event loop");
+    slint::run_event_loop_until_quit().expect("event loop");
+}
+
+/// The sound goes to a stand-in that writes it to files.
+#[test]
+fn the_app_from_import_to_reopening() {
+    run_apart("session", |dir| {
+        let event = dir.join("event");
+        fs::create_dir_all(&event).expect("dir");
+        program(
+            &dir.join("bin/pw-cat"),
+            &format!("exec cat > '{}'/sound-$$.raw", dir.display()),
+        );
+        video(&event.join("run1.mp4"), "320x180", 25, 4, 440)
+            && video(&event.join("run2.mp4"), "320x180", 50, 4, 660)
+    });
+}
+
+#[test]
+fn background_work_stays_with_its_clip_and_project() {
+    run_apart("jobs", |dir| {
+        let made = video(&dir.join("long.mp4"), "1280x720", 25, 12, 440)
+            && video(&dir.join("short.mp4"), "320x180", 25, 2, 440)
+            && rock_video(&dir.join("rock.mp4"));
+        // Stands in for a long VMAF measurement.
+        program(
+            &dir.join("bin/ffmpeg"),
+            &format!("echo $$ >> '{}'/measuring\nexec sleep 60", dir.display()),
+        );
+        made
+    });
+}
+
+#[test]
+fn closing_the_window_ends_the_app_with_the_viewer_open() {
+    run_apart("closing", |_| true);
+}
+
+struct App {
+    ui: AppWindow,
+    c: Rc<Controller>,
+}
+
+/// Starts the app the way `main` does.
+fn start() -> App {
+    let ui = AppWindow::new().expect("window");
+    let weak = ui.as_weak();
+    let engine = RenderEngine::spawn(super::proxy_options(super::default_proxy()), move |event| {
+        let weak = weak.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                super::apply_render_event(&ui, event);
+            }
+        });
+    })
+    .expect("engine");
+    let c = Controller::install(&ui, engine).expect("controller");
+    ui.show().expect("show");
+    App { ui, c }
+}
+
+async fn wait(ms: u64) {
+    let (tx, rx) = futures_channel::oneshot::channel();
+    slint::Timer::single_shot(Duration::from_millis(ms), move || {
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "waited too long: {what}"
+        );
+        wait(10).await;
+    }
+}
+
+impl App {
+    fn project(&self) -> Project {
+        self.c.state.borrow().project.clone()
+    }
+
+    fn status(&self) -> String {
+        self.ui.global::<AppBridge>().get_status().into()
+    }
+
+    /// Opens a workspace. Without a screen Slint does not notice the change
+    /// by itself, so the app is told.
+    fn show_tab(&self, tab: i32) {
+        self.ui.set_current_tab(tab);
+        self.ui.global::<AppBridge>().invoke_tab_changed(tab);
+    }
+
+    /// Cuts a clip from video `source`: in, sync and out frames.
+    fn cut(&self, source: i32, name: &str, [i, s, o]: [i32; 3]) {
+        let b = self.ui.global::<EditorBridge>();
+        b.invoke_select_source(source);
+        b.invoke_new_clip();
+        b.invoke_jump_to(i);
+        b.invoke_set_in();
+        b.invoke_jump_to(o);
+        b.invoke_set_out();
+        b.invoke_jump_to(s);
+        b.invoke_set_sync();
+        b.set_clip_name(name.into());
+        b.invoke_save_clip();
+    }
+
+    /// Buttons, fields, lists and sliders without a name for a screen reader.
+    fn unnamed_controls(&self) -> Vec<String> {
+        let roles = [
+            AccessibleRole::Button,
+            AccessibleRole::Checkbox,
+            AccessibleRole::Slider,
+            AccessibleRole::Tab,
+            AccessibleRole::ListItem,
+            AccessibleRole::TextInput,
+            AccessibleRole::Combobox,
+            AccessibleRole::Spinbox,
+        ];
+        // "✕" on its own says nothing either.
+        let nameless = |e: &i_slint_backend_testing::ElementHandle| {
+            !e.accessible_label()
+                .is_some_and(|l| l.chars().any(char::is_alphanumeric))
+        };
+        let mut found: Vec<String> = ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_predicate(move |e| {
+                e.accessible_role().is_some_and(|r| roles.contains(&r)) && nameless(e)
+            })
+            .find_all()
+            .iter()
+            .map(|e| {
+                let at = e.absolute_position();
+                format!(
+                    "{} {} “{}” at {:.0}, {:.0}",
+                    e.type_name().unwrap_or_default(),
+                    e.id().unwrap_or_default(),
+                    e.accessible_label().unwrap_or_default(),
+                    at.x,
+                    at.y
+                )
+            })
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    }
+}
+
+/// Clicks the button a screen reader calls `label`.
+fn press(app: &App, label: &str) {
+    let found: Vec<_> =
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, label).collect();
+    assert!(!found.is_empty(), "no control called {label}");
+    found[0].invoke_accessible_default_action();
+}
+
+#[test]
+#[ignore = "started by the_app_from_import_to_reopening"]
+fn session() {
+    play(|dir| async move { script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by background_work_stays_with_its_clip_and_project"]
+fn jobs() {
+    play(|dir| async move { jobs_script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by closing_the_window_ends_the_app_with_the_viewer_open"]
+fn closing() {
+    if env::var_os(DIR).is_none() {
+        return;
+    }
+    i_slint_backend_testing::init_integration_test_with_system_time();
+    slint::spawn_local(async {
+        let app = start();
+        app.ui.global::<AppBridge>().invoke_pop_out_viewer();
+        assert!(app.c.viewer.borrow().is_some());
+        app.ui.window().dispatch_event(WindowEvent::CloseRequested);
+        wait(3000).await;
+        eprintln!("still running with only the viewer");
+        std::process::exit(1);
+    })
+    .expect("event loop");
+    slint::run_event_loop_until_quit().expect("event loop");
+    println!("SESSION COMPLETE");
+}
+
+async fn jobs_script(dir: &Path) {
+    let (long, short) = (dir.join("long.mp4"), dir.join("short.mp4"));
+    let app = start();
+    let (e, k, a) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+        app.ui.global::<AppBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let import = async |path: &Path| {
+        let (n, paths) = (app.project().sources.len() + 1, vec![path.to_path_buf()]);
+        app.c.spawn(move |c| c.import_paths(paths));
+        until("import", || app.project().sources.len() == n).await;
+    };
+    import(&long).await;
+    app.cut(0, "First", [0, 5, 280]);
+    app.cut(0, "Second", [0, 5, 280]);
+    let row = |name: &str| {
+        app.project()
+            .clips
+            .iter()
+            .position(|c| c.name == name)
+            .expect("clip") as i32
+    };
+    let keys = |name: &str| {
+        app.project()
+            .clips
+            .iter()
+            .find(|c| c.name == name)
+            .expect("clip")
+            .hull_keys
+            .iter()
+            .map(|k| k.frame)
+            .collect::<Vec<_>>()
+    };
+    let mark = || {
+        e.invoke_select_clip(row("First"));
+        app.c.edit_draft(|ed| {
+            ed.draft.hull_keys = vec![HullKeyFrame::manual(
+                0,
+                Pt::new(0.45, 0.5),
+                Pt::new(0.3, 0.5),
+            )]
+        });
+        e.invoke_jump_to(0);
+    };
+
+    // Tracking goes on in its own clip while another one is looked at.
+    mark();
+    e.invoke_auto_track();
+    e.invoke_select_clip(row("Second"));
+    until("tracking", || !e.get_tracking()).await;
+    let alone = keys("First");
+    assert!(alone.len() > 1, "{alone:?}");
+    assert_eq!(
+        keys("Second"),
+        [0u64; 0],
+        "points landed in the clip being looked at"
+    );
+
+    // Stopped and started again at once, it runs to the same end.
+    mark();
+    e.invoke_auto_track();
+    wait(100).await;
+    e.invoke_stop_track();
+    mark();
+    e.invoke_auto_track();
+    wait(300).await;
+    until("tracking again", || !e.get_tracking()).await;
+    assert_eq!(keys("First"), alone, "{}", app.status());
+
+    // "Track all" ends when the user turns to something else: tracking a video
+    // with no saved clip afterwards stays there, and a clip being cut stays.
+    let first_key = vec![HullKeyFrame::manual(
+        0,
+        Pt::new(0.45, 0.5),
+        Pt::new(0.3, 0.5),
+    )];
+    let track_both = || {
+        for name in ["Second", "First"] {
+            e.invoke_select_clip(row(name));
+            app.c
+                .edit_draft(|ed| ed.draft.hull_keys = first_key.clone());
+        }
+        e.invoke_track_all();
+        assert!(e.get_tracking() && app.c.track_queue.borrow().len() == 1);
+    };
+    track_both();
+    e.invoke_select_source(0);
+    assert!(!e.get_tracking() && app.c.track_queue.borrow().is_empty());
+    app.c
+        .edit_draft(|ed| ed.draft.hull_keys = first_key.clone());
+    e.invoke_auto_track();
+    until("tracking alone", || !e.get_tracking()).await;
+    let cutting = || {
+        (
+            app.c.state.borrow().editor.editing,
+            app.c.state.borrow().editor.draft.hull_keys.len(),
+        )
+    };
+    assert!(cutting().0.is_none() && cutting().1 > 1, "{:?}", cutting());
+    track_both();
+    e.invoke_new_clip();
+    e.invoke_set_in();
+    until("the clip being tracked", || !e.get_tracking()).await;
+    assert!(
+        app.c.state.borrow().editor.has_unsaved_clip() && app.c.track_queue.borrow().is_empty()
+    );
+    assert!(app.status().contains("save the clip"), "{}", app.status());
+    e.invoke_select_clip(row("Second"));
+    app.c.edit_draft(|ed| ed.draft.hull_keys.clear());
+
+    // A track that loses the boat stops, its points are marked to check, and
+    // "Track all" leaves the clip alone until they are put right.
+    import(&dir.join("rock.mp4")).await;
+    app.cut(1, "Rock", [0, 0, 149]);
+    let on_boat = HullKeyFrame::manual(0, Pt::new(0.25, 0.5), Pt::new(0.0625, 0.5));
+    app.c.edit_draft(|ed| ed.draft.hull_keys = vec![on_boat]);
+    e.invoke_auto_track();
+    until("the rock", || !e.get_tracking()).await;
+    assert!(app.status().contains("lost the boat"), "{}", app.status());
+    let rock = || {
+        let p = app.project();
+        let clip = p.clips.iter().find(|c| c.name == "Rock").expect("clip");
+        clip.hull_keys.clone()
+    };
+    let lost = rock();
+    for k in lost.iter().filter(|k| !k.is_doubtful()) {
+        let bow = 160.0 + 2.4 * k.frame as f32;
+        assert!(
+            (k.bow.x * 640.0 - bow).abs() < 15.0,
+            "{k:?} is not at {bow}"
+        );
+    }
+    let wrong = lost.iter().filter(|k| k.is_poor()).count();
+    assert!(
+        wrong > 1 && lost.len() - wrong > 3,
+        "{wrong} of {}",
+        lost.len()
+    );
+    assert_eq!(e.get_doubtful_count(), wrong as i32);
+    e.invoke_select_clip(row("First"));
+    app.c.edit_draft(|ed| ed.draft.hull_keys.clear());
+    e.invoke_track_all();
+    assert!(
+        !e.get_tracking() && app.status().contains("Rock was left out"),
+        "{}",
+        app.status()
+    );
+    assert_eq!(rock(), lost);
+    // Nothing can be measured from a boat that is only a dot.
+    e.invoke_select_clip(row("Rock"));
+    let there = app.c.state.borrow().editor.frame;
+    app.c.edit_draft(|ed| {
+        ed.draft.hull_keys = vec![HullKeyFrame::manual(there, on_boat.bow, on_boat.bow)]
+    });
+    e.invoke_open_calib_wizard();
+    e.invoke_calib_from_boat();
+    assert!(app.status().contains("same spot"), "{}", app.status());
+    app.c.edit_draft(|ed| ed.draft.hull_keys.clear());
+    e.invoke_select_clip(row("Second"));
+
+    // The page follows the calibration, set and taken away.
+    mark();
+    assert!(e.get_calib_status().contains("Not calibrated"));
+    e.invoke_open_calib_wizard();
+    e.invoke_calib_from_boat();
+    assert!(
+        e.get_calib_status().contains("3.50 m"),
+        "{}",
+        e.get_calib_status()
+    );
+    e.invoke_clear_calibration();
+    assert!(e.get_calib_status().contains("Not calibrated"));
+
+    // Deleting the clip ends its tracking.
+    mark();
+    e.invoke_auto_track();
+    e.invoke_delete_clip(row("First"));
+    until("tracking a deleted clip", || {
+        !e.get_tracking() && a.get_jobs().row_count() == 0
+    })
+    .await;
+    assert_eq!(keys("Second"), [0u64; 0]);
+
+    // Closing the window during an export asks; the answer can be no.
+    app.cut(0, "Third", [0, 5, 280]);
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    let out = dir.join("export.png");
+    let spec = super::compare::build_compare_frame(&app.project(), 0, &app.c.compare_opts()).spec;
+    let slow_export = ExportJob {
+        kind: ExportKind::Png(out.clone()),
+        sources: app.project().source_paths(),
+        count: 1,
+        fps: crate::model::FrameRate::new(25, 1),
+        ghost_reach: 0,
+        slow: 1,
+        frame: Box::new(move |_| {
+            std::thread::sleep(Duration::from_millis(700));
+            ExportFrame {
+                spec: spec.clone(),
+                scene: crate::overlay::Scene::default(),
+            }
+        }),
+    };
+    let (told, events) = std::sync::mpsc::channel();
+    let sink = move |event| {
+        let _ = told.send(event);
+    };
+    *app.c.export.borrow_mut() = Some(crate::export::spawn(slow_export, sink).expect("export"));
+    app.c.state.borrow_mut().dirty = false;
+    app.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert_eq!(a.get_confirm_title(), "Stop the export?");
+    wait(20).await;
+    let esc = slint::SharedString::from(slint::platform::Key::Escape);
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc });
+    assert!(a.get_confirm_text().is_empty());
+    assert!(app.ui.window().is_visible() && app.c.exporting());
+    until("export", || !app.c.exporting()).await;
+    if let Some(ExportEvent::Failed(why)) = events.iter().last() {
+        panic!("{why}");
+    }
+    assert!(out.is_file());
+
+    // Work begun for one project never reaches the next, and the ffmpeg
+    // program measuring VMAF ends with its project, or with the app.
+    let measuring = || {
+        fs::read_to_string(dir.join("measuring"))
+            .unwrap_or_default()
+            .lines()
+            .map(|p| PathBuf::from("/proc").join(p))
+            .collect::<Vec<_>>()
+    };
+    k.invoke_run_vmaf();
+    until("VMAF", || measuring().len() == 1).await;
+    assert!(measuring()[0].exists());
+    e.invoke_select_source(0);
+    e.invoke_auto_split();
+    k.invoke_sync_by_sound();
+    let more = vec![long.clone()];
+    app.c.spawn(move |c| c.import_paths(more));
+    wait(1).await;
+    app.c.track_queue.borrow_mut().push(crate::model::ClipId(3));
+    app.c.replace_project(Project::new(), None);
+    assert!(!measuring()[0].exists(), "ffmpeg still runs");
+    until("import to stop", || a.get_jobs().row_count() == 0).await;
+    assert!(
+        app.project().sources.is_empty(),
+        "the import landed in the new project"
+    );
+    import(&short).await;
+    app.c.state.borrow_mut().dirty = false;
+    wait(1500).await;
+    assert!(
+        app.project().clips.is_empty(),
+        "old runs were added to the new project"
+    );
+    assert!(!app.c.state.borrow().dirty && app.c.track_queue.borrow().is_empty());
+    assert!(
+        !e.get_splitting()
+            && !k.get_sound_syncing()
+            && k.get_sound_report().is_empty()
+            && a.get_error().is_empty()
+    );
+
+    app.cut(0, "A", [0, 5, 40]);
+    app.cut(0, "B", [0, 5, 40]);
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    k.invoke_run_vmaf();
+    until("VMAF again", || measuring().len() == 2).await;
+    app.c.shutdown();
+    assert!(!measuring()[1].exists(), "ffmpeg outlives the app");
+    app.ui.hide().expect("hide");
+}
+
+async fn script(dir: &Path) {
+    let event = dir.join("event");
+    let saved = event.join("day.vcproj.json");
+
+    // ---- First session: import, cut, copy, play, save. GPU decoding is on,
+    // without a card that can do it.
+    crate::video::set_hardware_decoding(true);
+    let app = start();
+    let (e, k, a) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+        app.ui.global::<AppBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let videos = vec![event.join("run1.mp4"), event.join("run2.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    let first = app
+        .project()
+        .sources
+        .iter()
+        .position(|s| s.display_name.contains("run1"))
+        .expect("run1") as i32;
+    app.cut(1 - first, "Second", [20, 40, 160]);
+    app.cut(first, "First", [5, 15, 30]);
+    assert_eq!(app.project().clips.len(), 2);
+
+    // One note about the graphics card, and it stays away.
+    until("graphics card note", || a.get_notice() == super::gpu_note()).await;
+    assert!(a.get_hw_failed() && a.get_hw_decode());
+    a.invoke_dismiss_notice();
+
+    // Stroke at 0.2 s after sync; paddler. Both go to the other clip.
+    e.invoke_jump_to(20);
+    e.invoke_toggle_stroke();
+    e.set_paddler("Ann".into());
+    e.invoke_run_edited();
+    press(&app, "Copy to…");
+    assert!(e.get_copy_open());
+    assert_eq!(e.get_copy_targets().row_count(), 1);
+    assert!(
+        app.unnamed_controls().is_empty(),
+        "{:?}",
+        app.unnamed_controls()
+    );
+    e.set_copy_marks(true);
+    e.invoke_apply_copy();
+    assert!(e.get_copy_open(), "nothing is ticked yet");
+    press(&app, "All");
+    press(&app, "Copy");
+    assert!(!e.get_copy_open());
+    let second = app
+        .project()
+        .clips
+        .iter()
+        .find(|c| c.name == "Second")
+        .cloned()
+        .expect("clip");
+    assert_eq!(
+        (second.strokes.as_slice(), second.run.paddler_name.as_str()),
+        ([50].as_slice(), "Ann")
+    );
+
+    // Looped playback stays between In and Out, and comes round again.
+    e.set_loop_enabled(true);
+    e.invoke_jump_to(26);
+    e.invoke_toggle_play();
+    let (mut seen, mut rounds, mut last) = (Vec::new(), 0, 26);
+    let begin = Instant::now();
+    while begin.elapsed() < Duration::from_millis(2600) {
+        let f = app.c.state.borrow().editor.frame;
+        rounds += i32::from(f < last);
+        last = f;
+        seen.push(f);
+        wait(8).await;
+    }
+    assert!(seen.iter().all(|f| (5..=30).contains(f)), "{seen:?}");
+    assert!((2..=3).contains(&rounds), "{rounds} rounds");
+    e.invoke_toggle_play();
+    assert_eq!(app.c.state.borrow().editor.shuttle, 0);
+    assert!(heard(dir), "no sound reached the player");
+
+    // Overlay & Compare: two layers, a marked section, every page's controls.
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    until("comparison", || k.get_layers().row_count() == 2).await;
+    k.invoke_go_zero();
+    k.invoke_step(2);
+    k.invoke_loop_mark(true);
+    k.invoke_step(10);
+    k.invoke_loop_mark(false);
+    let section = app.c.loop_section().expect("section");
+    assert_eq!(section.1 - section.0, 10);
+    assert!(k.get_loop_start() >= 0.0 && k.get_loop_end() > k.get_loop_start());
+    k.invoke_toggle_play();
+    let mut rounds = 0;
+    let mut last = app.c.state.borrow().compare.master;
+    let begin = Instant::now();
+    while begin.elapsed() < Duration::from_millis(1500) {
+        let m = app.c.state.borrow().compare.master;
+        assert!(
+            (section.0..=section.1).contains(&m),
+            "{m} outside {section:?}"
+        );
+        rounds += i32::from(m < last);
+        last = m;
+        wait(8).await;
+    }
+    assert!(rounds >= 2, "{rounds} rounds");
+    k.invoke_toggle_play();
+    k.invoke_loop_clear();
+    k.set_loop_enabled(false);
+    k.invoke_loop_toggled();
+    assert!(app.c.loop_section().is_none());
+    // Without a loop playback stops at the end.
+    k.invoke_step(100_000);
+    k.invoke_step(-5);
+    k.invoke_toggle_play();
+    until("the end", || !k.get_playing()).await;
+
+    // Solid boats: each clip's river is learned, then the picture is built
+    // with it; the wipe pauses it and says so.
+    let solid = || {
+        let st = app.c.state.borrow();
+        let bundle = super::compare::build_compare_frame(&st.project, 0, &app.c.compare_opts());
+        bundle
+            .spec
+            .layers
+            .iter()
+            .filter(|l| l.boat.is_some())
+            .count()
+    };
+    k.set_solid_boats(true);
+    k.invoke_toggles_changed();
+    assert_eq!(
+        a.get_jobs().row_count(),
+        1,
+        "learning shows in the status bar"
+    );
+    until("both rivers", || {
+        solid() == 2 && a.get_jobs().row_count() == 0
+    })
+    .await;
+    k.set_wipe_enabled(true);
+    k.invoke_toggles_changed();
+    assert!(solid() == 0 && k.get_solid_note().contains("wipe"));
+    k.set_wipe_enabled(false);
+    k.invoke_toggles_changed();
+    assert!(solid() == 2 && k.get_solid_note().is_empty());
+
+    // A third layer takes an even share by itself; a chosen opacity stays
+    // until Even opacity is pressed. In pairs the boats stay solid.
+    let opacities = || {
+        app.project()
+            .comparison
+            .iter()
+            .map(|l| (l.opacity * 100.0).round() as i32)
+            .collect::<Vec<_>>()
+    };
+    k.invoke_add_layer(1);
+    assert_eq!(
+        (opacities(), k.get_opacity_even()),
+        (vec![100, 50, 33], true)
+    );
+    k.invoke_set_opacity(1, 0.8);
+    assert_eq!(
+        (opacities(), k.get_opacity_even()),
+        (vec![100, 80, 33], false)
+    );
+    wait(20).await;
+    press(&app, "Even opacity");
+    assert_eq!(
+        (opacities(), k.get_opacity_even()),
+        (vec![100, 50, 33], true)
+    );
+    k.set_layout(4);
+    k.invoke_toggles_changed();
+    assert_eq!(solid(), 3);
+    k.set_layout(0);
+    k.invoke_toggles_changed();
+    k.invoke_remove_layer(2);
+    assert_eq!(opacities(), [100, 50]);
+    let mut unnamed = Vec::new();
+    for tab in 0..3 {
+        app.show_tab(tab);
+        for page in 0..4 {
+            e.set_side_tab(page);
+            k.set_side_tab(page);
+            k.set_tool_group(page);
+            wait(20).await;
+            unnamed.extend(
+                app.unnamed_controls()
+                    .iter()
+                    .map(|c| format!("tab {tab}, page {page}: {c}")),
+            );
+        }
+    }
+    app.ui.global::<SettingsBridge>().set_open(true);
+    wait(20).await;
+    unnamed.extend(
+        app.unnamed_controls()
+            .iter()
+            .map(|c| format!("settings: {c}")),
+    );
+    assert!(unnamed.is_empty(), "{unnamed:#?}");
+    app.ui.global::<SettingsBridge>().set_open(false);
+    assert_eq!(
+        app.ui.global::<LeaderboardBridge>().get_rows().row_count(),
+        2
+    );
+
+    assert_eq!(a.get_notice(), "");
+    // Turned off, nothing is wrong; turned on, the card is tried again.
+    a.invoke_set_hw_decode(false);
+    assert!(!a.get_hw_failed() && !crate::video::hardware_failed());
+    a.invoke_set_hw_decode(true);
+    assert!(a.get_hw_failed());
+    assert_eq!(
+        (app.status().as_str(), a.get_notice().as_str()),
+        (super::gpu_note(), "")
+    );
+
+    // Undo and redo.
+    app.show_tab(0);
+    wait(1200).await;
+    e.set_paddler("Bea".into());
+    e.invoke_run_edited();
+    wait(1200).await;
+    a.invoke_undo();
+    let paddlers = |p: &Project| {
+        p.clips
+            .iter()
+            .map(|c| c.run.paddler_name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paddlers(&app.project()), ["Ann", "Ann"]);
+    a.invoke_redo();
+    assert!(paddlers(&app.project()).contains(&"Bea".to_owned()));
+    a.invoke_undo();
+
+    app.c.state.borrow_mut().path = Some(saved.clone());
+    assert!(
+        Rc::clone(&app.c).save_project(false).await,
+        "{}",
+        app.status()
+    );
+    assert!(!app.c.state.borrow().dirty);
+    let at_save = app.project();
+    assert_eq!(
+        paddlers(&Project::load(&saved).expect("saved file")),
+        ["Ann", "Ann"]
+    );
+
+    // An unsaved edit reaches the recovery file, then the app "crashes".
+    e.set_paddler("Cleo".into());
+    e.invoke_run_edited();
+    app.c.mark_dirty();
+    assert!(app.c.autosave());
+    let crashed = app.project();
+    app.ui.hide().expect("hide");
+    drop(app);
+
+    // ---- Second session: the banner waits while other work goes on.
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    assert!(a.get_recovery_available() && a.get_recovery_label().contains("day.vcproj.json"));
+    app.c.mark_dirty();
+    assert!(app.c.autosave());
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+    drop(app);
+
+    // ---- Third session: still offered; Restore brings the edit back.
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    assert!(a.get_recovery_available(), "ignored recovery was lost");
+    press(&app, "Restore");
+    until("restore", || !a.get_recovery_available()).await;
+    assert_eq!(paddlers(&app.project()), paddlers(&crashed));
+    assert!(app.c.state.borrow().dirty);
+    assert_eq!(app.c.state.borrow().path.as_deref(), Some(saved.as_path()));
+
+    // Opening the saved file over it asks first, then shows what was saved.
+    app.c
+        .unless_unsaved(super::unsaved::Pending::OpenPath(saved.clone()));
+    assert!(!a.get_unsaved_prompt().is_empty());
+    press(&app, "Don't save");
+    until("open", || paddlers(&app.project()) == ["Ann", "Ann"]).await;
+    let opened = app.project();
+    assert_eq!(opened.clips, at_save.clips);
+    assert_eq!(opened.comparison, at_save.comparison);
+    assert!(a.get_error().is_empty(), "{}", a.get_error());
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+    drop(app);
+
+    // ---- Fourth session: nothing to recover; the folder has been moved.
+    let moved = dir.join("moved");
+    fs::rename(&event, &moved).expect("move");
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    assert!(!a.get_recovery_available());
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    app.c.open_path(moved.join("day.vcproj.json"));
+    until("open after moving", || app.project().sources.len() == 2).await;
+    assert!(
+        app.project()
+            .sources
+            .iter()
+            .all(|s| s.file_path.starts_with(&moved) && s.file_path.is_file())
+    );
+    assert!(!a.get_notice_can_locate());
+
+    // One video that cannot be read, or is not there, does not keep the
+    // others from getting their preview.
+    let built = |v: &Path| crate::video::proxy_cache::lookup(v).is_some();
+    let videos = app.project().source_paths();
+    fs::rename(&videos[0], dir.join("away.mp4")).expect("move");
+    fs::write(&videos[0], "not a video").expect("write");
+    a.invoke_build_proxies();
+    until("previews", || a.get_jobs().row_count() == 0).await;
+    let name = app.project().sources[0].display_name.clone();
+    assert!(
+        built(&videos[1]) && a.get_error().contains(&name),
+        "{}",
+        a.get_error()
+    );
+    crate::video::proxy_cache::clear();
+    fs::remove_file(&videos[0]).expect("remove");
+    a.set_error("".into());
+    a.invoke_build_proxies();
+    until("previews again", || a.get_jobs().row_count() == 0).await;
+    assert!(
+        built(&videos[1]) && a.get_error().is_empty(),
+        "{}",
+        a.get_error()
+    );
+    a.invoke_build_proxies();
+    assert!(
+        app.status().contains("1 video not found"),
+        "{}",
+        app.status()
+    );
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
+/// Whether the stand-in player was given sound that is not silence.
+fn heard(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .expect("dir")
+        .flatten()
+        .filter(|f| f.file_name().to_string_lossy().starts_with("sound-"))
+        .filter_map(|f| fs::read(f.path()).ok())
+        .any(|b| {
+            b.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|s| f32::from_ne_bytes(*s).abs() > 0.01)
+        })
+}

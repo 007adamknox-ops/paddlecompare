@@ -1,0 +1,79 @@
+# PaddleCompare — User Guide
+
+PaddleCompare is a desktop app for Fedora Linux that puts several videos on top of, or next to, each other so you can compare them frame by frame. It was built for two jobs:
+
+- **Kayak slalom and wildwater coaching.** Cut runs out of long camera files, line them up at the start (or any gate), time the splits, add slalom penalties, track the boat, measure its speed and hull pitch, draw on the video and export the result.
+- **Video compression checks.** Lay two or more encodes of the same footage over each other and inspect them with a wipe, a loupe, difference/heatmap blending and PSNR / SSIM / VMAF scores.
+
+Every edit is **non-destructive**: your video files are never changed. A project is a small `.json` file that remembers where the videos are and what you marked in them.
+
+![The Clip Editor with gates, river features and a tracked boat](images/clip-editor.jpg)
+
+## How the app is laid out
+
+The window has one toolbar, three tabs and a status bar that shows background jobs. You normally work left to right:
+
+| Tab | What you do there |
+|---|---|
+| **Clip Editor** | Import videos, cut each run into a clip, mark sync points, gates, penalties and strokes, track the boat and calibrate distances. |
+| **Overlay & Compare** | Stack clips as layers, line them up, play them together, draw on them, inspect quality and export. |
+| **Leaderboard / Summary** | A sortable table of every run with split times, penalties, speeds and stroke rate, plus CSV export. |
+
+## Reference: every control, numbered
+
+Each page has a screenshot with numbered markers and a table saying what each number does.
+
+1. [Main window and toolbar](reference/main-window.md): toolbar and menus, status bar, banners, theatre mode, pop-out viewer
+2. [Clip Editor](reference/clip-editor.md): bins, video, timeline, and the Clip, Course, Boat and Zoom pages
+3. [Overlay & Compare](reference/overlay-compare.md): the Layers, Sync, Quality and Export pages, the tool row and graphs
+4. [Leaderboard / Summary](reference/leaderboard.md)
+5. [Settings](reference/settings.md)
+6. [Keyboard shortcuts](reference/keyboard-shortcuts.md)
+
+## Tutorials
+
+Step-by-step guides. Each one builds on the one before, but they can also be read on their own.
+
+1. [Getting started: import a video and cut your first clips](tutorials/01-getting-started.md)
+2. [Compare two runs](tutorials/02-compare-two-runs.md)
+3. [Split times, penalties and the leaderboard](tutorials/03-split-times-and-penalties.md)
+4. [Track the boat and measure speed and pitch](tutorials/04-track-boat-speed-pitch.md)
+5. [Coach with drawings, then export](tutorials/05-coaching-and-export.md)
+6. [Inspect video compression](tutorials/06-compression-inspection.md)
+
+## Quick start (5 minutes)
+
+1. **Import videos…** in the Clip Editor (or drag video files onto the window).
+2. Click a video in **Source Videos**, play to the start of a run and press **I**, then to the end and press **O**. Press **G** on the moment you want runs lined up on, for example the bow crossing the start line.
+3. Type a name and click **Save clip**. Repeat for each run.
+4. Open **Overlay & Compare**, pick a clip on the **Layers** page and click **Add**, then add a second one.
+5. Press **Space** to play. The runs are lined up at their sync point (`t = 0`).
+6. Press **Ctrl+S** or click **Save** on the toolbar to keep the project.
+
+## Where things are stored
+
+| What | Where |
+|---|---|
+| Your project | The `.json` file you save. It holds where the videos are, not copies of them. |
+| Settings | `~/.config/paddlecompare/settings.json` |
+| Recent projects list | `~/.config/paddlecompare/recent.json` |
+| Crash-recovery copy of unsaved work | `~/.local/share/paddlecompare/recovery.json` (`recovered-….json` while it waits for *Restore* or *Discard*). A second copy of the app running at the same time uses `recovery-2.json`, and so on. |
+| Saved camera setups | `~/.local/share/paddlecompare/setups/` |
+| Where you were in each project (tab, clip, frame) | `~/.local/share/paddlecompare/positions.json` |
+| Proxy (preview) files | `~/.cache/paddlecompare/proxies/` |
+
+Until December 2026 the app was called rust_video_comp. The first start under the new name renames its old folders, so settings, camera setups and unsaved work carry over.
+
+A project that sits beside its videos, or in a folder above them, can be moved or copied together with them, for example to a USB stick: it also remembers where the videos are relative to itself.
+
+If you move only the videos, opening the project shows a banner with **Locate…**. Find one moved file and the others in the same new folder are found for you.
+
+## Requirements
+
+- Fedora Linux 45 (other Linux desktops work if FFmpeg is installed).
+- The app is built with FFmpeg support by default. Exporting **GIF** and running **VMAF** also need the `ffmpeg` command-line program installed. Sound during playback needs `pw-cat` (package `pipewire-utils`, part of a normal Fedora desktop).
+- A graphics card that decodes video (NVIDIA with its driver, or one that supports VAAPI) is optional. Without one the app draws and decodes on the processor and starts with a 720p preview. Turn off **Preview ▾ → GPU decode** if videos fail to play.
+
+---
+
+*The screenshots were taken from the app itself, using test videos drawn for this guide. The numbered markers were added afterwards.*

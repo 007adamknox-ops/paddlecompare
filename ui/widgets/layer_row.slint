@@ -1,0 +1,200 @@
+// One entry in the comparison layer stack.
+
+import { Button, CheckBox, ComboBox, Slider } from "std-widgets.slint";
+import { LayerItem } from "../bridge.slint";
+import { FocusRing } from "keys.slint";
+import { ToolButton } from "tool_bar.slint";
+import { Theme } from "../theme.slint";
+
+export component LayerRow inherits Rectangle {
+    in property <LayerItem> layer;
+    in property <int> index;
+    in property <bool> is-base;     // top of the list (stack order)
+    in property <[string]> blend-modes;
+    in property <[color]> palette;
+    in property <int> count;        // layers in the stack (for drag limits)
+
+    callback visibility-changed(bool);
+    callback opacity-changed(float);
+    callback nudge(int);
+    callback blend-changed(int);
+    callback zoom-changed(bool);
+    callback move(int);
+    callback move-to(int);
+    callback color-picked(int);     // palette index, -1 = automatic
+    callback remove();
+
+    // Height of one card plus its gap, for turning a drag distance into rows.
+    // A constant: reading the card's own height here would loop through layout.
+    in property <length> row-pitch: 146px;
+    // Rows moved by the drag in progress (0 when not dragging).
+    property <int> drag-rows: grip.pressed ? max(-index, min(count - 1 - index, round((grip.mouse-y - grip.pressed-y) / row-pitch))) : 0;
+
+    background: grip.pressed ? Theme.row-pressed : Theme.row;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: grip.pressed ? #4dd2ff : layer.base ? #4a7dff : Theme.bg4b;
+
+    palette-popup := PopupWindow {
+        x: 0;
+        y: 26px;
+        width: 210px;
+        Rectangle {
+            background: Theme.bg2;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: 5px;
+            VerticalLayout {
+                padding: 6px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    for c[k] in palette: Rectangle {
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 7px;
+                        background: c;
+                        border-width: swatch.has-hover ? 2px : 0px;
+                        border-color: white;
+                        accessible-role: button;
+                        accessible-label: "Colour \{k + 1}";
+                        accessible-action-default => { root.color-picked(k); }
+                        swatch := TouchArea { clicked => { root.color-picked(k); } }
+                    }
+                }
+                Rectangle {
+                    height: 20px;
+                    accessible-role: button;
+                    accessible-label: "Automatic colour";
+                    accessible-action-default => { root.color-picked(-1); }
+                    border-radius: 4px;
+                    background: auto-touch.has-hover ? Theme.bg4 : transparent;
+                    Text { text: "Automatic colour"; color: Theme.subtle; font-size: 11px; }
+                    auto-touch := TouchArea { clicked => { root.color-picked(-1); } }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 14px;
+                Text {
+                    text: "⠿";
+                    color: grip.has-hover || grip.pressed ? Theme.text : Theme.faint;
+                    vertical-alignment: center;
+                }
+                grip := TouchArea {
+                    mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.drag-rows != 0 {
+                            root.move-to(root.index + root.drag-rows);
+                        }
+                    }
+                }
+                Tooltip { text: @markdown("Drag up or down to move this layer in the stack"); }
+            }
+            Rectangle {
+                width: 14px;
+                accessible-role: button;
+                accessible-label: "Colour of " + layer.name;
+                accessible-action-default => { palette-popup.show(); }
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: layer.color;
+                    border-width: dot.has-hover ? 2px : 0px;
+                    border-color: white;
+                }
+                dot := TouchArea { mouse-cursor: pointer; clicked => { palette-popup.show(); } }
+                FocusRing { pressed => { palette-popup.show(); } }
+                Tooltip { text: @markdown("Pick this layer's colour (track line, HUD text and graph)"); }
+            }
+            CheckBox {
+                Tooltip { text: @markdown("Show or hide this layer"); }
+                text: "";
+                accessible-label: "Show " + layer.name;
+                checked: layer.visible;
+                toggled => { root.visibility-changed(self.checked); }
+            }
+            Text {
+                text: root.drag-rows != 0 ? "→ move to position \{root.index + root.drag-rows + 1}" : (layer.base ? "▣ " : "") + layer.name;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if layer.can-zoom: ToolButton {
+                tip: layer.zoomed ? "Show the whole picture again" : "Zoom in and follow this paddler (zoom path from the Clip Editor)";
+                icon: "⌕";
+                text: "Zoom";
+                accent: #4dd2ff;
+                active: layer.zoomed;
+                clicked => { root.zoom-changed(!layer.zoomed); }
+            }
+            Button { Tooltip { text: @markdown("Move this layer up the stack"); } text: "▲"; enabled: index > 0; accessible-label: "Move layer up: " + layer.name; clicked => { root.move(-1); } }
+            Button { Tooltip { text: @markdown("Move this layer down the stack"); } text: "▼"; enabled: index < count - 1; accessible-label: "Move layer down: " + layer.name; clicked => { root.move(1); } }
+            Button { Tooltip { text: @markdown("Remove this layer from the comparison"); } text: "✕"; accessible-label: "Remove layer: " + layer.name; clicked => { root.remove(); } }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: "Opacity"; vertical-alignment: center; min-width: 52px; }
+            Slider {
+                Tooltip { text: @markdown("See-through amount. The lowest visible layer (▣) is the backdrop and always stays at 100 %"); }
+                accessible-label: "Opacity of " + layer.name;
+                minimum: 0;
+                maximum: 1;
+                enabled: !layer.base;
+                value: layer.base ? 1 : layer.opacity;
+                changed(v) => { root.opacity-changed(v); }
+            }
+            Text {
+                text: "\{round((layer.base ? 1 : layer.opacity) * 100)}%";
+                vertical-alignment: center;
+                min-width: 38px;
+                horizontal-alignment: right;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            Button { Tooltip { text: @markdown("Shift this layer one frame earlier"); } text: "−1"; accessible-label: "One frame earlier: " + layer.name; clicked => { root.nudge(-1); } }
+            Text {
+                text: "offset \{layer.offset >= 0 ? "+" : ""}\{layer.offset}";
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                min-width: 70px;
+            }
+            Button { Tooltip { text: @markdown("Shift this layer one frame later"); } text: "+1"; accessible-label: "One frame later: " + layer.name; clicked => { root.nudge(1); } }
+            ComboBox {
+                Tooltip { text: @markdown("How this layer mixes with the ones below: Normal, Difference or Heatmap"); }
+                accessible-label: "Blend of " + layer.name;
+                model: blend-modes;
+                current-index: layer.blend;
+                selected => { root.blend-changed(self.current-index); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: layer.frame-label;
+                color: Theme.dim;
+                font-size: 11px;
+                horizontal-stretch: 1;
+            }
+            if layer.paused: Rectangle {
+                background: #ffb000;
+                border-radius: 3px;
+                width: pause-text.preferred-width + 8px;
+                pause-text := Text { text: "PAUSE"; color: black; font-size: 10px; font-weight: 700; }
+            }
+        }
+    }
+}

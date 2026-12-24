@@ -1,0 +1,90 @@
+// Scrubbable timeline with mark/pause/gate ticks, an optional clip-range band
+// and an optional quality sparkline (1000 × 1000 viewbox path from Rust).
+
+import { TimelineTick } from "../bridge.slint";
+import { Theme } from "../theme.slint";
+
+export component TimelineBar inherits Rectangle {
+    in property <float> position;
+    in property <[TimelineTick]> ticks;
+    in property <float> range-start: -1;
+    in property <float> range-end: -1;
+    in property <string> sparkline;
+    in property <bool> enabled: true;
+    callback scrub(float);
+
+    accessible-role: slider;
+    accessible-label: "Position in the video, in percent";
+    accessible-value: "\{round(position * 1000) / 10}";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 1;
+    accessible-enabled: enabled;
+    accessible-action-increment => { if root.enabled { root.scrub(min(1, position + 0.01)); } }
+    accessible-action-decrement => { if root.enabled { root.scrub(max(0, position - 0.01)); } }
+    accessible-action-set-value(v) => { if root.enabled && v.is-float() { root.scrub(max(0, min(1, v.to-float() / 100))); } }
+
+    height: sparkline != "" ? 64px : 34px;
+    background: Theme.bg0;
+    border-radius: 4px;
+
+    if range-start >= 0 && range-end >= range-start: Rectangle {
+        x: range-start * root.width;
+        width: max(2px, (range-end - range-start) * root.width);
+        background: #2b4a8f80;
+    }
+
+    if sparkline != "": Path {
+        x: 0;
+        y: 2px;
+        width: root.width;
+        height: root.height - 18px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 1000;
+        viewbox-height: 1000;
+        fit: fill;
+        commands: sparkline;
+        stroke: #5fd38d;
+        stroke-width: 1.5px;
+    }
+
+    for t in ticks: Rectangle {
+        x: t.pos * root.width - self.width / 2;
+        y: t.kind == 3 || t.kind == 6 || t.kind == 10 ? 0 : root.height - self.height;
+        width: t.kind == 3 ? 4px : 2px;
+        height: t.kind == 3 ? root.height : t.kind == 6 ? root.height - 16px : t.kind == 10 ? 9px : 14px;
+        background: t.kind == 0 ? #50e678
+            : t.kind == 1 ? #ff5050
+            : t.kind == 2 ? #4ab8ff
+            : t.kind == 3 ? #ffb000c0
+            : t.kind == 4 ? #ffd400
+            : t.kind == 5 ? #ffffff90
+            : t.kind == 7 ? #50e678b0
+            : t.kind == 8 ? #ffb000
+            : t.kind == 9 ? #ff3b3b
+            : t.kind == 10 ? #4dd2ff
+            : #ff3b3b90;
+    }
+
+    // Playhead
+    Rectangle {
+        x: max(0, min(1, position)) * root.width - 1px;
+        width: 2px;
+        background: Theme.playhead;
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.scrub(max(0, min(1, self.mouse-x / self.width)));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.scrub(max(0, min(1, self.mouse-x / self.width)));
+            }
+        }
+    }
+}

@@ -1,0 +1,428 @@
+// Settings page: opened from the ⚙ button on the toolbar. Every change is
+// applied at once and saved for next time (SettingsBridge.changed).
+
+import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, ScrollView, Slider, SpinBox } from "std-widgets.slint";
+import { AppBridge, CompareBridge, EditorBridge, SettingsBridge } from "bridge.slint";
+import { Theme } from "theme.slint";
+
+// One setting: name and explanation on the left, its control on the right.
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text { text: label; color: Theme.text; wrap: word-wrap; }
+        if hint != "": Text { text: hint; color: Theme.dim2; font-size: 11px; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        width: 300px;
+        alignment: center;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            @children
+        }
+    }
+}
+
+// Slider with its value written beside it.
+component ValueSlider inherits HorizontalLayout {
+    in property <string> name;   // for screen readers: the row's label
+    in-out property <float> value;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <string> shown;
+    // Shown live while dragging; saved once the slider is let go.
+    callback edited();
+    spacing: 8px;
+    min-width: 280px;
+    Slider {
+        accessible-label: root.name;
+        horizontal-stretch: 1;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        value <=> root.value;
+        changed => { SettingsBridge.preview(); }
+        released => { root.edited(); }
+    }
+    Text { width: 56px; text: shown; color: Theme.text; horizontal-alignment: right; vertical-alignment: center; }
+}
+
+// One width for "On" and "Show", so the boxes line up under each other.
+component SettingsCheck inherits CheckBox {
+    width: 72px;
+    toggled => { SettingsBridge.changed(); }
+}
+
+component CompareCheck inherits CheckBox {
+    width: 72px;
+    toggled => { CompareBridge.toggles-changed(); }
+}
+
+export component SettingsPage inherits Rectangle {
+    background: Theme.page;
+
+    // Autosave choices: the combo box shows an index, the setting is minutes.
+    property <[int]> autosave-values: [0, 1, 2, 5, 10];
+    property <int> autosave <=> SettingsBridge.autosave-minutes;
+    function autosave-index() -> int {
+        if autosave <= 0 { return 0; }
+        if autosave <= 1 { return 1; }
+        if autosave <= 2 { return 2; }
+        if autosave <= 5 { return 3; }
+        return 4;
+    }
+    // The same for the space proxy files may take.
+    property <[int]> limit-values: [0, 5, 10, 20, 50, 100];
+    property <int> limit <=> SettingsBridge.proxy-limit-gb;
+    function limit-index() -> int {
+        if limit <= 0 { return 0; }
+        if limit <= 5 { return 1; }
+        if limit <= 10 { return 2; }
+        if limit <= 20 { return 3; }
+        if limit <= 50 { return 4; }
+        return 5;
+    }
+    changed limit => { limit-box.current-index = limit-index(); }
+    init => { SettingsBridge.measure-proxies(); }
+    changed autosave => { autosave-box.current-index = autosave-index(); }
+
+    VerticalLayout {
+        Rectangle {
+            height: 52px;
+            background: Theme.bg1b;
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 18px;
+                spacing: 8px;
+                Text { text: "⚙  Settings"; font-size: 18px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                Text {
+                    text: "Changes apply straight away and are kept for next time.";
+                    color: Theme.dim2;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    Tooltip { text: @markdown("Put every setting below back to how it started (video options stay as they are)"); }
+                    text: "Reset to defaults";
+                    clicked => { SettingsBridge.reset(); }
+                }
+                Button { text: "Done"; primary: true; clicked => { SettingsBridge.open = false; } }
+            }
+        }
+
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                padding: 16px;
+                VerticalLayout {
+                    max-width: 860px;
+                    min-width: 640px;
+                    spacing: 14px;
+                    alignment: start;
+
+                    GroupBox {
+                        title: "Appearance";
+                        VerticalLayout {
+                            spacing: 10px;
+                            Row {
+                                label: "Light theme";
+                                hint: "Light panels for bright rooms and projectors. Video, theatre mode and the pop-out viewer stay dark";
+                                SettingsCheck { accessible-label: "Light theme"; text: "On"; checked <=> SettingsBridge.light-theme; }
+                            }
+                            Row {
+                                label: "Pop-out viewer text and lines";
+                                hint: "Size of the HUD, labels and lines on the second screen / TV viewer";
+                                ValueSlider {
+                                    name: "Pop-out viewer text and lines";
+                                    minimum: 1; maximum: 3;
+                                    value <=> SettingsBridge.viewer-scale;
+                                    shown: "\{round(SettingsBridge.viewer-scale * 10) / 10}×";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Bow & stern points (Clip Editor)";
+                        VerticalLayout {
+                            spacing: 10px;
+                            Row {
+                                label: "Older points opacity";
+                                hint: "While placing points, how strongly points on other frames show (0 % hides them)";
+                                ValueSlider {
+                                    name: "Older points opacity";
+                                    minimum: 0; maximum: 1;
+                                    value <=> SettingsBridge.key-opacity;
+                                    shown: "\{round(SettingsBridge.key-opacity * 100)} %";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                            Row {
+                                label: "Point size";
+                                hint: "Size of the bow and stern squares";
+                                ValueSlider {
+                                    name: "Point size";
+                                    minimum: 0.5; maximum: 3;
+                                    value <=> SettingsBridge.key-size;
+                                    shown: "\{round(SettingsBridge.key-size * 10) / 10}×";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                            Row {
+                                label: "Clean view: only this frame's points";
+                                hint: "While placing points, hide the other frames' points and the track line completely";
+                                SettingsCheck { accessible-label: "Clean view: only this frame's points"; text: "On"; checked <=> SettingsBridge.clean-keys; }
+                            }
+                            Row {
+                                label: "Track line in the Clip Editor";
+                                hint: "The red line through the middle of the boat along the track";
+                                SettingsCheck { accessible-label: "Track line in the Clip Editor"; text: "Show"; checked <=> SettingsBridge.editor-track-line; }
+                            }
+                            Row {
+                                label: "Border for points off the picture";
+                                hint: "Room around the picture to place a bow or stern that has left it";
+                                ValueSlider {
+                                    name: "Border for points off the picture";
+                                    minimum: 0; maximum: 0.3;
+                                    value <=> SettingsBridge.key-border;
+                                    shown: "\{round(SettingsBridge.key-border * 100)} %";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                            Row {
+                                label: "Frames to step after the stern";
+                                hint: "Moves on this many frames after each bow & stern pair; also the spacing of auto-track points";
+                                SpinBox {
+                                    accessible-label: "Frames to step after the stern";
+                                    minimum: 0; maximum: 100;
+                                    value <=> EditorBridge.hull-step;
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Overlay & Compare display";
+                        VerticalLayout {
+                            spacing: 10px;
+                            Row {
+                                label: "Track line";
+                                hint: "The red (or layer-coloured) line each tracked boat has travelled";
+                                CompareCheck { accessible-label: "Track line"; text: "Show"; checked <=> CompareBridge.show-trails; }
+                            }
+                            Row {
+                                label: "Hull pitch meter";
+                                hint: "The bow-to-stern arrow and its angle";
+                                CompareCheck { accessible-label: "Hull pitch meter"; text: "Show"; checked <=> CompareBridge.show-hull; }
+                            }
+                            Row {
+                                label: "Sync & alignment markers";
+                                hint: "The purple sync lines and points. Hiding them keeps every run synced";
+                                CompareCheck { accessible-label: "Sync & alignment markers"; text: "Show"; checked <=> CompareBridge.show-markers; }
+                            }
+                            Row {
+                                label: "Split gates";
+                                hint: "The start, split and finish lines drawn in the Clip Editor";
+                                CompareCheck { accessible-label: "Split gates"; text: "Show"; checked <=> CompareBridge.show-gates; }
+                            }
+                            Row {
+                                label: "River features";
+                                hint: "Currents, eddies, wave trains and apexes";
+                                CompareCheck { accessible-label: "River features"; text: "Show"; checked <=> CompareBridge.show-water; }
+                            }
+                            Row {
+                                label: "Split-time HUD";
+                                hint: "The clock and split times in the corner of the video";
+                                CompareCheck { accessible-label: "Split-time HUD"; text: "Show"; checked <=> CompareBridge.show-hud; }
+                            }
+                            Row {
+                                label: "Copy drawings to every clip";
+                                hint: "In side by side, top/bottom, grid and pairs, a drawing in one tile shows in all of them";
+                                CompareCheck { accessible-label: "Copy drawings to every clip"; text: "On"; checked <=> CompareBridge.mirror-drawings; }
+                            }
+                            Row {
+                                label: "Line thickness";
+                                hint: "All overlay lines, on screen and in exports";
+                                ValueSlider {
+                                    name: "Line thickness";
+                                    minimum: 0.5; maximum: 3;
+                                    value <=> SettingsBridge.line-scale;
+                                    shown: "\{round(SettingsBridge.line-scale * 10) / 10}×";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                            Row {
+                                label: "Opacity of newly added layers";
+                                hint: "The bottom layer is always shown at 100 %. At 50 % a third or later layer gets an even share by itself";
+                                ValueSlider {
+                                    name: "Opacity of newly added layers";
+                                    minimum: 0.05; maximum: 1;
+                                    value <=> SettingsBridge.layer-opacity;
+                                    shown: "\{round(SettingsBridge.layer-opacity * 100)} %";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Zoom follow (starting values for new zoom paths)";
+                        VerticalLayout {
+                            spacing: 10px;
+                            Row {
+                                label: "Boat fills";
+                                hint: "Share of the view the boat spans in \"keep boat size\" mode";
+                                ValueSlider {
+                                    name: "Boat fills";
+                                    minimum: 0.15; maximum: 0.9;
+                                    value <=> SettingsBridge.zoom-fill;
+                                    shown: "\{round(SettingsBridge.zoom-fill * 100)} %";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                            Row {
+                                label: "Smoothing";
+                                hint: "Seconds of the track averaged so the zoom glides";
+                                ValueSlider {
+                                    name: "Smoothing";
+                                    minimum: 0; maximum: 2;
+                                    value <=> SettingsBridge.zoom-smoothing;
+                                    shown: "\{round(SettingsBridge.zoom-smoothing * 10) / 10} s";
+                                    edited => { SettingsBridge.changed(); }
+                                }
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Video";
+                        VerticalLayout {
+                            spacing: 10px;
+                            Row {
+                                label: "Preview quality";
+                                hint: "Smaller plays smoother; exports always use full quality";
+                                ComboBox {
+                                    accessible-label: "Preview quality";
+                                    horizontal-stretch: 1;
+                                    model: AppBridge.proxy-options;
+                                    current-index <=> AppBridge.proxy-index;
+                                    selected => { AppBridge.set-proxy(self.current-index); }
+                                }
+                            }
+                            Row {
+                                label: "GPU decoding";
+                                hint: AppBridge.hw-decode && AppBridge.hw-failed
+                                    ? "Now: the processor, because this graphics card can't decode video. NVIDIA cards need the xorg-x11-drv-nvidia-cuda-libs package; turn this off and on again after installing it"
+                                    : "Decode on the graphics card when it supports the video";
+                                CheckBox {
+                                    accessible-label: "GPU decoding";
+                                    width: 72px;
+                                    text: "On";
+                                    checked <=> AppBridge.hw-decode;
+                                    toggled => { AppBridge.set-hw-decode(self.checked); }
+                                }
+                            }
+                            Row {
+                                label: "Draw the window with";
+                                hint: SettingsBridge.drawing-on-cpu
+                                    ? "Now: the processor. Automatic uses it when there is no graphics card. Changes apply the next time the app starts"
+                                    : "Now: the graphics card. Automatic uses the processor when there is no card. Changes apply the next time the app starts";
+                                ComboBox {
+                                    accessible-label: "Draw the window with";
+                                    horizontal-stretch: 1;
+                                    model: ["Automatic", "Graphics card", "Processor (no GPU needed)"];
+                                    current-index <=> SettingsBridge.renderer;
+                                    selected => { SettingsBridge.changed(); }
+                                }
+                            }
+                            Row {
+                                label: "Build proxies after importing";
+                                hint: "Make the small preview files in the background as soon as videos are imported, for smooth scrubbing";
+                                SettingsCheck { accessible-label: "Build proxies after importing"; text: "On"; checked <=> SettingsBridge.auto-proxies; }
+                            }
+                            Row {
+                                label: "Space for proxy files";
+                                hint: "In use now: " + SettingsBridge.proxy-usage + ". Over the limit, the ones unused for longest are deleted; the open project's always stay";
+                                limit-box := ComboBox {
+                                    accessible-label: "Space for proxy files";
+                                    horizontal-stretch: 1;
+                                    model: ["No limit", "5 GB", "10 GB", "20 GB", "50 GB", "100 GB"];
+                                    current-index: root.limit-index();
+                                    selected => {
+                                        SettingsBridge.proxy-limit-gb = root.limit-values[self.current-index];
+                                        SettingsBridge.proxy-limit-changed();
+                                    }
+                                }
+                                Button {
+                                    Tooltip { text: @markdown("Delete all proxy files now. Your videos are not touched"); }
+                                    text: "Clear";
+                                    clicked => { SettingsBridge.clear-proxies(); }
+                                }
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "General";
+                        VerticalLayout {
+                            spacing: 10px;
+                            Row {
+                                label: "Crash-recovery save";
+                                hint: "How often unsaved work is kept safe in case the app closes unexpectedly";
+                                autosave-box := ComboBox {
+                                    accessible-label: "Crash-recovery save";
+                                    horizontal-stretch: 1;
+                                    model: ["Off", "Every minute", "Every 2 minutes", "Every 5 minutes", "Every 10 minutes"];
+                                    current-index: autosave-index();
+                                    selected => {
+                                        SettingsBridge.autosave-minutes = autosave-values[self.current-index];
+                                        SettingsBridge.changed();
+                                    }
+                                }
+                            }
+                            Row {
+                                label: "Recent projects";
+                                hint: "The list under File ▾ → Open recent";
+                                Button {
+                                    text: "Clear list";
+                                    enabled: AppBridge.recent-projects.length > 0;
+                                    clicked => { SettingsBridge.clear-recent(); }
+                                }
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "About";
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Image {
+                                width: 72px;
+                                height: 72px;
+                                source: @image-url("../packaging/paddlecompare.svg");
+                                accessible-label: "PaddleCompare logo";
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: "PaddleCompare"; color: Theme.text; font-size: 18px; font-weight: 600; }
+                                Text { text: "Version " + SettingsBridge.version; color: Theme.dim2; }
+                                Text { text: "By " + SettingsBridge.author; color: Theme.dim2; }
+                                Text { text: "Kayak run comparison and video compression inspection"; color: Theme.dim2; wrap: word-wrap; }
+                            }
+                            // Slint's royalty-free licence asks for this in an About screen.
+                            AboutSlint { }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

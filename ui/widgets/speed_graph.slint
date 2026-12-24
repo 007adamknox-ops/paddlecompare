@@ -1,0 +1,85 @@
+// Synchronised per-layer velocity curves with a playhead cursor.
+
+import { GraphSeries } from "../bridge.slint";
+import { Theme } from "../theme.slint";
+
+export component SpeedGraph inherits Rectangle {
+    in property <[GraphSeries]> series;
+    in property <float> playhead;
+    in property <string> max-label;
+    in property <string> min-label: "0";
+    in property <float> zero: 1;   // normalised y of the zero line
+    in property <string> note;
+    in property <bool> show-playhead: true;
+    // Labels spread evenly along the bottom (e.g. gate names); none by default.
+    in property <[string]> x-labels;
+
+    // The curves' area: the labels get a line of their own under it.
+    property <length> plot-height: root.height - (x-labels.length > 0 ? 18px : 0px);
+
+    background: Theme.graph;
+    border-radius: 4px;
+    clip: true;
+
+    // Grid
+    for i in 3: Rectangle {
+        y: (i + 1) * plot-height / 4;
+        height: 1px;
+        background: Theme.playhead.with-alpha(0.08);
+    }
+
+    for s in series: Path {
+        x: 0;
+        y: 6px;
+        width: root.width;
+        height: plot-height - 12px;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 1000;
+        viewbox-height: 1000;
+        fit: fill;
+        commands: s.commands;
+        stroke: s.color;
+        stroke-width: 2px;
+        stroke-line-join: round;
+    }
+
+    for l[i] in x-labels: Text {
+        x: max(6px, min(root.width - self.width - 6px, (x-labels.length < 2 ? 0.5 : i / (x-labels.length - 1)) * root.width - self.width / 2));
+        y: root.height - self.height - 2px;
+        text: l;
+        color: Theme.muted;
+        font-size: 11px;
+    }
+
+    if show-playhead: Rectangle {
+        x: max(0, min(1, playhead)) * root.width;
+        width: 1px;
+        background: Theme.playhead.with-alpha(0.75);
+    }
+
+    max-text := Text { x: 6px; y: 4px; text: max-label; color: Theme.muted; font-size: 11px; }
+    if zero < 0.99: Rectangle {
+        y: 6px + zero * (plot-height - 12px);
+        height: 1px;
+        background: Theme.playhead.with-alpha(0.4);
+    }
+    Text { x: 6px; y: plot-height - self.height - 8px; text: min-label; color: Theme.muted; font-size: 11px; }
+
+    HorizontalLayout {
+        x: max(60px, max-text.x + max-text.width + 14px);
+        y: 4px;
+        height: 16px;
+        spacing: 12px;
+        alignment: start;
+        for s in series: Text { text: "● " + s.label; color: s.color; font-size: 11px; }
+    }
+
+    if series.length == 0: Text {
+        text: note;
+        color: #777;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

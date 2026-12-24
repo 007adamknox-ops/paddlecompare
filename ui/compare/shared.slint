@@ -1,0 +1,22 @@
+// Pieces the comparison pages and tool row share.
+
+import { CheckBox } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+
+export global Accent {
+    out property <color> tele: #ffde3a;
+    out property <color> inspect: #4dd2ff;
+    out property <color> view: #7be08a;
+}
+
+export component Toggle inherits CheckBox {
+    toggled => { CompareBridge.toggles-changed(); }
+}
+
+// One page of the side panel.
+export component ComparePage inherits VerticalLayout {
+    // Gives keyboard focus back to the comparison after a click.
+    callback refocus();
+    alignment: start;
+    spacing: 8px;
+}

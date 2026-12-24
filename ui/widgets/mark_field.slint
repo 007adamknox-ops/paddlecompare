@@ -1,0 +1,50 @@
+// Read-only display of an In / Out / Sync mark with set and jump buttons.
+// The widths are fixed so the buttons of rows under each other line up.
+
+import { Button } from "std-widgets.slint";
+
+export component MarkField inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> value: -1;
+    in property <string> shortcut;
+    in property <string> tip;
+    in property <bool> clearable;
+    callback set();
+    callback jump(int);
+    callback clear();
+
+    spacing: 6px;
+    Text { text: label; vertical-alignment: center; width: 48px; }
+    Text {
+        text: value < 0 ? "—" : "\{value}";
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        font-family: "monospace";
+        accessible-role: text;
+        accessible-label: root.label + ": " + (value < 0 ? "not set" : "frame \{value}");
+    }
+    Button {
+        width: 76px;
+        Tooltip { text: @markdown("\{root.tip}"); }
+        text: shortcut == "" ? "Set" : "Set [\{shortcut}]";
+        accessible-label: "Set " + root.label + " to this frame";
+        clicked => { root.set(); }
+    }
+    Button {
+        // Takes the place of the ✕ on rows without one.
+        width: root.clearable ? 44px : 88px;
+        Tooltip { text: @markdown("Jump the playhead to this frame"); }
+        text: "Go";
+        enabled: value >= 0;
+        accessible-label: "Go to " + root.label;
+        clicked => { root.jump(value); }
+    }
+    if clearable: Button {
+        width: 38px;
+        Tooltip { text: @markdown("Remove this sync point"); }
+        text: "✕";
+        enabled: value >= 0;
+        accessible-label: "Remove " + root.label;
+        clicked => { root.clear(); }
+    }
+}

@@ -1,0 +1,51 @@
+// Clip Editor right-hand panel: one page each for the clip, the course, the
+// boat and the zoom. Picking a tool by its number key opens its page.
+
+import { ScrollView } from "std-widgets.slint";
+import { EditorBridge, EditorTool } from "../bridge.slint";
+import { TabStrip } from "../widgets/tab_strip.slint";
+import { ClipTab } from "clip_tab.slint";
+import { CourseTab } from "course_tab.slint";
+import { BoatTab } from "boat_tab.slint";
+import { ZoomTab } from "zoom_tab.slint";
+
+export component EditorSidePanel inherits VerticalLayout {
+    in property <EditorTool> tool;
+    // Gives keyboard focus back to the editor after a click.
+    callback refocus();
+
+    width: 350px;
+    spacing: 8px;
+
+    changed tool => {
+        if tool == EditorTool.point || tool == EditorTool.line || tool == EditorTool.split-gate
+            || tool == EditorTool.water-feature || tool == EditorTool.stabilization-roi { EditorBridge.side-tab = 1; }
+        else if tool != EditorTool.none { EditorBridge.side-tab = 2; }
+    }
+
+    TabStrip {
+        even: true;
+        tabs: ["Clip", "Course", "Boat", "Zoom"];
+        tips: [
+            "In, out and sync marks, pauses, strokes and run details",
+            "Gates, alignment points, river features, steady camera and saved camera setups",
+            "Bow and stern tracking, speed calibration and the waterline",
+            "Close-up that follows the boat",
+        ];
+        marks: [false, false, false, EditorBridge.zoom-enabled];
+        current: EditorBridge.side-tab;
+        selected(i) => { EditorBridge.side-tab = i; root.refocus(); }
+    }
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            padding-right: 10px;
+            if EditorBridge.side-tab == 0: ClipTab { tool: root.tool; refocus => { root.refocus(); } }
+            if EditorBridge.side-tab == 1: CourseTab { tool: root.tool; refocus => { root.refocus(); } }
+            if EditorBridge.side-tab == 2: BoatTab { tool: root.tool; refocus => { root.refocus(); } }
+            if EditorBridge.side-tab == 3: ZoomTab { tool: root.tool; refocus => { root.refocus(); } }
+        }
+    }
+}

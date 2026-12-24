@@ -1,0 +1,219 @@
+# Overlay & Compare
+
+[← Back to the guide](../README.md)
+
+This tab plays several clips together as **layers**. By default they are stacked on top of each other with see-through opacity, lined up so every clip's sync point happens at the same moment (`t = 0`). You can also show them side by side, in rows, in a grid or in pairs.
+
+## The whole page
+
+![Overlay & Compare with numbered areas](../images/overlay-compare.jpg)
+
+| # | Area | What it does |
+|---|---|---|
+| 1 | **Draw · Layout · Inspect · Show** | The tool row. Pick a group on the left and its tools appear beside it. A dot marks a group with something switched on. Pressing a drawing key opens **Draw** by itself. See [The tool row](#the-tool-row). |
+| 2 | **Layers · Sync · Quality · Export** | The pages of the left-hand panel. Detailed below. |
+| 3 | **Layers** | The clips being compared, top of the list = base (backdrop). Detailed below. |
+| 4 | **Groups** | Save sets of clips (for example *K1 Men*, *Morning session*) and load them as layers in one click. Detailed below. |
+| 5 | **Comparison video** | The combined picture. Draw on it with a drawing tool. Wheel to zoom, right-drag to pan, double-click to fit. |
+| 6 | **Split-time HUD** | A live race clock (overlay layout). First line: `t` relative to sync. Then one line per layer, in its colour: time since the start gate (or *ready* before it), the last split (**S1 11.03**) and, for other layers, the difference to layer 1 in brackets, the live **gap** to layer 1 in seconds and metres, stroke rate (**150/min**) and **PAUSE +1.7s** while a simulated pause holds. |
+| 7 | **Track lines and pitch meters** | Each tracked boat's path in its layer colour, its bow-to-stern arrow and the hull pitch angle. |
+| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
+| 9 | **Transport** | **◀◀ J** backwards, **◀ −1** frame back, **▶ Play** / **⏸ Pause** (`Space`), **+1 ▶** frame forward, **t = 0** jump to the sync point. **Loop ▾** plays the comparison, or one section of it, over and over, see [below](#looping-a-section). **🔊** turns the sound of layer 1 on or off. |
+| 10 | **Playback speed** | 0.1×, 0.25×, 0.5× or 1.0×. Slow playback slows the sound too, at the same pitch. |
+| 11 | **Graph ▾** | Hides or shows the graph, to give the video more room. |
+| 12 | **Timecode** | Time relative to sync and the comparison frame number. |
+| 13 | **Graph** | Plots every layer in its colour, with a line at the playhead. |
+| 14 | **Graph mode** | **Speed** (boat speed from the track and calibration, or GoPro GPS; choose **m/s** or **km/h**), **Gap** (how far each layer is ahead of or behind layer 1, in seconds) or **Stroke rate** (strokes per minute from the strokes marked in the Clip Editor). |
+
+### Looping a section
+
+**Loop ▾** beside the playback speed has these choices. The section shows as a blue band on the timeline.
+
+| Choice | What it does |
+|---|---|
+| **Loop playback** (`B`) | Switches looping on or off. |
+| **Section starts here** (`[`) · **Section ends here** (`]`) | Loop only the part between two places of the playhead. |
+| **Section between the gates around here** | Loop from the last gate layer 1 crossed to the next one: handy for studying a single gate. |
+| **Whole comparison** | Forget the section. |
+
+The section is only for playback. Exports have their own range on the [Export page](#export-page).
+
+## Left-hand panel
+
+### Layers page
+
+![Layers page with numbered controls](../images/panel-layers.png)
+
+| # | Control | What it does |
+|---|---|---|
+| 1 | Clip picker · **Add** | Choose a clip and click **Add** to stack it as a new layer. With a group selected, **Ungroup** takes the chosen clip out of the group. |
+| S | **Solid boats** · **Sensitivity** | Shows every boat at full strength and blends only the river. Appears with two or more layers. See [Solid boats](#solid-boats). |
+| E | **Even opacity** | Gives every visible layer the same share of the picture: 100 %, 50 %, 33 %, 25 %… A new stack keeps itself even as you add, hide, move or remove layers. Once you set an opacity yourself, yours is kept; press the button to go back to even. |
+| 2 | Layer header | **⠿** drag up or down to move the layer in the stack. **●** pick the layer's colour (used for its track line, HUD text and graph line; *Automatic colour* resets it). **☑** show or hide the layer. **▣** marks the base layer. **⌕ Zoom** (only for clips with a zoom path) shows that paddler zoomed in. **▲ ▼** move the layer. **✕** removes it from the comparison. |
+| 3 | **Opacity** | How see-through the layer is. The lowest visible layer (▣) is the backdrop and stays at 100 %. New layers start at the opacity set in Settings (50 % by default); from the third layer on an even stack stays even by itself. |
+| 4 | **−1 · offset · +1** · blend mode | Nudge the layer one frame earlier or later than its sync point (fine alignment). Blend mode: **Normal**, **Difference** (shows only what changed between this layer and the ones below) or **Heatmap** (difference shown as heat colours). |
+| 5 | Frame label · **PAUSE** | The source frame shown now. **PAUSE** lights while a simulated 2 s pause holds this layer. |
+| 6 | Group list · **Load** · **✕** | Pick a group to list only its clips in the layer picker above (*All clips* lists everything). **Load** replaces the current layers with the group's clips. **✕** deletes the group (its clips are kept). When a group is selected an extra row lets you **Add** other clips to it. A clip can be in any number of groups. |
+| 7 | Group name · **New** · **Rename** | Type a name, then **New** makes a group from the clips currently in the layers. **Rename** renames the selected group. |
+
+#### Solid boats
+
+The more runs you stack, the fainter each boat gets. Tick **Solid boats** and every boat is shown at full strength, with only the river blended. Nothing has to be drawn, tracked or marked.
+
+![Three runs blended (top) and with solid boats (bottom)](../images/solid-boats.jpg)
+
+*The same moment of three runs: blended as usual (top) and with **Solid boats** (bottom).*
+
+- The first time, the app looks through each clip to learn what the river looks like without a boat. The status bar shows **Solid boats: learning the river**; each boat turns solid as soon as its clip is done. **Cancel** there switches Solid boats off.
+- **Sensitivity**: move it right if parts of a boat are missing, left if patches of water show up as solid.
+- Where two boats cover each other they still blend, so you can see both.
+- **Opacity** still sets how the river is mixed.
+- Still pictures, videos, GIFs and the PDF report show the boats solid too.
+
+It works best when:
+
+- the camera stood still, and the runs were filmed from the same spot;
+- the boat keeps moving. One that waits in the same place for half of the clip or more is taken for part of the river;
+- the clip shows the river before or after the boat has passed.
+
+It is for the **Overlay** layout with the wipe off, or the **Pairs** layout, and every layer on **Normal** blending. If something is in the way, a yellow line under the switch says what to change. Solid boats is off again when you next start the app.
+
+### Sync page
+
+![Sync page with numbered controls](../images/panel-sync.png)
+
+A dot on the page name means the 2 s pauses or gate-lock are on.
+
+| # | Control | What it does |
+|---|---|---|
+| 8 | **Align on Sync 1 / 2 / 3** | Which sync point is `t = 0`. Sync 2 and 3 are only available when every layer has one (set in the Clip Editor). Aligning on a mid-course gate shows how runs compare from that point on. |
+| 9 | **♪ Sync by sound** | For cameras at different spots: lines every layer up with layer 1 on a sound both recorded (start beep, clap, whistle) and sets each layer's frame offset. A report appears with an **Undo** button. |
+| 10 | **Slalom 2 s pauses** | Applies the simulated pauses marked in the Clip Editor. Untick to play the runs straight through. |
+| 11 | **Gate-lock** | Re-syncs every layer at each split gate, so each section of the course starts level. Shows section-by-section differences instead of the gap building up. |
+
+### Quality page (PSNR / SSIM / VMAF)
+
+![Quality page with numbered controls](../images/panel-quality.png)
+
+| # | Control | What it does |
+|---|---|---|
+| 12 | **A** · **B** | The two layers to compare. A is the reference (the original), B is the encode. |
+| 13 | **Compute** · sparkline choice | **Compute** measures PSNR and SSIM for every frame in the background (needs two layers). If B has another resolution it is resized to A's with the same bicubic method VMAF uses. The sparkline on the timeline shows **PSNR**, **SSIM** or **VMAF**. |
+| 14 | **Run VMAF** · **Next worst frame ▶** | **Run VMAF** scores the encode the way streaming services do; it is slow and needs the `ffmpeg` program. **Next worst frame** jumps through the 10 worst frames for the metric the sparkline shows. |
+
+After a scan, frame-size strips appear for A and B (red I frames, blue P frames, green B frames), with the bitrate, the keyframe interval and the type and size of the frames under the playhead. See [tutorial 6](../tutorials/06-compression-inspection.md).
+
+### Export page
+
+![Export page with numbered controls](../images/panel-export.png)
+
+| # | Control | What it does |
+|---|---|---|
+| 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a one-page PDF report with stills, split times and speed graphs. |
+| 16 | **Video (MP4)…** · speed **1× ½× ¼×** | Export the comparison as an H.264 video with sound. ½× and ¼× make slow-motion video; the sound is slowed to match at the same pitch. |
+| 17 | **For phones (MP4)…** · **GIF…** | A small 720p video for WhatsApp, Instagram or email, or a short animated GIF (needs the `ffmpeg` program; keep the range short). Both use the In / Out range. |
+| 18 | **[ In** · **Out ]** · **✕** | Limit video exports to part of the comparison: move the playhead and click **[ In**, then **Out ]**. The label shows the range (*Whole comparison* when none is set). **✕** clears it. |
+| 19 | **Batch: comparison + each layer…** | Pick a folder; the comparison and each layer on its own are exported as separate videos, one after another. |
+
+Exports run in the background, with progress and **Cancel** in the status bar at the bottom of the window. They always use full-resolution video, whatever the preview quality.
+
+## The tool row
+
+### Draw
+
+![Draw tools](../images/strip-draw.png)
+
+| # | Tool | Key | How to use it |
+|---|---|---|---|
+| 1 | **Line** | `Q` | Drag a straight line. |
+| 2 | **Point** | `W` | Click to drop a dot. |
+| 3 | **Arrow** | `E` | Drag from tail to head. |
+| 4 | **Pen** | `R` | Draw freehand. |
+| 5 | **Circle** | `T` | Drag from the centre to the edge. |
+| 6 | **Angle** | `Y` | Click one arm, the vertex, then the other arm. The angle is written at the vertex (for example paddle or body angle). |
+| 7 | **Text** | `U` | Type the note in the box that appears, then click where it goes. |
+| 8 | **Distance** | `M` | Drag between two points. Shows metres when the camera spot has a speed calibration. |
+| 9 | Colours | | Yellow, red, blue or white for the next drawing. |
+| 10 | **◉ Show** | | Show or hide all drawings. |
+| 11 | **⧉ All clips** | | In side by side, top/bottom, grid and pairs: a drawing made on one clip shows on every clip in the same spot. Off: it stays on the clip it was drawn on. |
+| 12 | **↶ Undo** | | Remove the last drawing. |
+| 13 | **✕ Clear** | | Remove every drawing. |
+
+Press `Esc` to put the pen down. Drawings are saved with the project. In a narrow window the tools show only their icon and key; hover over one for its name.
+
+### Layout
+
+![Layout tools with ghosts on](../images/strip-layout.png)
+
+| # | Control | What it does |
+|---|---|---|
+| 1 | **▣ Overlay** | Clips stacked on top of each other, with opacity and blend modes. Only this layout has the wipe and the HUD box. |
+| 2 | **◫ Side by side** | Each clip in its own column. |
+| 3 | **⬓ Top / bottom** | Each clip in its own row. |
+| 4 | **⊞ Grid** | Clips in a grid, for three or more. |
+| 5 | **⧉⧉ Pairs** | The base clip overlaid with each of the others in turn: A with B next to A with C. See [Pairs](#pairs). |
+| 6 | **⁂ Ghosts** | Strobe effect: faint copies of earlier frames show the boat's path. |
+| 7 | Ghost count | How many ghost copies (1–12). |
+| 8 | Ghost spacing | How many frames apart the copies are (1–30). |
+| 9 | **⧉ Zoom in corner** | Shows a zoomed layer in a corner window (picture-in-picture) and keeps the main view whole. Needs a layer with **⌕ Zoom** on. |
+
+#### Pairs
+
+With three runs on top of each other it can be hard to tell who is who. **Pairs** keeps it to two boats at a time: the base clip (top of the list) with the second one, and beside it the base clip with the third. More clips give more pairs, in a grid.
+
+![Two pairs: the base run with each of the others](../images/pairs.jpg)
+
+*Three runs in pairs, with **Solid boats** on. The red boat is the same run in both pictures.*
+
+- To compare everyone with another run, move that clip to the top of the list.
+- An even stack (100, 50, 33 %) shows each pair half and half. The **Opacity** sliders still work: right for more of that clip, left for more of the base clip.
+- Blend modes and **Solid boats** work as in the overlay. The wipe is not used.
+- Every pair shows the gates, the times and the drawings of its own two runs. A drawing made on a pair belongs to the second clip of that pair, unless **⧉ All clips** is on.
+
+### Inspect
+
+![Inspect tools](../images/strip-inspect.png)
+
+| # | Control | What it does |
+|---|---|---|
+| 1 | **◧ Wipe** | Split screen (overlay layout only): the base layer on one side of a divider, the other layers on the other. Drag the divider's handle. |
+| 2 | **↔ / ↕** | Switch the wipe between a vertical and a horizontal divider. |
+| 3 | **⌕ Loupe** | A magnifier that follows the pointer, showing single pixels, for checking fine detail. |
+| 4 | Loupe zoom | Click to cycle 2×, 4×, 6× and 8×. |
+| 5 | **□ Stabilise** | Cancels camera shake using the ROI Lock box set in the Clip Editor. |
+
+### Show
+
+![Show switches](../images/strip-show.png)
+
+What is drawn over the video, here and in exports.
+
+| # | Control | What it does |
+|---|---|---|
+| 1 | **∿ Track line** | The path each tracked boat has travelled so far. |
+| 2 | **⫽ Line difference** | Racing lines: colours each run's line green where it follows layer 1's line and red where it runs wide. Same camera spot only. |
+| 3 | **≈ River features** | Show the mapped currents, eddies, wave trains and apexes. |
+| 4 | **∡ Hull pitch meter** | The bow-to-stern arrow and hull pitch angle. |
+| 5 | **┃ Sync markers** | The purple sync and alignment lines. Hiding them keeps the runs synced. |
+| 6 | **‖ Split gates** | The start, split and finish gates drawn in the Clip Editor. |
+| 7 | **⏱ Split-time HUD** | The race clock box. In side by side, top/bottom, grid and pairs it is each clip's time line. |
+
+The defaults for most of these toggles are set in [Settings](settings.md).
+
+## Other layouts
+
+![Side by side with drawings copied to both clips](../images/side-by-side-telestrator.jpg)
+
+*Side by side, with an arrow, an angle (100.5°) and a circle. **All clips** is on, so each drawing shows on both runs.*
+
+![Overlay with ghosts and speed graph](../images/ghosts.jpg)
+
+*Overlay with **Ghosts** (6 copies, 5 frames apart) and the **Speed** graph. Layer 1 is in a simulated pause (**PAUSE** on its layer card and in the HUD).*
+
+![Wipe between two runs](../images/wipe.jpg)
+
+*The **Wipe** divider: layer 1 (Ann) on the left, layer 2 (Bea) on the right.*
+
+## Keyboard shortcuts in this tab
+
+`Space` play/pause · `←` `→` step (`Shift` ×10) · `J` `K` `L` shuttle · `B` loop · `[` `]` loop from / to here · `Q W E R T Y U M` drawing tools · `Esc` put the pen down · `+` `−` `Ctrl+0` zoom · `F` theatre · `F11` full screen · `Ctrl+Z` / `Ctrl+Y` undo/redo.

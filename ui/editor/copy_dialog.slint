@@ -1,0 +1,95 @@
+// "Copy to other clips": which clips, and what to copy to them.
+
+import { Button, CheckBox, ScrollView } from "std-widgets.slint";
+import { EditorBridge } from "../bridge.slint";
+import { Theme } from "../theme.slint";
+import { Modal } from "../widgets/dialog.slint";
+
+component Caption inherits Text { color: Theme.text; font-weight: 700; }
+
+// Something to copy, with a line on what it is for.
+component Part inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in-out property <bool> on;
+    CheckBox { text: label; checked <=> root.on; }
+    if hint != "": HorizontalLayout {
+        padding-left: 28px;
+        Text { text: hint; color: Theme.dim2; font-size: 11px; wrap: word-wrap; }
+    }
+}
+
+export component CopyDialog inherits Modal {
+    accepted => { EditorBridge.apply-copy(); }
+    cancelled => { EditorBridge.copy-open = false; }
+
+    Rectangle {
+        width: 760px;
+        height: 500px;
+        background: Theme.bg1;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text { text: "Copy from “" + EditorBridge.copy-name + "”"; color: Theme.text-strong; font-size: 16px; font-weight: 700; overflow: elide; }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 18px;
+                VerticalLayout {
+                    width: 320px;
+                    spacing: 8px;
+                    alignment: start;
+                    Caption { text: "What to copy"; vertical-alignment: center; min-height: 32px; }
+                    Part { label: "Paddler"; on <=> EditorBridge.copy-paddler; }
+                    Part { label: "Discipline and boat class"; on <=> EditorBridge.copy-event; }
+                    Part { label: "Notes"; on <=> EditorBridge.copy-notes; }
+                    Part {
+                        label: "Marks";
+                        hint: "Sync 2 and 3, gate crossings, pauses and strokes, at the same time after sync 1. For the same run from another camera or in another encode";
+                        on <=> EditorBridge.copy-marks;
+                    }
+                    Part {
+                        label: "Boat track and zoom path";
+                        hint: "Bow and stern points. Only fits the same picture, such as another encode of it";
+                        on <=> EditorBridge.copy-track;
+                    }
+                    Part {
+                        label: "Camera setup";
+                        hint: "This clip's own gates, river features and calibration, or the shared setup if it uses that";
+                        on <=> EditorBridge.copy-setup;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Caption { text: "To these clips"; vertical-alignment: center; horizontal-stretch: 1; }
+                        Button { text: "All"; clicked => { EditorBridge.copy-tick-all(true); } }
+                        Button { text: "None"; clicked => { EditorBridge.copy-tick-all(false); } }
+                    }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 6px;
+                            for t[i] in EditorBridge.copy-targets: CheckBox {
+                                text: t.name;
+                                checked: t.chosen;
+                                toggled => { EditorBridge.copy-targets[i].chosen = self.checked; }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "What the ticked clips have there now is replaced."; color: Theme.dim2; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { text: "Cancel"; clicked => { EditorBridge.copy-open = false; } }
+                Button { text: "Copy"; primary: true; clicked => { EditorBridge.apply-copy(); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,182 @@
+// Boat page: tracking the hull, and the references that turn it into speed and pitch.
+
+import { LineEdit, SpinBox } from "std-widgets.slint";
+import { EditorBridge, EditorTool, SettingsBridge } from "../bridge.slint";
+import { EvenTool, ToolButton, ToolPanel, PanelCaption } from "../widgets/tool_bar.slint";
+import { Theme } from "../theme.slint";
+import { Accent, FieldRow, EditorTab, NumberEdit, ToolHelp } from "rows.slint";
+
+export component BoatTab inherits EditorTab {
+    ToolHelp { }
+
+    ToolPanel {
+        title: "Boat track";
+        subtitle: "Bow and stern through the run, for trail, speed, pitch and zoom";
+        accent: Accent.telemetry;
+        active: root.tool == EditorTool.hull-key-frame;
+
+        HorizontalLayout {
+            spacing: 5px;
+            ToolButton {
+                shortcut: "5";
+                horizontal-stretch: 1;
+                tip: "Click the bow then the stern to track the boat frame by frame"; icon: "◂▸"; text: "Bow & Stern"; accent: Accent.telemetry;
+                active: root.tool == EditorTool.hull-key-frame;
+                clicked => { EditorBridge.select-tool(EditorTool.hull-key-frame); root.refocus(); }
+            }
+        }
+        if root.tool == EditorTool.hull-key-frame: VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 6px;
+                PanelCaption { text: "After stern, step"; vertical-alignment: center; }
+                SpinBox { accessible-label: "Frames to step after the stern"; minimum: 0; maximum: 100; value <=> EditorBridge.hull-step; edited => { SettingsBridge.changed(); } }
+                PanelCaption { text: "frames"; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                EvenTool { tip: "Delete the bow & stern key on this frame"; text: "Delete key here"; clicked => { EditorBridge.delete-hull-key(); root.refocus(); } }
+                EvenTool { tip: "Delete the whole bow & stern track of this clip"; text: "Clear track"; clicked => { EditorBridge.clear-hull(); root.refocus(); } }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                ToolButton {
+                    horizontal-stretch: 1;
+                    tip: "Hide the other frames' points and the track line while placing points (more options under ⚙ Settings)";
+                    icon: "◻"; text: "Clean view";
+                    accent: Accent.telemetry;
+                    active: SettingsBridge.clean-keys;
+                    clicked => { SettingsBridge.clean-keys = !SettingsBridge.clean-keys; SettingsBridge.changed(); root.refocus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                ToolButton {
+                    horizontal-stretch: 1;
+                    tip: "Follow the boat automatically from this frame, adding bow & stern keys"; icon: EditorBridge.tracking ? "■" : "▶";
+                    text: EditorBridge.tracking ? "Stop tracking \{round(EditorBridge.track-progress * 100)} %" : "Auto-track boat from here";
+                    accent: Accent.telemetry;
+                    active: EditorBridge.tracking;
+                    clicked => {
+                        if EditorBridge.tracking { EditorBridge.stop-track(); } else { EditorBridge.auto-track(); }
+                        root.refocus();
+                    }
+                }
+            }
+            // Two rows of two: four buttons in one row are wider than the
+            // panel and push the whole panel past its edge.
+            if !EditorBridge.tracking: HorizontalLayout {
+                spacing: 4px;
+                EvenTool {
+                    tip: "Follow the boat backwards in time from the key at or after this frame";
+                    icon: "◀"; text: "Track back";
+                    accent: Accent.telemetry;
+                    clicked => { EditorBridge.auto-track-back(); root.refocus(); }
+                }
+                EvenTool {
+                    tip: "Track again from the key before this frame up to the next key, replacing the keys in between";
+                    icon: "↻"; text: "Re-track to next key";
+                    accent: Accent.telemetry;
+                    clicked => { EditorBridge.retrack-between(); root.refocus(); }
+                }
+            }
+            if !EditorBridge.tracking: HorizontalLayout {
+                spacing: 4px;
+                EvenTool {
+                    tip: "Even out jittery auto-tracked keys (keys you placed by hand stay put)";
+                    icon: "∼"; text: "Smooth";
+                    accent: Accent.telemetry;
+                    clicked => { EditorBridge.smooth-track(); root.refocus(); }
+                }
+                EvenTool {
+                    tip: "Track every clip that has a bow & stern key, one after another, up to each clip's Out mark";
+                    icon: "⇶"; text: "Track all clips";
+                    accent: Accent.telemetry;
+                    clicked => { EditorBridge.track-all(); root.refocus(); }
+                }
+            }
+            if EditorBridge.doubtful-count > 0 && !EditorBridge.tracking: HorizontalLayout {
+                spacing: 4px;
+                EvenTool {
+                    tip: "Go to the previous point the tracker was unsure about (Shift+N)";
+                    icon: "◀"; text: "To check"; label: "Previous point to check";
+                    accent: Theme.warn;
+                    clicked => { EditorBridge.go-doubtful(-1); root.refocus(); }
+                }
+                EvenTool {
+                    tip: "Go to the next point the tracker was unsure about (N)";
+                    icon: "▶"; text: "To check"; label: "Next point to check";
+                    accent: Theme.warn;
+                    clicked => { EditorBridge.go-doubtful(1); root.refocus(); }
+                }
+                EvenTool {
+                    tip: "The point on this frame is right: stop asking about it, and keep it when smoothing";
+                    icon: "✓"; text: "It's right"; label: "This point is right";
+                    enabled: EditorBridge.doubtful-here;
+                    clicked => { EditorBridge.accept-key(); root.refocus(); }
+                }
+            }
+            Text {
+                text: "Timeline: white = placed by hand · green / amber / red = how sure the tracker was";
+                color: Theme.dim2; font-size: 10px; wrap: word-wrap;
+            }
+        }
+        Text { text: EditorBridge.hull-status; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+    }
+
+    ToolPanel {
+        title: "Speed & pitch references";
+        subtitle: "How many metres a distance is, and what level is";
+        accent: Accent.telemetry;
+        active: root.tool == EditorTool.calib-two-point || root.tool == EditorTool.calib-plane || root.tool == EditorTool.horizon;
+
+        ToolButton {
+            tip: "Step-by-step help to set the distance scale so speeds are in m/s and km/h";
+            icon: "📏"; text: "Calibrate speed…"; accent: Accent.telemetry;
+            active: EditorBridge.calib-wizard > 0;
+            clicked => { EditorBridge.open-calib-wizard(); root.refocus(); }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            ToolButton {
+                shortcut: "7";
+                horizontal-stretch: 1;
+                tip: "Click two points a known distance apart to measure speed in metres"; icon: "↔"; text: "2-pt scale"; accent: Accent.telemetry;
+                active: root.tool == EditorTool.calib-two-point;
+                clicked => { EditorBridge.select-tool(EditorTool.calib-two-point); root.refocus(); }
+            }
+            ToolButton {
+                shortcut: "8";
+                horizontal-stretch: 1;
+                tip: "Click the four corners of a known rectangle on the water for accurate speed"; icon: "▱"; text: "Water plane"; accent: Accent.telemetry;
+                active: root.tool == EditorTool.calib-plane;
+                clicked => { EditorBridge.select-tool(EditorTool.calib-plane); root.refocus(); }
+            }
+            ToolButton {
+                shortcut: "9";
+                horizontal-stretch: 1;
+                tip: "Draw the level waterline so hull pitch is measured against it"; icon: "—"; text: "Waterline"; accent: Accent.telemetry;
+                active: root.tool == EditorTool.horizon;
+                clicked => { EditorBridge.select-tool(EditorTool.horizon); root.refocus(); }
+            }
+        }
+        if root.tool == EditorTool.calib-two-point: FieldRow {
+            label: "Distance m";
+            LineEdit { accessible-label: "Distance m"; text <=> EditorBridge.calib-meters; input-type: decimal; }
+        }
+        if root.tool == EditorTool.calib-plane: FieldRow {
+            label: "Width × length m";
+            NumberEdit { accessible-label: "Width in metres"; text <=> EditorBridge.calib-width; }
+            NumberEdit { accessible-label: "Length in metres"; text <=> EditorBridge.calib-length; }
+        }
+        if root.tool == EditorTool.calib-two-point || root.tool == EditorTool.calib-plane: HorizontalLayout {
+            Rectangle { horizontal-stretch: 1; }
+            ToolButton { tip: "Remove the distance calibration"; text: "Clear calibration"; clicked => { EditorBridge.clear-calibration(); root.refocus(); } }
+        }
+        if root.tool == EditorTool.horizon: HorizontalLayout {
+            Rectangle { horizontal-stretch: 1; }
+            ToolButton { tip: "Remove the waterline"; text: "Clear waterline"; clicked => { EditorBridge.clear-horizon(); root.refocus(); } }
+        }
+        Text { text: EditorBridge.calib-status; color: Theme.dim; font-size: 10px; wrap: word-wrap; }
+    }
+}

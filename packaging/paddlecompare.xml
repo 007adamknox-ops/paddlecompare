@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lets file managers open saved projects in the app. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-paddlecompare-project">
+    <comment>PaddleCompare project</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="paddlecompare"/>
+    <glob pattern="*.vcproj.json" weight="60"/>
+  </mime-type>
+</mime-info>

@@ -1,0 +1,554 @@
+//! Run leaderboard: per-clip metadata, split times and speeds, sortable on
+//! any column (numeric columns sort numerically, blanks last).
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use slint::{ComponentHandle, ModelRc, StandardListViewItem, VecModel};
+
+use rfd::AsyncFileDialog;
+
+use super::convert::{counted, path_commands, rgb};
+use super::{Controller, row};
+use crate::model::kinematics::{SplitTime, summarize_with};
+use crate::model::{BoatClass, ClipId, Discipline, Pt};
+use crate::overlay::layer_color;
+use crate::{AppWindow, GraphSeries, LeaderboardBridge};
+
+/// Column titles, matching `ui/leaderboard.slint`.
+const TITLES: [&str; COLUMNS] = [
+    "Paddler",
+    "Clip",
+    "Discipline",
+    "Class",
+    "Penalty",
+    "Splits (s)",
+    "Run (s)",
+    "Total (s)",
+    "Δ fastest",
+    "Peak km/h",
+    "Avg km/h",
+    "Strokes/min",
+];
+
+const COLUMNS: usize = 12;
+
+#[derive(Clone, Debug)]
+enum Cell {
+    Text(String),
+    Num(Option<f64>, String),
+}
+
+impl Cell {
+    fn display(&self) -> &str {
+        match self {
+            Cell::Text(s) | Cell::Num(_, s) => s,
+        }
+    }
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Cell::Num(a, _), Cell::Num(b, _)) => match (a, b) {
+                (Some(a), Some(b)) => a.total_cmp(b),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            },
+            _ => self
+                .display()
+                .to_lowercase()
+                .cmp(&other.display().to_lowercase()),
+        }
+    }
+}
+
+fn num(v: Option<f64>, fmt: impl Fn(f64) -> String) -> Cell {
+    Cell::Num(v, v.map_or_else(|| "—".to_owned(), fmt))
+}
+
+pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
+    let b = ui.global::<LeaderboardBridge>();
+    on!(ctrl, b, on_sort_by, |c, col, ascending| {
+        c.state.borrow_mut().leaderboard_sort = (row(col).unwrap_or(0).min(COLUMNS - 1), ascending);
+        c.refresh_leaderboard();
+    });
+    on!(ctrl, b, on_filters_changed, |c| c.refresh_leaderboard());
+    on!(ctrl, b, on_export_csv, |c| c
+        .spawn(|c| c.export_leaderboard_csv()));
+    on!(ctrl, b, on_open_row, |c, r| {
+        let id = row(r).and_then(|i| c.state.borrow().leaderboard_order.get(i).copied());
+        if let Some(id) = id {
+            c.select_clip_by_id(id);
+            c.with_ui(|ui| ui.set_current_tab(0));
+        }
+    });
+}
+
+/// One leaderboard row: clip, table cells, split times by gate.
+type Row = (ClipId, Vec<Cell>, Vec<SplitTime>);
+
+/// Fills the "Δ fastest" column: seconds behind the fastest total among the
+/// listed runs of the same discipline and class.
+fn fill_gaps(rows: &mut [Row]) {
+    let event = |r: &[Cell]| (r[2].display().to_owned(), r[3].display().to_owned());
+    let total = |r: &[Cell]| {
+        if let Cell::Num(v, _) = &r[7] {
+            *v
+        } else {
+            None
+        }
+    };
+    let mut fastest: HashMap<(String, String), f64> = HashMap::new();
+    for (_, r, _) in rows.iter() {
+        if let Some(t) = total(r) {
+            fastest
+                .entry(event(r))
+                .and_modify(|f| *f = f.min(t))
+                .or_insert(t);
+        }
+    }
+    for (_, r, _) in rows {
+        let delta = total(r).zip(fastest.get(&event(r))).map(|(t, f)| t - f);
+        r[8] = num(delta, |d| {
+            if d == 0.0 {
+                "fastest".to_owned()
+            } else {
+                format!("+{d:.2}")
+            }
+        });
+    }
+}
+
+/// Quotes a CSV field when needed.
+fn csv_field(s: &str) -> String {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_owned()
+    }
+}
+
+/// The table as CSV: the fixed columns (with the combined splits column
+/// replaced by one numeric column per gate, in course order).
+fn leaderboard_csv(rows: &[Row]) -> String {
+    let mut gates: Vec<String> = Vec::new();
+    for (_, _, splits) in rows {
+        for sp in splits {
+            if !gates.contains(&sp.gate) {
+                gates.push(sp.gate.clone());
+            }
+        }
+    }
+    let mut header: Vec<String> = TITLES
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != 5)
+        .map(|(_, t)| (*t).to_owned())
+        .collect();
+    header.extend(gates.iter().map(|g| format!("{g} (s)")));
+    let mut out = header
+        .iter()
+        .map(|h| csv_field(h))
+        .collect::<Vec<_>>()
+        .join(",")
+        + "\r\n";
+    for (_, cells, splits) in rows {
+        let mut fields: Vec<String> = cells
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 5)
+            .map(|(_, c)| match c {
+                Cell::Num(Some(v), _) => format!("{v:.3}"),
+                Cell::Num(None, s) if s == "—" => String::new(),
+                c => c.display().to_owned(),
+            })
+            .collect();
+        for g in &gates {
+            fields.push(
+                splits
+                    .iter()
+                    .find(|s| &s.gate == g)
+                    .map_or_else(String::new, |s| format!("{:.3}", s.seconds)),
+            );
+        }
+        out += &(fields
+            .iter()
+            .map(|f| csv_field(f))
+            .collect::<Vec<_>>()
+            .join(",")
+            + "\r\n");
+    }
+    out
+}
+
+/// Seconds behind the best split at each gate, one curve per run in table
+/// order. Gates are those of the first row that has splits; runs on another
+/// course are left out. Returns curves `(points, colour, label)` with x in
+/// 0..1, and the gate labels (start first).
+/// Curves `(points, colour index, label)`, gate labels, largest gap.
+type GateGaps = (Vec<(Vec<(f64, f64)>, usize, String)>, Vec<String>, f64);
+
+pub(super) fn gate_gap_curves(rows: &[(String, Vec<SplitTime>)]) -> GateGaps {
+    let Some((_, first)) = rows.iter().find(|(_, s)| !s.is_empty()) else {
+        return (Vec::new(), Vec::new(), 0.0);
+    };
+    let gates: Vec<&str> = first.iter().map(|s| s.gate.as_str()).collect();
+    let best: Vec<Option<f64>> = gates
+        .iter()
+        .map(|g| {
+            rows.iter()
+                .filter_map(|(_, s)| s.iter().find(|x| x.gate == *g))
+                .map(|x| x.seconds)
+                .reduce(f64::min)
+        })
+        .collect();
+    let n = gates.len() as f64;
+    let mut max_gap = 0.0f64;
+    let mut curves = Vec::new();
+    for (i, (label, splits)) in rows.iter().enumerate() {
+        // Same course: every split this run has is one of the chart's gates.
+        if splits.is_empty() || !splits.iter().all(|s| gates.contains(&s.gate.as_str())) {
+            continue;
+        }
+        let mut pts = vec![(0.0, 0.0)];
+        for (k, g) in gates.iter().enumerate() {
+            if let (Some(s), Some(b)) = (splits.iter().find(|x| x.gate == *g), best[k]) {
+                let gap = s.seconds - b;
+                max_gap = max_gap.max(gap);
+                pts.push(((k + 1) as f64 / n, gap));
+            }
+        }
+        if pts.len() > 1 {
+            curves.push((pts, i, label.clone()));
+        }
+    }
+    let mut labels = vec!["Start".to_owned()];
+    labels.extend(gates.iter().map(|g| (*g).to_owned()));
+    (curves, labels, max_gap)
+}
+
+impl Controller {
+    async fn export_leaderboard_csv(self: Rc<Self>) {
+        let rows = self.leaderboard_rows();
+        if rows.is_empty() {
+            self.set_status("No runs to export");
+            return;
+        }
+        let Some(file) = AsyncFileDialog::new()
+            .set_title("Export leaderboard")
+            .add_filter("CSV (Excel, LibreOffice, Sheets)", &["csv"])
+            .set_file_name("leaderboard.csv")
+            .save_file()
+            .await
+        else {
+            return;
+        };
+        let mut path = file.path().to_path_buf();
+        if path.extension().is_none() {
+            path.set_extension("csv");
+            // The file dialog asked about the name as typed, not this one.
+            if !self.may_replace(std::iter::once(path.as_path())).await {
+                return;
+            }
+        }
+        // A byte-order mark lets Excel read names with accents as UTF-8.
+        let text = format!("\u{feff}{}", leaderboard_csv(&rows));
+        let sources = self.state.borrow().project.source_paths();
+        match crate::export::target::write_file(&path, &sources, text) {
+            Ok(()) => self.set_status(format!("Leaderboard saved to {}", path.display())),
+            Err(e) => self.set_error(format!("Could not save the leaderboard: {e:#}")),
+        }
+    }
+
+    /// The leaderboard filters: group id, discipline, class, lower-case text.
+    fn leaderboard_filter(&self) -> (Option<u64>, Option<Discipline>, Option<BoatClass>, String) {
+        let Some(ui) = self.ui.upgrade() else {
+            return (None, None, None, String::new());
+        };
+        let b = ui.global::<LeaderboardBridge>();
+        let pick = |i: i32| usize::try_from(i - 1).ok();
+        let group = pick(b.get_filter_group())
+            .and_then(|i| self.state.borrow().project.groups.get(i).map(|g| g.id));
+        let discipline =
+            pick(b.get_filter_discipline()).and_then(|i| Discipline::ALL.get(i).copied());
+        let class = pick(b.get_filter_class()).and_then(|i| BoatClass::ALL.get(i).copied());
+        (
+            group,
+            discipline,
+            class,
+            b.get_filter_text().trim().to_lowercase(),
+        )
+    }
+
+    /// Every run that passes the filters as table cells and splits, in the
+    /// current sort order.
+    fn leaderboard_rows(&self) -> Vec<Row> {
+        let (group, discipline, class, text) = self.leaderboard_filter();
+        let st = self.state.borrow();
+        let p = &st.project;
+        let mut rows: Vec<Row> = Vec::new();
+        let in_group = |id: ClipId| {
+            group.is_none_or(|g| {
+                p.groups
+                    .iter()
+                    .any(|gr| gr.id == g && gr.clips.contains(&id))
+            })
+        };
+        let shown = |clip: &&crate::model::ClipCut| {
+            in_group(clip.id)
+                && discipline.is_none_or(|d| clip.run.discipline == d)
+                && class.is_none_or(|c| clip.run.boat_class == c)
+                && (text.is_empty()
+                    || clip.run.paddler_name.to_lowercase().contains(&text)
+                    || clip.name.to_lowercase().contains(&text))
+        };
+        for clip in p.clips.iter().filter(shown) {
+            let Some(src) = p.clip_source(clip) else {
+                continue;
+            };
+            let setup = p.setup_for(clip);
+            let (speeds, _) = super::telemetry_ui::run_speeds(p, clip);
+            let s = summarize_with(clip, setup, src.fps, &speeds);
+            let splits = s
+                .splits
+                .iter()
+                .map(|sp| match sp.segment_mps {
+                    Some(v) => format!("{} {:.2} ({:.1} km/h)", sp.gate, sp.seconds, v * 3.6),
+                    None => format!("{} {:.2}", sp.gate, sp.seconds),
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let penalty = clip.run.penalty_label();
+            let split_list = s.splits.clone();
+            rows.push((
+                clip.id,
+                vec![
+                    Cell::Text(clip.run.paddler_name.clone()),
+                    Cell::Text(clip.name.clone()),
+                    Cell::Text(clip.run.discipline.label().to_owned()),
+                    Cell::Text(clip.run.boat_class.label().to_owned()),
+                    Cell::Text(penalty),
+                    Cell::Text(splits),
+                    num(s.run_time, |t| format!("{t:.2}")),
+                    num(s.total_time, |t| format!("{t:.2}")),
+                    Cell::Num(None, String::new()), // Δ fastest: filled below
+                    num(s.peak_mps.map(|v| v * 3.6), |v| format!("{v:.1}")),
+                    num(s.avg_mps.map(|v| v * 3.6), |v| format!("{v:.1}")),
+                    num(clip.mean_stroke_rate(src.fps), |v| format!("{v:.0}")),
+                ],
+                split_list,
+            ));
+        }
+        fill_gaps(&mut rows);
+
+        let (col, asc) = st.leaderboard_sort;
+        rows.sort_by(|a, b| {
+            let o = a.1[col].cmp(&b.1[col]);
+            if asc { o } else { o.reverse() }
+        });
+        rows
+    }
+
+    /// Works the table out again if it is on screen (opening its tab does too).
+    pub(in crate::app) fn refresh_leaderboard(&self) {
+        if self.current_tab() != super::compare::LEADERBOARD_TAB {
+            return;
+        }
+        self.refresh_leaderboard_choices();
+        let rows = self.leaderboard_rows();
+        let (rows, order, summary, gaps) = {
+            let timed = rows
+                .iter()
+                .filter(|(_, r, _)| matches!(r[7], Cell::Num(Some(_), _)))
+                .count();
+            let summary = format!(
+                "{}, {timed} timed. Times need Start and Finish gate crossings; speeds need hull keyframes and a calibration, or distances between split gates. Ctrl+click a row to open it in the Clip Editor.",
+                counted(rows.len(), "run")
+            );
+            let order: Vec<ClipId> = rows.iter().map(|(id, _, _)| *id).collect();
+            let named: Vec<(String, Vec<SplitTime>)> = rows
+                .iter()
+                .map(|(_, cells, splits)| {
+                    let name = if cells[0].display().is_empty() {
+                        cells[1].display()
+                    } else {
+                        cells[0].display()
+                    };
+                    (name.to_owned(), splits.clone())
+                })
+                .collect();
+            let gaps = gate_gap_curves(&named);
+            let rows: Vec<ModelRc<StandardListViewItem>> = rows
+                .into_iter()
+                .map(|(_, cells, _)| {
+                    let items: Vec<StandardListViewItem> = cells
+                        .iter()
+                        .map(|c| StandardListViewItem::from(c.display()))
+                        .collect();
+                    ModelRc::new(VecModel::from(items))
+                })
+                .collect();
+            (rows, order, summary, gaps)
+        };
+        self.state.borrow_mut().leaderboard_order = order;
+        let (curves, gates, max_gap) = gaps;
+        let top = if max_gap > 0.0 { max_gap * 1.1 } else { 1.0 };
+        let series: Vec<GraphSeries> = curves
+            .iter()
+            .map(|(pts, i, label)| {
+                let pts: Vec<Pt> = pts
+                    .iter()
+                    .map(|&(x, y)| Pt::new(x as f32, (1.0 - y / top) as f32))
+                    .collect();
+                GraphSeries {
+                    commands: path_commands(&pts, false).into(),
+                    color: rgb(layer_color(*i)),
+                    label: label.as_str().into(),
+                }
+            })
+            .collect();
+        let note = if gates.len() < 2 {
+            "Needs split gates with crossings on at least one run"
+        } else {
+            ""
+        };
+        self.with_ui(|ui| {
+            let b = ui.global::<LeaderboardBridge>();
+            b.set_rows(ModelRc::new(VecModel::from(rows)));
+            b.set_summary(summary.into());
+            b.set_gap_series(ModelRc::new(VecModel::from(series)));
+            b.set_gap_gates(ModelRc::new(VecModel::from(
+                gates
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<slint::SharedString>>(),
+            )));
+            b.set_gap_max_label(format!("+{top:.2} s").into());
+            b.set_gap_note(note.into());
+        });
+    }
+}
+
+impl Controller {
+    /// Filter drop-down lists; a group filter that no longer exists resets.
+    fn refresh_leaderboard_choices(&self) {
+        let groups: Vec<String> = self
+            .state
+            .borrow()
+            .project
+            .groups
+            .iter()
+            .map(|g| g.name.clone())
+            .collect();
+        self.with_ui(|ui| {
+            let b = ui.global::<LeaderboardBridge>();
+            let list = |first: &str, rest: Vec<String>| {
+                let mut v: Vec<slint::SharedString> = vec![first.into()];
+                v.extend(rest.into_iter().map(Into::into));
+                ModelRc::new(VecModel::from(v))
+            };
+            if b.get_filter_group() > groups.len() as i32 {
+                b.set_filter_group(0);
+            }
+            b.set_group_choices(list("All groups", groups));
+            b.set_discipline_choices(list(
+                "All disciplines",
+                Discipline::labels()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ));
+            b.set_class_choices(list(
+                "All classes",
+                BoatClass::labels().into_iter().map(str::to_owned).collect(),
+            ));
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(gate: &str, seconds: f64) -> SplitTime {
+        SplitTime {
+            gate: gate.to_owned(),
+            seconds,
+            segment_mps: None,
+        }
+    }
+
+    #[test]
+    fn csv_has_a_column_per_gate_and_quotes_commas() {
+        let rows: Vec<Row> = vec![(
+            ClipId(1),
+            vec![
+                Cell::Text("Smith, Jo".into()),
+                Cell::Text("run 1".into()),
+                Cell::Text("Slalom".into()),
+                Cell::Text("K1".into()),
+                Cell::Text("Clean".into()),
+                Cell::Text("S1 4.20".into()),
+                num(Some(9.5), |t| format!("{t:.2}")),
+                num(Some(9.5), |t| format!("{t:.2}")),
+                num(Some(0.0), |_| "fastest".into()),
+                num(None, |v| format!("{v:.1}")),
+                num(None, |v| format!("{v:.1}")),
+                num(Some(88.0), |v| format!("{v:.0}")),
+            ],
+            vec![split("S1", 4.2), split("Finish", 9.5)],
+        )];
+        let csv = leaderboard_csv(&rows);
+        let mut lines = csv.lines();
+        assert_eq!(
+            lines.next(),
+            Some(
+                "Paddler,Clip,Discipline,Class,Penalty,Run (s),Total (s),Δ fastest,Peak km/h,Avg km/h,Strokes/min,S1 (s),Finish (s)"
+            )
+        );
+        assert_eq!(
+            lines.next(),
+            Some("\"Smith, Jo\",run 1,Slalom,K1,Clean,9.500,9.500,0.000,,,88.000,4.200,9.500")
+        );
+    }
+
+    #[test]
+    fn gate_gaps_measure_from_the_best_split() {
+        let rows = vec![
+            (
+                "A".to_owned(),
+                vec![split("S1", 4.0), split("Finish", 10.0)],
+            ),
+            ("B".to_owned(), vec![split("S1", 4.5), split("Finish", 9.0)]),
+            ("Other course".to_owned(), vec![split("X", 1.0)]),
+        ];
+        let (curves, labels, max) = gate_gap_curves(&rows);
+        assert_eq!(labels, ["Start", "S1", "Finish"]);
+        assert_eq!(curves.len(), 2);
+        assert_eq!(curves[0].0, vec![(0.0, 0.0), (0.5, 0.0), (1.0, 1.0)]);
+        assert_eq!(curves[1].0, vec![(0.0, 0.0), (0.5, 0.5), (1.0, 0.0)]);
+        assert!((max - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gaps_compare_like_with_like() {
+        let run = |discipline: &str, class: &str, total: Option<f64>| -> Row {
+            let mut cells = vec![Cell::Text(String::new()); COLUMNS];
+            cells[2] = Cell::Text(discipline.into());
+            cells[3] = Cell::Text(class.into());
+            cells[7] = num(total, |t| format!("{t:.2}"));
+            (ClipId(1), cells, Vec::new())
+        };
+        let mut rows = vec![
+            run("Slalom", "K1", Some(92.0)),
+            run("Slalom", "K1", Some(90.5)),
+            run("Slalom", "C1", Some(99.0)),
+            run("Wildwater Sprint", "K1", Some(60.0)),
+            run("Slalom", "K1", None),
+        ];
+        fill_gaps(&mut rows);
+        let shown: Vec<&str> = rows.iter().map(|r| r.1[8].display()).collect();
+        assert_eq!(shown, ["+1.50", "fastest", "fastest", "fastest", "—"]);
+    }
+}

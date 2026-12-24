@@ -1,0 +1,6 @@
+/target
+/Testing
+*.mp4
+*.mov
+*.mkv
+.claude/settings.local.json

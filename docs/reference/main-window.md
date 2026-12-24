@@ -1,0 +1,68 @@
+# Main window and toolbar
+
+[← Back to the guide](../README.md)
+
+The toolbar along the top of the window is always visible, whichever tab you are on.
+
+![Toolbar with numbered controls](../images/main-toolbar.png)
+
+| # | Control | What it does |
+|---|---|---|
+| 1 | **File ▾** | **New project** (`Ctrl+N`), **Open…** (`Ctrl+O`), **Open recent** (each project reopens at the tab, clip and frame you were on), **Save** (`Ctrl+S`) and **Save as…** (`Ctrl+Shift+S`). You can also drag a project file onto the window. If there are unsaved changes you are asked to save first. |
+| 2 | **View ▾** | **Theatre** (`F`), **Full screen** (`F11`), **Pop-out viewer**, **Light theme** and **Keyboard shortcuts** (`?`). The pop-out viewer opens the comparison in a second window that you can drag to a TV, projector or second monitor. It follows the main window's playhead, layout and drawings. Text size on it is set in Settings. |
+| 3 | **Preview ▾** | How the picture is made while you work. Exports always use full quality. **Proxy 540p**, **720p**, **1080p** or **Full resolution**: smaller sizes scrub and play more smoothly. **Build proxies** makes small preview copies of every video so scrubbing is fast; they are kept in a cache and reused next time. How much space they may take is set in [Settings](settings.md#video). **GPU decode** decodes video on the graphics card when it supports the format (NVIDIA cards with their own decoder, others through VAAPI), and falls back to the processor otherwise; turn it off if a video shows errors. |
+| 4 | **Save** | Saves the project. The first save asks where to put it. The name always ends in `.json`, and one of the project's own videos is never replaced. |
+| 5 | **↶ / ↷** Undo and redo | Undo (`Ctrl+Z`) and redo (`Ctrl+Shift+Z` or `Ctrl+Y`). Works for clip marks, gates, layers, drawings, removed videos and settings changes. |
+| 6 | **Clip Editor** tab | Import videos and cut runs into clips. See [Clip Editor](clip-editor.md). |
+| 7 | **Overlay & Compare** tab | Compare clips as layers. See [Overlay & Compare](overlay-compare.md). |
+| 8 | **Leaderboard / Summary** tab | Table of all runs. See [Leaderboard](leaderboard.md). |
+| 9 | **Theatre** | Theatre mode: the current tab's video fills the whole window (see below). |
+| 10 | **⚙ Settings** | Opens the Settings page in place of the tabs. See [Settings](settings.md). |
+| 11 | **?** | Opens the keyboard shortcuts sheet (also the `?` key). See [Keyboard shortcuts](keyboard-shortcuts.md). |
+
+## Status bar
+
+![Status bar with two jobs running](../images/status-bar.png)
+
+The strip along the bottom shows what just happened on the left. On the right is every job running in the background, each with its progress and a **Cancel** button: exports, building proxies, tracking, auto-split, quality measurements, VMAF and sync by sound. You can keep working while they run. Checking imported videos and writing a report also show here, but cannot be cancelled.
+
+## Banners
+
+Banners appear under the toolbar when something needs your attention.
+
+**Notice banner (blue).** Tells you about something the app did or could not do, for example that it corrected the frame rate of some videos when opening an older project, or that videos are missing. Depending on the message it offers **Save now** (keep the fix), **Locate…** (find moved videos; others in the same new folder are found automatically) and **Dismiss**.
+
+![Notice banner](../images/banner-notice.png)
+
+**Recovery banner (amber).** If the app closed without saving, the next start offers the work it kept safe. **Restore** brings it back. **Discard** throws it away. The banner comes back at every start until you choose one, so nothing is lost if you carry on without answering. How often this copy is made is set under *Settings → General → Crash-recovery save*.
+
+![Recovery banner](../images/banner-recovery.png)
+
+**Error banner (red).** Says what went wrong, for example a video that cannot be read or a file that could not be saved. Long messages wrap, and can be scrolled. It stays until you click **Dismiss**.
+
+**Opening a project.** The app checks every video in the project first and shows *Opening project* meanwhile. **Cancel** keeps the project you had open.
+
+**Unsaved changes.** New, Open, a recent project, dropping a project on the window or closing the window ask **Save**, **Don't save** or **Cancel** when the current project has unsaved work. Closing the window during an export first asks whether to stop the export.
+
+## Theatre mode
+
+Press **F** or click **Theatre**. The video of the tab you were on fills the window, with the HUD and all overlays. Move the pointer to the bottom edge to show the playback bar. Drawing tools keep working. **Esc** or **F** goes back.
+
+![Theatre mode showing two overlaid runs with HUD, gates and track lines](../images/theatre.jpg)
+
+## Zooming and panning any video
+
+This works in both tabs, in theatre mode and in the pop-out viewer:
+
+- **Mouse wheel**: zoom in or out around the pointer.
+- **Middle- or right-drag**: pan. **Left-drag** also pans when no drawing tool is selected.
+- **Double-click**, the **Fit** button (shown while zoomed), or `Ctrl+0`: back to the whole picture.
+- `+` and `−`: zoom in and out around the centre.
+
+Zooming only changes your view. It never changes the video, the marks or the export.
+
+## Drag and drop
+
+Drop video files onto the window to import them. Drop a `.json` project to open it.
+
+You can also open them from the file manager: right-click a video or a project and choose *Open with → PaddleCompare*, or double-click a `.vcproj.json` project (after installing the RPM). If you added the app with `packaging/install.sh` instead, only projects open this way; drag videos onto the window.

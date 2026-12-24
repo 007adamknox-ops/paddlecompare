@@ -1,0 +1,152 @@
+// Theatre mode: the current workspace's video fills the whole window. The
+// transport bar slides in when the pointer reaches the bottom edge (or while
+// paused at the start). Drawing tools keep working on the canvas.
+
+import { Button } from "std-widgets.slint";
+import { AppBridge, CompareBridge, EditorBridge, EditorTool, TeleTool } from "bridge.slint";
+import { VideoCanvas } from "widgets/video_canvas.slint";
+import { TimelineBar } from "widgets/timeline_bar.slint";
+import { CompareLoopButton, EditorLoopButton, SoundButton } from "widgets/transport.slint";
+import { PlayerKeys } from "widgets/keys.slint";
+import { HudPanel } from "widgets/hud_panel.slint";
+
+export component TheatreView inherits Rectangle {
+    // 0 = Clip Editor canvas, otherwise the comparison canvas.
+    in property <int> source;
+    property <bool> editor: source == 0;
+    property <bool> show-bar: hot.has-hover || bar-touch.has-hover || intro;
+    property <bool> intro: true;
+    property <[int]> zooms: [2, 4, 6, 8];
+
+    background: black;
+    forward-focus: keys;
+
+    // Show the controls briefly on entry so they're discoverable.
+    Timer {
+        interval: 2.5s;
+        running: intro;
+        triggered => { intro = false; }
+    }
+
+    keys := PlayerKeys {
+        step(d) => { if editor { EditorBridge.step(d); } else { CompareBridge.step(d); } }
+        shuttle(d) => { if editor { EditorBridge.shuttle(d); } else { CompareBridge.shuttle(d); } }
+        toggle-play => { if editor { EditorBridge.toggle-play(); } else { CompareBridge.toggle-play(); } }
+        zoom-by(f) => { canvas.zoom-by(f); }
+        fit => { canvas.reset-zoom(); }
+        own-key(event) => {
+            if event.text == Key.Escape { AppBridge.exit-theatre(); return accept; }
+            if editor && (event.text == "b" || event.text == "B") { EditorBridge.loop-enabled = !EditorBridge.loop-enabled; return accept; }
+            if editor { return reject; }
+            if event.text == "b" || event.text == "B" { CompareBridge.loop-enabled = !CompareBridge.loop-enabled; CompareBridge.loop-toggled(); return accept; }
+            if event.text == "[" { CompareBridge.loop-mark(true); return accept; }
+            if event.text == "]" { CompareBridge.loop-mark(false); return accept; }
+            reject
+        }
+
+        canvas := VideoCanvas {
+            frame: editor ? EditorBridge.frame : CompareBridge.frame;
+            overlay-paths: editor ? EditorBridge.overlay-paths : CompareBridge.overlay-paths;
+            overlay-labels: editor ? EditorBridge.overlay-labels : CompareBridge.overlay-labels;
+            show-overlays: editor ? EditorBridge.show-overlays : true;
+            crosshair: editor ? EditorBridge.active-tool != EditorTool.none : CompareBridge.active-tele-tool != TeleTool.none;
+            placeholder: "Nothing to show yet";
+            loupe-enabled: !editor && CompareBridge.loupe-enabled;
+            loupe-zoom: zooms[CompareBridge.loupe-zoom-index];
+            wipe-enabled: !editor && CompareBridge.wipe-enabled && CompareBridge.layout == 0;
+            wipe-vertical: CompareBridge.wipe-vertical;
+            wipe-pos: CompareBridge.wipe-pos;
+            pressed(x, y) => {
+                keys.focus();
+                if editor { EditorBridge.canvas-pressed(x, y); } else { CompareBridge.canvas-pressed(x, y); }
+            }
+            dragged(x, y) => {
+                if editor { EditorBridge.canvas-dragged(x, y); } else { CompareBridge.canvas-dragged(x, y); }
+            }
+            released(x, y) => {
+                if editor { EditorBridge.canvas-released(x, y); } else { CompareBridge.canvas-released(x, y); }
+            }
+            wipe-moved(p) => { CompareBridge.wipe-pos = p; CompareBridge.toggles-changed(); }
+        }
+
+        if !editor && CompareBridge.show-hud && CompareBridge.layout == 0 && CompareBridge.hud-lines.length > 0: HudPanel {
+            x: 16px;
+            y: 16px;
+            lines: CompareBridge.hud-lines;
+            font-size: 16px;
+        }
+
+        // Thin hot zone along the bottom edge that reveals the controls.
+        hot := TouchArea {
+            x: 0;
+            y: root.height - 28px;
+            width: root.width;
+            height: 28px;
+        }
+
+        Rectangle {
+            visible: show-bar;
+            x: 0;
+            y: root.height - self.height;
+            width: root.width;
+            height: bar.preferred-height;
+            background: #0b0c0fe0;
+            bar-touch := TouchArea { }
+            bar := VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+                TimelineBar {
+                    position: editor ? EditorBridge.position : CompareBridge.position;
+                    ticks: editor ? EditorBridge.ticks : CompareBridge.ticks;
+                    range-start: editor ? EditorBridge.range-start : CompareBridge.loop-start;
+                    range-end: editor ? EditorBridge.range-end : CompareBridge.loop-end;
+                    scrub(p) => {
+                        if editor { EditorBridge.scrub(p); } else { CompareBridge.scrub(p); }
+                        keys.focus();
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button {
+                        text: "◀ −1";
+                        accessible-label: "Back one frame";
+                        clicked => { if editor { EditorBridge.step(-1); } else { CompareBridge.step(-1); } keys.focus(); }
+                    }
+                    Button {
+                        min-width: 92px;   // the same for both texts
+                        text: (editor ? EditorBridge.playing : CompareBridge.playing) ? "⏸ Pause" : "▶ Play";
+                        accessible-label: (editor ? EditorBridge.playing : CompareBridge.playing) ? "Pause" : "Play";
+                        primary: true;
+                        clicked => { if editor { EditorBridge.toggle-play(); } else { CompareBridge.toggle-play(); } keys.focus(); }
+                    }
+                    Button {
+                        text: "+1 ▶";
+                        accessible-label: "Forward one frame";
+                        clicked => { if editor { EditorBridge.step(1); } else { CompareBridge.step(1); } keys.focus(); }
+                    }
+                    if editor: EditorLoopButton { refocus => { keys.focus(); } }
+                    if !editor: CompareLoopButton { refocus => { keys.focus(); } }
+                    if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
+                    Text {
+                        text: editor ? EditorBridge.timecode : CompareBridge.timecode;
+                        color: #e6e6e6;
+                        font-family: "monospace";
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: "F theatre · F11 full screen · Esc exit · wheel zoom · right-drag pan";
+                        color: #8a8f99;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    Button {
+                        text: AppBridge.fullscreen ? "Leave full screen" : "Full screen";
+                        clicked => { AppBridge.toggle-fullscreen(); keys.focus(); }
+                    }
+                    Button { text: "Exit theatre"; clicked => { AppBridge.exit-theatre(); } }
+                }
+            }
+        }
+    }
+}

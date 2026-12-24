@@ -1,0 +1,151 @@
+// Layers page: which clips are compared, how they are stacked, and clip groups.
+
+import { Button, ComboBox, GroupBox, LineEdit, Slider } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+import { LayerRow } from "../widgets/layer_row.slint";
+import { ComparePage, Toggle } from "shared.slint";
+import { Theme } from "../theme.slint";
+
+export component LayersPage inherits ComparePage {
+    GroupBox {
+        title: CompareBridge.group-index > 0 ? "Layers · clips from “" + CompareBridge.group-name + "”" : "Layers (top of list = base)";
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                picker := ComboBox { accessible-label: "Clip to add"; horizontal-stretch: 1; model: CompareBridge.clip-choices; }
+                Button {
+                    Tooltip { text: @markdown("Add the chosen clip as a new layer"); }
+                    text: "Add";
+                    enabled: CompareBridge.clip-choices.length > 0;
+                    clicked => { CompareBridge.add-layer(picker.current-index); root.refocus(); }
+                }
+                if CompareBridge.group-index > 0: Button {
+                    Tooltip { text: @markdown("Take the chosen clip out of this group (the clip itself is kept)"); }
+                    text: "Ungroup";
+                    enabled: CompareBridge.clip-choices.length > 0;
+                    clicked => { CompareBridge.remove-from-group(picker.current-index); root.refocus(); }
+                }
+            }
+            if CompareBridge.layers.length > 1: HorizontalLayout {
+                spacing: 8px;
+                Toggle {
+                    Tooltip { text: @markdown("Show every boat at full strength and blend only the river. For runs filmed from the same spot with a camera that does not move"); }
+                    horizontal-stretch: 0;
+                    text: "Solid boats";
+                    checked <=> CompareBridge.solid-boats;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    Tooltip { text: @markdown("Give every visible layer the same share of the picture: 100, 50, 33 %…"); }
+                    text: "Even opacity";
+                    enabled: !CompareBridge.opacity-even;
+                    clicked => { CompareBridge.even-opacity(); root.refocus(); }
+                }
+            }
+            if CompareBridge.layers.length > 1 && CompareBridge.solid-boats: HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Sensitivity"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                Slider {
+                    Tooltip { text: @markdown("Right: find more of each boat. Left: pick up less of the water"); }
+                    accessible-label: "Solid boats sensitivity";
+                    horizontal-stretch: 1;
+                    minimum: 0;
+                    maximum: 1;
+                    value <=> CompareBridge.solid-sensitivity;
+                    changed => { CompareBridge.toggles-changed(); }
+                    released => { root.refocus(); }
+                }
+            }
+            if CompareBridge.layers.length > 1 && CompareBridge.solid-boats && CompareBridge.solid-note != "": Text {
+                text: CompareBridge.solid-note;
+                color: Theme.warn;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            for layer[i] in CompareBridge.layers: VerticalLayout {
+                padding-bottom: 4px;
+                LayerRow {
+                    layer: layer;
+                    index: i;
+                    is-base: i == 0;
+                    blend-modes: CompareBridge.blend-modes;
+                    visibility-changed(v) => { CompareBridge.set-visible(i, v); }
+                    opacity-changed(v) => { CompareBridge.set-opacity(i, v); }
+                    nudge(d) => { CompareBridge.nudge(i, d); root.refocus(); }
+                    blend-changed(b) => { CompareBridge.set-blend(i, b); root.refocus(); }
+                    zoom-changed(z) => { CompareBridge.set-zoom(i, z); root.refocus(); }
+                    move(d) => { CompareBridge.move-layer(i, d); }
+                    move-to(to) => { CompareBridge.move-layer-to(i, to); root.refocus(); }
+                    color-picked(k) => { CompareBridge.set-layer-color(i, k); root.refocus(); }
+                    palette: CompareBridge.layer-palette;
+                    count: CompareBridge.layers.length;
+                    remove => { CompareBridge.remove-layer(i); }
+                }
+            }
+        }
+    }
+
+    GroupBox {
+        title: "Groups";
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                ComboBox { accessible-label: "Clip group";
+                    Tooltip { text: @markdown("Pick a group to list only its clips below. *All clips* lists everything"); }
+                    horizontal-stretch: 1;
+                    model: CompareBridge.group-names;
+                    current-index <=> CompareBridge.group-index;
+                    selected => { CompareBridge.group-selected(self.current-index); root.refocus(); }
+                }
+                Button {
+                    Tooltip { text: @markdown("Replace the current layers with this group's clips"); }
+                    text: "Load";
+                    enabled: CompareBridge.group-index > 0;
+                    clicked => { CompareBridge.load-group(); root.refocus(); }
+                }
+                Button {
+                    Tooltip { text: @markdown("Delete the selected group. Its clips are kept"); }
+                    text: "✕";
+                    accessible-label: "Delete this group";
+                    enabled: CompareBridge.group-index > 0;
+                    clicked => { CompareBridge.delete-group(); root.refocus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                group-name := LineEdit { accessible-label: "Name of the group";
+                    horizontal-stretch: 1;
+                    placeholder-text: "Group name, e.g. K1 Men";
+                    accepted => { CompareBridge.new-group(self.text); self.text = ""; root.refocus(); }
+                }
+                Button {
+                    Tooltip { text: @markdown("Make a new group from the clips currently in the layers"); }
+                    text: "New";
+                    clicked => { CompareBridge.new-group(group-name.text); group-name.text = ""; root.refocus(); }
+                }
+                Button {
+                    Tooltip { text: @markdown("Rename the selected group to the name typed here"); }
+                    text: "Rename";
+                    enabled: CompareBridge.group-index > 0 && group-name.text != "";
+                    clicked => { CompareBridge.rename-group(group-name.text); group-name.text = ""; root.refocus(); }
+                }
+            }
+            if CompareBridge.group-index > 0: HorizontalLayout {
+                spacing: 6px;
+                candidate := ComboBox { accessible-label: "Clip to add to the group";
+                    Tooltip { text: @markdown("Clips not in this group yet. A clip can be in any number of groups"); }
+                    horizontal-stretch: 1;
+                    model: CompareBridge.group-candidates;
+                }
+                Button {
+                    Tooltip { text: @markdown("Add the chosen clip to this group"); }
+                    text: "Add";
+                    enabled: CompareBridge.group-candidates.length > 0;
+                    clicked => { CompareBridge.add-to-group(candidate.current-index); root.refocus(); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,49 @@
+// App colours for the dark (default) and light themes. Video overlays,
+// theatre mode and the pop-out viewer stay dark either way.
+
+export global Theme {
+    in-out property <bool> light;
+
+    out property <color> text-strong: light ? #111317 : #ffffff;
+    out property <color> text: light ? #1d2026 : #e6e6e6;
+    out property <color> soft: light ? #2a2e36 : #d6d9de;
+    out property <color> subtle: light ? #3a3f48 : #c8ccd4;
+    out property <color> muted: light ? #555b66 : #9aa0aa;
+    out property <color> dim: light ? #5f6570 : #8a8f99;
+    out property <color> dim2: light ? #5f6570 : #8a909a;
+    out property <color> faint: light ? #7a808a : #6a6f79;
+
+    out property <color> bg0: light ? #dde0e5 : #17191d;
+    out property <color> bg0b: light ? #dde0e5 : #17191e;
+    out property <color> bg1: light ? #f3f4f6 : #1b1e24;
+    out property <color> bg1b: light ? #f3f4f6 : #1d2026;
+    out property <color> bg2: light ? #e8eaee : #23262d;
+    out property <color> bg3: light ? #d9dce2 : #2a2e36;
+    out property <color> bg3b: light ? #d9dce2 : #2c3038;
+    out property <color> bg4: light ? #cfd3da : #2f3540;
+    out property <color> bg4b: light ? #cfd3da : #353a44;
+    out property <color> border: light ? #a9afb9 : #4a505c;
+    out property <color> page: light ? #eceef1 : #16181c;
+    out property <color> button: light ? #e2e5ea : #1f2228;
+    out property <color> row: light ? #e4e7ec : #1d1f24;
+    out property <color> row-pressed: light ? #d3d7de : #262a33;
+    out property <color> row-hover: light ? #dde1e7 : #24272e;
+    out property <color> selected: light ? #b9cdf3 : #2b4a8f;
+    out property <color> graph: light ? #f7f8fa : #121417;
+    out property <color> heading: light ? #15171b : #eceef2;
+    // Amber notes, and the playhead over timelines and graphs.
+    out property <color> warn: light ? #8f5f00 : #ffb000;
+    out property <color> playhead: light ? #15171b : #ffffff;
+    // Around the control the keyboard is on.
+    out property <color> focus: light ? #0b5cad : #7cc4ff;
+    // Bars across the window, the same in both themes.
+    out property <color> error-bar: #5a1f1f;
+    out property <color> error-ink: #ffd9d6;
+    out property <color> notice-bar: #17324d;
+    out property <color> notice-ink: #cfe6ff;
+    out property <color> recovery-bar: #4a3a10;
+    out property <color> recovery-ink: #ffe08a;
+    // Help text and measured results.
+    out property <color> hint: light ? #1f5a8c : #9cc8f0;
+    out property <color> caption: light ? #5d636e : #7a808c;
+}

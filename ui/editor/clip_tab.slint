@@ -1,0 +1,173 @@
+// Clip page: marks, pauses and strokes, and who paddled what.
+
+import { ComboBox, GroupBox, LineEdit, SpinBox, TextEdit } from "std-widgets.slint";
+import { EditorBridge, EditorTool } from "../bridge.slint";
+import { EvenButton, EvenTool, ToolButton } from "../widgets/tool_bar.slint";
+import { MarkField } from "../widgets/mark_field.slint";
+import { Theme } from "../theme.slint";
+import { FieldRow, EditorTab } from "rows.slint";
+
+export component ClipTab inherits EditorTab {
+    GroupBox {
+        title: EditorBridge.editing-existing ? "Edit Clip (changes apply live)" : "New Clip";
+        VerticalLayout {
+            spacing: 6px;
+            LineEdit { accessible-label: "Clip name";
+                placeholder-text: "e.g. Sarah - Run 2 (Cam 2)";
+                text <=> EditorBridge.clip-name;
+                accepted => { EditorBridge.run-edited(); root.refocus(); }
+            }
+            MarkField {
+                label: "In"; shortcut: "I"; value: EditorBridge.mark-in;
+                tip: "Mark the playhead as the first frame of the clip";
+                set => { EditorBridge.set-in(); root.refocus(); }
+                jump(f) => { EditorBridge.jump-to(f); root.refocus(); }
+            }
+            MarkField {
+                label: "Out"; shortcut: "O"; value: EditorBridge.mark-out;
+                tip: "Mark the playhead as the last frame of the clip";
+                set => { EditorBridge.set-out(); root.refocus(); }
+                jump(f) => { EditorBridge.jump-to(f); root.refocus(); }
+            }
+            MarkField {
+                label: "Sync 1"; shortcut: "G"; value: EditorBridge.mark-sync;
+                tip: "Main sync point (t = 0): usually the start. Clips line up here in Overlay & Compare";
+                set => { EditorBridge.set-sync(); root.refocus(); }
+                jump(f) => { EditorBridge.jump-to(f); root.refocus(); }
+            }
+            MarkField {
+                label: "Sync 2"; value: EditorBridge.mark-sync2; clearable: true;
+                tip: "Optional second sync point, e.g. a mid-course gate. Compare can align on it when every clip has one";
+                set => { EditorBridge.set-extra-sync(1); root.refocus(); }
+                jump(f) => { EditorBridge.jump-to(f); root.refocus(); }
+                clear => { EditorBridge.clear-extra-sync(1); root.refocus(); }
+            }
+            MarkField {
+                label: "Sync 3"; value: EditorBridge.mark-sync3; clearable: true;
+                tip: "Optional third sync point, e.g. the finish. Compare can align on it when every clip has one";
+                set => { EditorBridge.set-extra-sync(2); root.refocus(); }
+                jump(f) => { EditorBridge.jump-to(f); root.refocus(); }
+                clear => { EditorBridge.clear-extra-sync(2); root.refocus(); }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton {
+                    Tooltip { text: @markdown("Mark or remove a simulated 2 s slalom pause at this frame (P)"); }
+                    text: EditorBridge.pause-here ? "Remove 2 s Pause [P]" : "Mark 2 s Slalom Pause [P]";
+                    clicked => { EditorBridge.toggle-pause(); root.refocus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton {
+                    Tooltip { text: @markdown("Mark a paddle stroke where a blade goes in the water (left and right both count). Mark a run's strokes to get its stroke rate (S)"); }
+                    text: EditorBridge.stroke-here ? "Remove stroke [S]" : "Mark stroke [S]";
+                    clicked => { EditorBridge.toggle-stroke(); root.refocus(); }
+                }
+                EvenButton {
+                    Tooltip { text: @markdown("Find the strokes between In and Out automatically, from the GoPro motion sensor (original camera files) or from the boat's track. Check them afterwards"); }
+                    text: "Find strokes";
+                    clicked => { EditorBridge.find-strokes(); root.refocus(); }
+                }
+            }
+            // What is marked so far.
+            if EditorBridge.pause-summary != "" || EditorBridge.stroke-summary != "": HorizontalLayout {
+                spacing: 14px;
+                if EditorBridge.pause-summary != "": Text { text: EditorBridge.pause-summary; color: Theme.warn; font-size: 11px; }
+                Text { text: EditorBridge.stroke-summary; color: Theme.light ? #0a7ea4 : #4dd2ff; font-size: 11px; wrap: word-wrap; horizontal-stretch: 1; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                EvenButton {
+                    Tooltip { text: @markdown("Save the In / Out / Sync marks and run details as a clip"); }
+                    text: EditorBridge.editing-existing ? "Update clip" : "Save clip";
+                    primary: true;
+                    enabled: EditorBridge.mark-in >= 0 && EditorBridge.mark-out >= 0;
+                    clicked => { EditorBridge.save-clip(); root.refocus(); }
+                }
+                EvenButton {
+                    Tooltip { text: @markdown("Copy run details, marks, the boat track or the camera setup to other clips"); }
+                    text: "Copy to…";
+                    enabled: EditorBridge.editing-existing;
+                    clicked => { EditorBridge.open-copy(); }
+                }
+                EvenButton { Tooltip { text: @markdown("Start a new clip from this video, keeping the paddler details"); } text: "New"; clicked => { EditorBridge.new-clip(); root.refocus(); } }
+            }
+        }
+    }
+
+    GroupBox {
+        title: "Run Metadata";
+        VerticalLayout {
+            spacing: 6px;
+            FieldRow {
+                label: "Paddler";
+                LineEdit {
+                    accessible-label: "Paddler";
+                    text <=> EditorBridge.paddler;
+                    edited => { EditorBridge.run-edited(); }
+                }
+            }
+            FieldRow {
+                label: "Discipline";
+                ComboBox {
+                    accessible-label: "Discipline";
+                    model: EditorBridge.disciplines;
+                    current-index <=> EditorBridge.discipline;
+                    selected => { EditorBridge.run-edited(); }
+                }
+            }
+            FieldRow {
+                label: "Boat class";
+                ComboBox {
+                    accessible-label: "Boat class";
+                    model: EditorBridge.boat-classes;
+                    current-index <=> EditorBridge.boat-class;
+                    selected => { EditorBridge.run-edited(); }
+                }
+            }
+            if EditorBridge.gate-penalties.length == 0: FieldRow {
+                label: "Run penalty";
+                ComboBox {
+                    accessible-label: "Run penalty";
+                    model: EditorBridge.penalties;
+                    current-index <=> EditorBridge.penalty;
+                    selected => { EditorBridge.run-edited(); }
+                }
+            }
+            // Per-gate judging: pick the course gate, then +2 (touch) or +50 (miss).
+            FieldRow {
+                label: "Gate";
+                HorizontalLayout {
+                    spacing: 4px;
+                    pen-gate := SpinBox { accessible-label: "Gate"; minimum: 1; maximum: 30; value: 1; width: 104px; }
+                    EvenTool {
+                        tip: "Add a 2 s penalty (gate touch) on the gate number shown"; text: "+2 touch"; accent: #e0a030;
+                        clicked => { EditorBridge.add-gate-penalty(pen-gate.value, 2); pen-gate.value += 1; }
+                    }
+                    EvenTool {
+                        tip: "Add a 50 s penalty (missed gate) on the gate number shown"; text: "+50 miss"; accent: #e05050;
+                        clicked => { EditorBridge.add-gate-penalty(pen-gate.value, 50); pen-gate.value += 1; }
+                    }
+                }
+            }
+            if EditorBridge.gate-penalties.length > 0: HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                for p[i] in EditorBridge.gate-penalties: ToolButton {
+                    tip: "Remove this penalty"; text: p + " ✕";
+                    accent: #e0a030;
+                    active: true;
+                    clicked => { EditorBridge.remove-gate-penalty(i); }
+                }
+                Text { text: EditorBridge.penalty-total; color: #e0a030; vertical-alignment: center; font-size: 11px; }
+            }
+            TextEdit { accessible-label: "Notes";
+                height: 56px;
+                placeholder-text: "Notes: water level, wind…";
+                text <=> EditorBridge.notes;
+                edited => { EditorBridge.run-edited(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,646 @@
+// Data types and globals shared between the .slint views and the Rust controllers.
+// Views read these properties and invoke callbacks; all logic lives in Rust.
+
+
+// Vector overlay primitive. `commands` are SVG-style path commands in a
+// 1000 × 1000 viewbox that is stretched over the video's on-screen rectangle.
+export struct OverlayPath {
+    commands: string,
+    stroke: color,
+    fill: color,
+    width: length,
+    dashed: bool,
+}
+
+export struct OverlayLabel {
+    x: float,   // normalised 0..1
+    y: float,
+    text: string,
+    color: color,
+}
+
+// kind: 0 in, 1 out, 2 sync, 3 pause, 4 gate crossing, 5 hull key, 6 quality drop
+export struct TimelineTick {
+    pos: float,
+    kind: int,
+}
+
+export struct SourceItem {
+    name: string,
+    info: string,
+    thumb: image,
+}
+
+// A clip offered in the "copy to other clips" dialog.
+export struct CopyTarget {
+    name: string,
+    chosen: bool,
+}
+
+export struct ClipItem {
+    name: string,
+    detail: string,
+    badge: string,
+    thumb: image,
+}
+
+// Clip Editor canvas tools, grouped by purpose:
+//   Alignment & Trigger Markers: point, line, split-gate
+//   River & Boat Telemetry:      water-feature, hull-key-frame, stabilization-roi
+//                                (+ measurement: calib-two-point, calib-plane, horizon)
+export enum EditorTool {
+    none,
+    point,
+    line,
+    split-gate,
+    water-feature,
+    hull-key-frame,
+    stabilization-roi,
+    calib-two-point,
+    calib-plane,
+    horizon,
+}
+
+// Overlay & Compare coaching telestrator shapes.
+export enum TeleTool { none, line, point, arrow, freehand, circle, protractor, text, measure }
+
+// Bars (1000 × 1000 viewbox paths) per frame type, and a caption.
+export struct FrameStrip {
+    i: string,
+    p: string,
+    b: string,
+    label: string,
+}
+
+export struct GateItem {
+    name: string,
+    kind: int,           // 0 start, 1 split, 2 finish
+    crossing: string,
+    has-crossing: bool,
+    distance: string,    // metres from the previous gate ("" = unknown)
+}
+
+export struct MarkerItem {
+    name: string,
+    is-point: bool,      // point marker, else basic line
+    crossing: string,
+    has-crossing: bool,
+    is-sync: bool,       // the crossing is this clip's sync frame
+}
+
+export struct LayerItem {
+    name: string,
+    visible: bool,
+    opacity: float,
+    offset: int,
+    blend: int,
+    frame-label: string,
+    color: color,
+    paused: bool,
+    base: bool,
+    custom-color: bool,  // colour chosen by the user (not automatic)
+    can-zoom: bool,      // the clip has a zoom-follow path
+    zoomed: bool,          // lowest visible layer: drawn at 100 % as the backdrop
+}
+
+export struct HudLine {
+    text: string,
+    color: color,
+}
+
+export struct GraphSeries {
+    commands: string,
+    color: color,
+    label: string,
+}
+
+// Background work shown in the status bar. progress < 0 = still going, no
+// measure of how far.
+export struct JobItem {
+    id: int,
+    label: string,
+    progress: float,
+    can-cancel: bool,
+}
+
+export global AppBridge {
+    in property <[JobItem]> jobs;
+    callback cancel-job(int);
+    // What went wrong; stays until dismissed (empty = nothing).
+    in property <string> error;
+    callback dismiss-error();
+    // "Are you sure?" question (empty text = hidden).
+    in property <string> confirm-title;
+    in property <string> confirm-text;
+    in property <string> confirm-action;
+    callback confirm-yes();
+    callback confirm-no();
+    // Name of the project being opened (empty = none).
+    in property <string> opening;
+    callback cancel-open();
+
+    // Saved 1280 px short-GOP proxy files for fast scrubbing.
+    in property <bool> building-proxies;
+    callback build-proxies();
+
+    // Decoding on the graphics card for the live view (processor as fallback per file).
+    in-out property <bool> hw-decode;
+    callback set-hw-decode(bool);
+    // It is on, but the graphics card could not be used.
+    in property <bool> hw-failed;
+
+    // Recent projects and crash recovery
+    in property <[string]> recent-projects;
+    callback open-recent(int);
+    // One-off notice banner (e.g. a project was updated on opening).
+    in property <string> notice;
+    in property <bool> notice-can-save;
+    // The notice is about videos that moved: offer to find them.
+    in property <bool> notice-can-locate;
+    callback locate-missing();
+    callback dismiss-notice();
+    in property <bool> recovery-available;
+    in property <string> recovery-label;
+    callback restore-recovery();
+    callback discard-recovery();
+
+    in property <string> project-name: "Untitled";
+    in property <string> status;
+    in-out property <int> proxy-index: 2;
+    in property <[string]> proxy-options: ["Proxy 540p", "Proxy 720p", "Proxy 1080p", "Full resolution"];
+    callback open-project();
+    callback save-project();
+    callback save-project-as();
+    callback new-project();
+    callback tab-changed(int);
+    callback set-proxy(int);
+
+    // Workspace tab (kept here so it survives theatre mode).
+    in-out property <int> current-tab;
+    // Counted up to hand the keyboard back to the view on screen.
+    in-out property <int> focus-request;
+    in-out property <bool> show-shortcuts;
+    // "Save changes?" question (empty = hidden).
+    in property <string> unsaved-prompt;
+    callback unsaved-save();
+    callback unsaved-discard();
+    callback unsaved-cancel();
+
+    // View modes
+    in property <bool> theatre;
+    in property <bool> fullscreen;
+    in property <bool> viewer-open;
+    callback toggle-theatre();
+    callback exit-theatre();
+    callback toggle-fullscreen();
+    callback pop-out-viewer();
+
+    // Sound of the playing video (speaker button in every transport).
+    in-out property <bool> sound-on: true;
+    in property <bool> sound-available: true;
+    callback sound-toggled();
+
+    // Undo / redo (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y)
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    callback undo();
+    callback redo();
+}
+
+export global EditorBridge {
+    // Page of the right-hand panel: clip, course, boat, zoom.
+    in-out property <int> side-tab;
+
+    // Source bin
+    in property <[SourceItem]> sources;
+    in property <int> active-source: -1;
+    callback import-sources();
+    callback select-source(int);
+    callback remove-source(int);
+
+    // Viewport
+    in property <image> frame;
+    in property <[OverlayPath]> overlay-paths;
+    in property <[OverlayLabel]> overlay-labels;
+    in-out property <bool> show-overlays: true;
+    callback overlays-toggled();
+    callback canvas-pressed(float, float);
+    callback canvas-dragged(float, float);
+    callback canvas-released(float, float);
+
+    // Transport (positions normalised over the whole source)
+    in property <float> position;
+    in property <[TimelineTick]> ticks;
+    in property <float> range-start: -1;
+    in property <float> range-end: -1;
+    in property <string> timecode;
+    in property <string> shuttle-label;
+    in property <bool> playing;
+    callback scrub(float);
+    callback step(int);
+    callback shuttle(int);     // -1 = J, 0 = K, 1 = L
+    callback toggle-play();
+    // Playback repeats In to Out (the whole video while they are not set).
+    in-out property <bool> loop-enabled;
+
+    // Marks (-1 = unset)
+    in property <int> mark-in: -1;
+    in property <int> mark-out: -1;
+    in property <int> mark-sync: -1;
+    in property <int> mark-sync2: -1;
+    in property <int> mark-sync3: -1;
+    callback set-in();
+    callback set-out();
+    callback set-sync();
+    callback set-extra-sync(int);    // 1 = Sync 2, 2 = Sync 3
+    callback clear-extra-sync(int);
+    callback jump-to(int);
+
+    // Slalom pauses
+    in property <bool> pause-here;
+    in property <string> pause-summary;
+    // Paddle strokes marked by hand (S): blade entries, each side counts.
+    in property <bool> stroke-here;
+    in property <string> stroke-summary;
+    callback toggle-stroke();
+    callback find-strokes();
+    // Evenly spaced pictures of the whole video, shown along the timeline.
+    in property <[image]> filmstrip;
+    callback toggle-pause();
+
+    // Extracted clips bin + run metadata
+    in property <[ClipItem]> clips;
+    in property <int> selected-clip: -1;
+    in property <bool> editing-existing;
+    in-out property <string> clip-name;
+    in-out property <string> paddler;
+    in-out property <int> discipline;
+    in-out property <int> boat-class;
+    in-out property <int> penalty;
+    in-out property <string> notes;
+    in property <[string]> disciplines;
+    in property <[string]> boat-classes;
+    in property <[string]> penalties;
+    in property <[string]> gate-penalties;   // "G3 +2", sorted by gate
+    in property <string> penalty-total;
+    callback add-gate-penalty(int, int);     // gate number, seconds (2 or 50)
+    callback remove-gate-penalty(int);
+    callback run-edited();
+    callback select-clip(int);
+    callback delete-clip(int);
+    callback save-clip();
+    callback new-clip();
+
+    // Canvas tools. Selecting the active tool again (or Esc with nothing in
+    // progress) switches back to `none`.
+    in property <EditorTool> active-tool;
+    callback select-tool(EditorTool);
+    in-out property <int> gate-kind;     // 0 start, 1 split, 2 finish
+    in-out property <int> water-kind;
+    in property <[string]> water-kinds;
+    in-out property <int> hull-step: 5;
+    in property <string> tool-hint;
+    in property <bool> shape-in-progress;
+    callback finish-shape();
+    callback cancel-shape();
+
+    // Camera setup scope: 0 = global tripod, 1 = this clip only
+    in-out property <int> setup-scope;
+    callback scope-changed();
+    // Saved camera setups (templates) by name.
+    in property <[string]> setup-templates;
+    in-out property <int> setup-template-index;
+    in-out property <string> setup-template-name;
+    callback save-setup-template();
+    callback apply-setup-template();
+    callback delete-setup-template();
+
+    // Point / line alignment markers
+    in property <[MarkerItem]> markers;
+    callback record-marker(int);
+    callback clear-marker-crossing(int);
+    callback delete-marker(int);
+    callback sync-to-marker(int);
+
+    // Split gates
+    in property <[GateItem]> gates;
+    callback set-gate-distance(int, string);
+    callback rename-trigger(bool, int, string);   // is-gate, row, new name
+    callback record-gate(int);
+    callback clear-gate-crossing(int);
+    callback delete-gate(int);
+    callback auto-gates();
+
+    // Calibration
+    in-out property <string> calib-meters: "10";
+    in-out property <string> calib-width: "10";
+    in-out property <string> calib-length: "40";
+    in property <string> calib-status;
+    // Speed calibration wizard: 0 closed, 1 choose a method, 2 use the boat,
+    // 3 two marks, 4 rectangle on the water.
+    in-out property <int> calib-wizard;
+    in-out property <string> calib-boat-m: "3.5";
+    callback open-calib-wizard();
+    callback calib-from-boat();
+    callback clear-calibration();
+
+    // Hull track / water / misc setup
+    in property <string> hull-status;
+    in property <string> setup-summary;
+    callback delete-hull-key();
+    // Automatic bow/stern tracking from the keyframe at or before the playhead.
+    in property <bool> tracking;
+    in property <float> track-progress;
+    callback auto-track();
+    // Tracks backwards from the key at or after the playhead.
+    callback auto-track-back();
+    // Re-tracks from the key before the playhead up to the next key, replacing
+    // the auto-tracked keys in between.
+    callback retrack-between();
+    // "Copy to other clips": from the clip being edited to the ticked ones.
+    in-out property <bool> copy-open;
+    in property <string> copy-name;
+    in-out property <[CopyTarget]> copy-targets;
+    in-out property <bool> copy-paddler: true;
+    in-out property <bool> copy-event: true;
+    in-out property <bool> copy-notes;
+    in-out property <bool> copy-marks;
+    in-out property <bool> copy-track;
+    in-out property <bool> copy-setup;
+    callback open-copy();
+    callback copy-tick-all(bool);
+    callback apply-copy();
+    // Auto-tracked keys the tracker was unsure about: how many, go to the
+    // next (1) or previous (-1), and accept the one on this frame.
+    in property <int> doubtful-count;
+    in property <bool> doubtful-here;
+    callback go-doubtful(int);
+    callback accept-key();
+    // Smooths the auto-tracked keys (hand-placed keys stay put).
+    callback smooth-track();
+    // Zoom-follow: a moving crop worked out from the bow & stern track.
+    in property <bool> zoom-available;        // at least two bow & stern keys
+    in property <bool> zoom-enabled;
+    in-out property <int> zoom-mode;          // 0 keep boat size, 1 fixed zoom
+    in-out property <float> zoom-fill: 0.45;  // share of the view the boat spans
+    in-out property <float> zoom-factor: 2.0;
+    in-out property <float> zoom-smoothing: 0.5;
+    in-out property <bool> zoom-preview: true;
+    callback set-zoom-enabled(bool);
+    callback zoom-edited();
+    // Auto-split the active source into runs by motion.
+    in property <bool> splitting;
+    in property <float> split-progress;
+    callback auto-split();
+    callback stop-track();
+    // Tracks every clip that has a starting bow & stern key, one by one.
+    callback track-all();
+    callback clear-hull();
+    callback undo-water();
+    callback clear-horizon();
+    callback clear-roi();
+}
+
+// Preferences edited on the Settings page and kept between runs. Compare
+// display toggles and the toolbar's video options live on their own bridges
+// and are edited there too, so both places always agree.
+export global SettingsBridge {
+    in-out property <bool> open;
+    in property <string> version;
+    in property <string> author;
+    // General
+    in-out property <int> autosave-minutes: 1;
+    in-out property <float> layer-opacity: 0.5;
+    // Bow & stern points
+    in-out property <float> key-opacity: 0.3;
+    in-out property <float> key-size: 1.0;
+    in-out property <bool> clean-keys;
+    in-out property <bool> editor-track-line: true;
+    in-out property <float> key-border: 0.15;
+    // Zoom-follow defaults
+    in-out property <float> zoom-fill: 0.45;
+    in-out property <float> zoom-smoothing: 0.5;
+    // Overlay lines
+    in-out property <float> line-scale: 1.0;
+    // Appearance
+    in-out property <bool> light-theme;
+    // How the window is drawn from the next start: 0 automatic, 1 graphics
+    // card, 2 processor; and what this run uses.
+    in-out property <int> renderer;
+    in property <bool> drawing-on-cpu;
+    in-out property <bool> auto-proxies: true;
+    // Most space proxy files may take (GB, 0 = no limit), and what they take.
+    in-out property <int> proxy-limit-gb: 20;
+    in property <string> proxy-usage;
+    callback proxy-limit-changed();
+    callback measure-proxies();
+    callback clear-proxies();
+    in-out property <float> viewer-scale: 1.5;
+    // `preview` applies a change without saving (while a slider moves);
+    // `changed` applies and saves.
+    callback preview();
+    callback changed();
+    callback reset();
+    callback clear-recent();
+}
+
+export global CompareBridge {
+    // Page of the left-hand panel (layers, sync, quality, export) and group
+    // of the tool row (draw, layout, inspect, show).
+    in-out property <int> side-tab;
+    in-out property <int> tool-group;
+    in-out property <bool> graph-open: true;
+
+    // Colours offered for layers; set-layer-color(layer, -1) = automatic.
+    in property <[color]> layer-palette;
+    callback set-layer-color(int, int);
+    // Moves a layer to a new position in the stack (drag to reorder).
+    callback move-layer-to(int, int);
+    // Layer stack
+    in property <[string]> clip-choices;
+    in property <[LayerItem]> layers;
+
+    // Which sync point lines the layers up (0 = Sync 1); a slot is only
+    // available when every layer has it.
+    in-out property <int> sync-slot;
+    in property <[bool]> sync-available: [true, false, false];
+    callback set-sync-slot(int);
+    // Lines layers up with layer 1 on a shared sound (sets their offsets).
+    callback sync-by-sound();
+    in property <bool> sound-syncing;
+    // What the last sync by sound did, per layer (empty = nothing to show).
+    in property <string> sound-report;
+    callback undo-sound-sync();
+
+    // Clip groups (row 0 = all clips) for swapping the compared runs.
+    in property <[string]> group-names: ["All clips"];
+    in-out property <int> group-index;
+    in property <string> group-name;
+    in property <[string]> group-candidates;
+    callback group-selected(int);
+    callback new-group(string);
+    callback rename-group(string);
+    callback delete-group();
+    callback load-group();
+    callback add-to-group(int);
+    callback remove-from-group(int);
+    in property <[string]> blend-modes: ["Normal", "Difference", "Heatmap"];
+    callback add-layer(int);
+    callback remove-layer(int);
+    callback move-layer(int, int);
+    callback set-visible(int, bool);
+    callback set-opacity(int, float);
+    callback nudge(int, int);
+    callback set-blend(int, int);
+    callback set-zoom(int, bool);
+
+    // Canvas
+    in property <image> frame;
+    in property <[OverlayPath]> overlay-paths;
+    in property <[OverlayLabel]> overlay-labels;
+    in property <[HudLine]> hud-lines;
+    callback canvas-pressed(float, float);
+    callback canvas-dragged(float, float);
+    callback canvas-released(float, float);
+
+    // Layout: 0 overlay, 1 side by side, 2 top / bottom, 3 grid
+    in-out property <int> layout;
+    in property <[string]> layouts: ["Overlay", "Side by side", "Top / bottom", "Grid", "Pairs"];
+
+    // Analysis toggles (any change calls toggles-changed)
+    in-out property <bool> pauses-enabled: true;
+    in-out property <bool> gate-lock;
+    in-out property <bool> ghosts-enabled;
+    in-out property <int> ghost-count: 6;
+    in-out property <int> ghost-spacing: 5;
+    // Boats at full strength over a blended river (overlay layout).
+    in-out property <bool> solid-boats;
+    in-out property <float> solid-sensitivity: 0.5;
+    in property <bool> opacity-even: true;   // every visible layer has the same share
+    callback even-opacity();
+    in property <string> solid-note;   // why it shows nothing right now
+    in-out property <bool> show-water: true;
+    in-out property <bool> show-gates: true;
+    // Purple/pink sync & alignment markers: display only, syncing still uses them.
+    in-out property <bool> show-markers: true;
+    // Zoom-follow shown in a corner window (picture-in-picture) instead of
+    // zooming the whole view.
+    in-out property <bool> zoom-inset: false;
+    in-out property <bool> show-trails: true;
+    in-out property <bool> show-line-gap: false;
+    in-out property <bool> show-hull: true;
+    in-out property <bool> show-hud: true;
+    in-out property <bool> show-annotations: true;
+    in-out property <bool> mirror-drawings: true;
+    in-out property <bool> stabilize;
+    in-out property <bool> wipe-enabled;
+    in-out property <bool> wipe-vertical: true;
+    in-out property <float> wipe-pos: 0.5;
+    in-out property <bool> loupe-enabled;
+    in-out property <int> loupe-zoom-index: 1;
+    in property <[string]> loupe-zooms: ["2×", "4×", "6×", "8×"];
+    callback toggles-changed();
+
+    // Telestrator
+    in property <TeleTool> active-tele-tool;
+    callback select-tele-tool(TeleTool);
+    in-out property <int> tele-color;
+    in property <[color]> tele-colors: [#ffde3a, #ff4d4d, #4dd2ff, #ffffff];
+    // What the Text tool writes where you click.
+    in-out property <string> tele-text: "Note";
+    in property <string> tele-hint;
+    callback tele-undo();
+    callback tele-clear();
+
+    // Transport (positions normalised over the comparison range)
+    in property <float> position;
+    in property <[TimelineTick]> ticks;
+    in property <string> timecode;
+    in property <bool> playing;
+    in property <[string]> speeds: ["0.1×", "0.25×", "0.5×", "1.0×"];
+    in-out property <int> speed-index: 3;
+    callback scrub(float);
+    callback step(int);
+    callback shuttle(int);
+    callback toggle-play();
+    callback go-zero();
+    callback set-speed(int);
+    // Looped playback: the whole comparison, or the section marked with
+    // loop-mark (true = its start) or around a gate. Start and end are places
+    // on the timeline (-1 = none to show).
+    in-out property <bool> loop-enabled;
+    in property <bool> loop-marked;
+    in property <float> loop-start: -1;
+    in property <float> loop-end: -1;
+    callback loop-toggled();
+    callback loop-mark(bool);
+    callback loop-gate();
+    callback loop-clear();
+
+    // Quality metrics
+    in-out property <int> metric-a;
+    in-out property <int> metric-b: 1;
+    in-out property <int> metric-kind;   // sparkline shows 0 PSNR, 1 SSIM, 2 VMAF
+    in property <string> sparkline;
+    in property <string> metrics-status;
+    in property <float> metrics-progress: -1;
+    in property <[string]> layer-names;
+    callback compute-metrics();
+    callback metric-kind-changed();
+    callback metric-layers-changed();
+    callback run-vmaf();
+    callback next-worst();
+    // Frame type / size strips for the A and B layers, and the frames under
+    // the playhead ("A: P frame, 23.1 kB · B: …").
+    in property <[FrameStrip]> frame-strips;
+    in property <string> frame-here;
+
+    // Speed graph
+    in property <[GraphSeries]> graph-series;
+    in property <float> graph-playhead;
+    in property <string> graph-max-label;
+    in property <string> graph-note;
+    in-out property <int> graph-unit;   // 0 m/s, 1 km/h
+    in-out property <int> graph-mode;   // 0 boat speed, 1 time gap to layer 1, 2 stroke rate
+    in property <string> graph-min-label;
+    in property <float> graph-zero: 1;  // normalised y of the zero line
+    callback graph-unit-changed();
+
+    // Export
+    callback export-png();
+    callback export-mp4();
+    callback export-phone();
+    callback export-gif();
+    callback export-report();
+    in-out property <int> export-slow: 1;   // MP4 slow-motion factor (1, 2, 4)
+    // Video export range: In/Out set at the playhead.
+    in property <string> export-range-label: "Whole comparison";
+    in property <bool> export-range-set;
+    callback export-mark-in();
+    callback export-mark-out();
+    callback export-clear-range();
+    // One MP4 of the comparison plus one per layer, into a folder.
+    callback export-batch();
+}
+
+export global LeaderboardBridge {
+    in property <[[StandardListViewItem]]> rows;
+    in property <string> summary;
+    callback sort-by(int, bool);
+    callback open-row(int);
+    callback export-csv();
+    // Filters (index 0 = all). The table, CSV and chart show matching runs.
+    in property <[string]> group-choices;
+    in property <[string]> discipline-choices;
+    in property <[string]> class-choices;
+    in-out property <int> filter-group;
+    in-out property <int> filter-discipline;
+    in-out property <int> filter-class;
+    in-out property <string> filter-text;
+    callback filters-changed();
+    // Per-gate chart: seconds behind the best split at each gate.
+    in property <[GraphSeries]> gap-series;
+    in property <[string]> gap-gates;
+    in property <string> gap-max-label;
+    in property <string> gap-note;
+}

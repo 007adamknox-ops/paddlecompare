@@ -1,0 +1,84 @@
+// The strip along the bottom of the window: what just happened, and every
+// background job with its progress and a way to stop it.
+import { Button, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import { AppBridge } from "../bridge.slint";
+import { Theme } from "../theme.slint";
+
+export component StatusBar inherits Rectangle {
+    height: 32px;
+    background: Theme.bg1;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 14px;
+        Text {
+            text: AppBridge.status;
+            color: Theme.muted;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        for job in AppBridge.jobs: HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 6px;
+            Text { text: job.label; color: Theme.soft; vertical-alignment: center; overflow: elide; max-width: 300px; }
+            VerticalLayout {
+                alignment: center;
+                ProgressIndicator { width: 110px; progress: max(0, job.progress); indeterminate: job.progress < 0; }
+            }
+            if job.progress >= 0: Text {
+                width: 36px;
+                text: "\{round(job.progress * 100)} %";
+                color: Theme.muted;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+            if job.can-cancel: VerticalLayout {
+                alignment: center;
+                Button { width: 72px; height: 26px; text: "Cancel"; accessible-label: "Cancel " + job.label; clicked => { AppBridge.cancel-job(job.id); } }
+            }
+        }
+    }
+}
+
+// A message across the window with its buttons (as children). Grows with a
+// long text, and scrolls once it would take too much of the window.
+export component MessageBar inherits Rectangle {
+    in property <string> text;
+    in property <color> ink;
+
+    height: clamp(message.preferred-height + 16px, 44px, 156px);
+    HorizontalLayout {
+        padding: 6px;
+        padding-left: 12px;
+        spacing: 12px;
+        area := ScrollView {
+            // Its own least height is more than a one-line bar has.
+            min-height: 0px;
+            horizontal-stretch: 1;
+            content-width: self.width;
+            content-height: max(self.height, message.preferred-height);
+            message := Text {
+                // Clear of the scroll bar.
+                width: area.width - 14px;
+                height: max(area.height, self.preferred-height);
+                text: root.text;
+                color: root.ink;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// What went wrong, until dismissed.
+export component ErrorBar inherits MessageBar {
+    background: Theme.error-bar;
+    ink: Theme.error-ink;
+    text: "⚠ " + AppBridge.error;
+    Button { text: "Dismiss"; clicked => { AppBridge.dismiss-error(); } }
+}

@@ -1,0 +1,44 @@
+// Comparison left-hand panel: a page each for the layers, lining them up,
+// picture quality and exports.
+
+import { ScrollView } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+import { TabStrip } from "../widgets/tab_strip.slint";
+import { LayersPage } from "layers_page.slint";
+import { SyncPage } from "sync_page.slint";
+import { QualityPage } from "quality_page.slint";
+import { ExportPage } from "export_page.slint";
+
+export component CompareSidePanel inherits VerticalLayout {
+    // Gives keyboard focus back to the comparison after a click.
+    callback refocus();
+
+    width: 380px;
+    spacing: 8px;
+
+    TabStrip {
+        even: true;
+        tabs: ["Layers", "Sync", "Quality", "Export"];
+        tips: [
+            "Clips to compare, their order, opacity and blend, and clip groups",
+            "Line runs up on a sync point, a sound or every gate; 2 s pauses",
+            "PSNR, SSIM and VMAF, worst frames and frame types",
+            "Still, PDF report, videos and GIF",
+        ];
+        marks: [false, CompareBridge.gate-lock || CompareBridge.pauses-enabled, false, CompareBridge.export-range-set];
+        current: CompareBridge.side-tab;
+        selected(i) => { CompareBridge.side-tab = i; root.refocus(); }
+    }
+
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            padding-right: 10px;
+            if CompareBridge.side-tab == 0: LayersPage { refocus => { root.refocus(); } }
+            if CompareBridge.side-tab == 1: SyncPage { refocus => { root.refocus(); } }
+            if CompareBridge.side-tab == 2: QualityPage { refocus => { root.refocus(); } }
+            if CompareBridge.side-tab == 3: ExportPage { refocus => { root.refocus(); } }
+        }
+    }
+}

@@ -1,0 +1,226 @@
+// Small building blocks shared by the Clip Editor panels.
+
+import { AppBridge, EditorBridge, EditorTool } from "../bridge.slint";
+import { Button, LineEdit } from "std-widgets.slint";
+import { ToolButton } from "../widgets/tool_bar.slint";
+import { FocusRing } from "../widgets/keys.slint";
+import { Theme } from "../theme.slint";
+
+export component BinRow inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> badge;
+    in property <image> thumb;
+    in property <bool> selected;
+    callback activate();
+    callback remove();
+
+    accessible-role: list-item;
+    accessible-label: subtitle == "" ? title : title + ", " + subtitle;
+    accessible-item-selectable: true;
+    accessible-item-selected: selected;
+    accessible-action-default => { root.activate(); }
+
+    height: 46px;
+    background: selected ? Theme.selected : touch.has-hover ? Theme.row-hover : transparent;
+    border-radius: 4px;
+
+    touch := TouchArea { clicked => { root.activate(); } }
+    FocusRing { radius: 4px; pressed => { root.activate(); } }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 10px;   // clear of the scroll bar
+        spacing: 6px;
+        Rectangle {
+            width: 64px;
+            background: Theme.bg0;
+            border-radius: 3px;
+            clip: true;
+            Image { width: parent.width; height: parent.height; source: thumb; image-fit: cover; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: title; overflow: elide; }
+            Text { text: subtitle; color: Theme.dim; font-size: 11px; overflow: elide; }
+        }
+        if badge != "": Text { text: badge; color: Theme.warn; font-size: 11px; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            Button { text: "✕"; accessible-label: "Remove " + root.title; clicked => { root.remove(); } }
+        }
+    }
+}
+
+export component FieldRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 6px;
+    Text { text: label; vertical-alignment: center; min-width: 84px; color: Theme.subtle; }
+    @children
+}
+
+// A number box that shares its row, for rows in narrow panels.
+export component NumberEdit inherits LineEdit {
+    min-width: 56px;
+    preferred-width: 56px;
+    horizontal-stretch: 1;
+    input-type: decimal;
+}
+
+export global Accent {
+    out property <color> align: #c08cff;
+    out property <color> telemetry: #3ca8ff;
+    out property <color> point: #ff78dc;
+    out property <color> line: #be8cff;
+}
+
+// Small action button used inside marker / gate rows.
+export component RowAction inherits ToolButton {
+    min-height: 24px;
+}
+
+// Click-to-rename label: commits on Enter or when focus leaves.
+export component NameEdit inherits LineEdit {
+    callback renamed(string);
+    accessible-label: "Name of " + root.text;
+    property <string> committed: self.text;
+    accepted(t) => { root.renamed(t); }
+    changed has-focus => {
+        if !self.has-focus && self.text != committed { root.renamed(self.text); }
+    }
+}
+
+// A point / line alignment marker and this clip's bow crossing of it.
+export component MarkerRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> is-point;
+    in property <string> crossing;
+    in property <bool> has-crossing;
+    in property <bool> is-sync;
+    callback record();
+    callback sync();
+    callback clear();
+    callback remove();
+    callback renamed(string);
+
+    background: Theme.bg1b;
+    border-radius: 5px;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: is-point ? "●" : "/";
+                color: is-point ? Accent.point : Accent.line;
+                font-weight: 700;
+                vertical-alignment: center;
+                width: 12px;
+            }
+            NameEdit { text: name; horizontal-stretch: 1; renamed(t) => { root.renamed(t); } }
+            Text {
+                text: is-sync ? crossing + " · SYNC" : crossing;
+                color: is-sync ? #50e678 : has-crossing ? Theme.text : Theme.faint;
+                font-family: "monospace";
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            RowAction { icon: "●"; text: "Here"; label: name + " is crossed here"; tip: "The bow crosses at this frame"; accent: Accent.align; clicked => { root.record(); } }
+            RowAction {
+                icon: "⇄";
+                text: "Sync";
+                label: "Sync at " + name; tip: "Use this crossing as the clip's sync point";
+                accent: #50e678;
+                active: is-sync;
+                enabled: has-crossing;
+                clicked => { root.sync(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            RowAction { icon: "⌫"; label: "Clear the crossing of " + name; tip: "Clear this clip's crossing"; enabled: has-crossing; clicked => { root.clear(); } }
+            RowAction { icon: "✕"; label: "Remove " + name; tip: "Remove it from the course"; clicked => { root.remove(); } }
+        }
+    }
+}
+
+// An ordered split gate, its course distance from the previous gate, and
+// this clip's bow crossing.
+export component GateRow inherits Rectangle {
+    in property <string> name;
+    in property <int> kind;
+    in property <string> crossing;
+    in property <bool> has-crossing;
+    in property <string> distance;
+    callback record();
+    callback clear();
+    callback remove();
+    callback distance-edited(string);
+    callback renamed(string);
+
+    background: Theme.bg1b;
+    border-radius: 5px;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                width: 6px;
+                background: kind == 0 ? #50e678 : kind == 1 ? #ffd400 : #ff5050;
+                border-radius: 2px;
+            }
+            NameEdit { text: name; horizontal-stretch: 1; renamed(t) => { root.renamed(t); } }
+            if kind != 0: HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 3px;
+                Text { text: "+"; color: Theme.muted; vertical-alignment: center; }
+                LineEdit {
+                    width: 58px;
+                    text: root.distance;
+                    placeholder-text: "dist";
+                    accessible-label: "Metres to " + root.name + " from the gate before";
+                    input-type: decimal;
+                    edited(t) => { root.distance-edited(t); }
+                }
+                Text { text: "m"; color: Theme.muted; vertical-alignment: center; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: crossing;
+                color: has-crossing ? Theme.text : Theme.faint;
+                font-family: "monospace";
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            RowAction { icon: "●"; text: "Here"; label: name + " is crossed here"; tip: "The bow crosses at this frame"; accent: Accent.align; clicked => { root.record(); } }
+            RowAction { icon: "⌫"; label: "Clear the crossing of " + name; tip: "Clear this clip's crossing"; enabled: has-crossing; clicked => { root.clear(); } }
+            RowAction { icon: "✕"; label: "Remove " + name; tip: "Remove it from the course"; clicked => { root.remove(); } }
+        }
+    }
+}
+
+// One page of the editor's side panel.
+export component EditorTab inherits VerticalLayout {
+    in property <EditorTool> tool;
+    // Gives keyboard focus back to the editor after a click.
+    callback refocus();
+    alignment: start;
+    spacing: 8px;
+}
+
+// What to do with the tool in hand, and buttons to finish or cancel a shape.
+export component ToolHelp inherits VerticalLayout {
+    spacing: 6px;
+    if EditorBridge.active-tool != EditorTool.none && EditorBridge.tool-hint != "": Text { text: EditorBridge.tool-hint; wrap: word-wrap; color: Theme.hint; font-size: 12px; }
+    if EditorBridge.shape-in-progress: HorizontalLayout {
+        spacing: 6px;
+        Button { Tooltip { text: @markdown("Finish the shape being drawn"); } text: "Finish [Enter]"; primary: true; clicked => { EditorBridge.finish-shape(); AppBridge.focus-request += 1; } }
+        Button { Tooltip { text: @markdown("Cancel the shape being drawn"); } text: "Cancel [Esc]"; clicked => { EditorBridge.cancel-shape(); AppBridge.focus-request += 1; } }
+    }
+}

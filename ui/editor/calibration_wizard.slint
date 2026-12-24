@@ -1,0 +1,89 @@
+// Speed calibration wizard, floating over the video: what to measure with,
+// then how.
+
+import { EditorBridge, EditorTool } from "../bridge.slint";
+import { ToolButton } from "../widgets/tool_bar.slint";
+import { Theme } from "../theme.slint";
+import { Accent, FieldRow, NumberEdit } from "rows.slint";
+
+export component CalibrationWizard inherits Rectangle {
+    // Gives keyboard focus back to the editor after a click.
+    callback refocus();
+
+    width: 340px;
+    height: wiz.preferred-height;
+    background: Theme.bg1;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Accent.telemetry;
+    TouchArea { }   // keep clicks off the video underneath
+    wiz := VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            Text {
+                text: EditorBridge.calib-wizard == 1 ? "Calibrate speed · 1 of 2: what to measure with" : "Calibrate speed · 2 of 2";
+                color: Theme.text-strong; font-weight: 600; horizontal-stretch: 1; wrap: word-wrap;
+            }
+            ToolButton { tip: "Close the wizard"; label: "Close the wizard"; text: "✕"; clicked => { EditorBridge.calib-wizard = 0; root.refocus(); } }
+        }
+        if EditorBridge.calib-wizard == 1: VerticalLayout {
+            spacing: 6px;
+            Text { text: "Speed needs to know how many metres a distance on the video is. Pick one:"; color: Theme.subtle; wrap: word-wrap; font-size: 11px; }
+            ToolButton {
+                icon: "◂▸"; text: "Use the boat (quickest)"; accent: Accent.telemetry;
+                tip: "The marked boat on this frame is the ruler. Best when the boat is side-on to the camera";
+                clicked => { EditorBridge.calib-wizard = 2; root.refocus(); }
+            }
+            ToolButton {
+                icon: "↔"; text: "Two marks a known distance apart"; accent: Accent.telemetry;
+                tip: "E.g. two gate poles or bank markers you have measured";
+                clicked => { EditorBridge.calib-wizard = 3; EditorBridge.select-tool(EditorTool.calib-two-point); root.refocus(); }
+            }
+            ToolButton {
+                icon: "▱"; text: "Rectangle on the water (most accurate)"; accent: Accent.telemetry;
+                tip: "Four corners of a measured rectangle; corrects for perspective so speeds stay right across the picture";
+                clicked => { EditorBridge.calib-wizard = 4; EditorBridge.select-tool(EditorTool.calib-plane); root.refocus(); }
+            }
+        }
+        if EditorBridge.calib-wizard == 2: VerticalLayout {
+            spacing: 6px;
+            Text { text: "Go to a frame where the whole boat is side-on to the camera and its bow & stern are marked (or tracked)."; color: Theme.subtle; wrap: word-wrap; font-size: 11px; }
+            FieldRow { label: "Boat length m"; NumberEdit { accessible-label: "Boat length in metres"; text <=> EditorBridge.calib-boat-m; } }
+            Text { text: "Filled in from the boat class: K1/C1 slalom 3.5 m, wildwater K1 4.5 m, C1 4.3 m. Change it if your boat differs."; color: Theme.dim2; wrap: word-wrap; font-size: 10px; }
+            HorizontalLayout {
+                spacing: 6px;
+                ToolButton { text: "‹ Back"; clicked => { EditorBridge.calib-wizard = 1; root.refocus(); } }
+                Rectangle { horizontal-stretch: 1; }
+                ToolButton { text: "Calibrate from this frame"; accent: Accent.telemetry; active: true; clicked => { EditorBridge.calib-from-boat(); root.refocus(); } }
+            }
+        }
+        if EditorBridge.calib-wizard == 3: VerticalLayout {
+            spacing: 6px;
+            FieldRow { label: "Distance m"; NumberEdit { accessible-label: "Distance in metres"; text <=> EditorBridge.calib-meters; } }
+            Text { text: "Now drag on the video from one mark to the other. The scale is set when you let go."; color: Theme.subtle; wrap: word-wrap; font-size: 11px; }
+            HorizontalLayout {
+                spacing: 6px;
+                ToolButton { text: "‹ Back"; clicked => { EditorBridge.calib-wizard = 1; EditorBridge.select-tool(EditorTool.none); root.refocus(); } }
+                Rectangle { horizontal-stretch: 1; }
+                ToolButton { text: "Done"; accent: Accent.telemetry; active: true; clicked => { EditorBridge.calib-wizard = 0; EditorBridge.select-tool(EditorTool.none); root.refocus(); } }
+            }
+        }
+        if EditorBridge.calib-wizard == 4: VerticalLayout {
+            spacing: 6px;
+            FieldRow {
+                label: "Width × length m";
+                NumberEdit { accessible-label: "Width in metres"; text <=> EditorBridge.calib-width; }
+                NumberEdit { accessible-label: "Length in metres"; text <=> EditorBridge.calib-length; }
+            }
+            Text { text: "Click the corners in this order: near-left, near-right, far-right, far-left. Width runs across the river at the near side, length runs away from the camera."; color: Theme.subtle; wrap: word-wrap; font-size: 11px; }
+            HorizontalLayout {
+                spacing: 6px;
+                ToolButton { text: "‹ Back"; clicked => { EditorBridge.calib-wizard = 1; EditorBridge.select-tool(EditorTool.none); root.refocus(); } }
+                Rectangle { horizontal-stretch: 1; }
+                ToolButton { text: "Done"; accent: Accent.telemetry; active: true; clicked => { EditorBridge.calib-wizard = 0; EditorBridge.select-tool(EditorTool.none); root.refocus(); } }
+            }
+        }
+        Text { text: EditorBridge.calib-status; color: Theme.hint; font-size: 10px; wrap: word-wrap; }
+    }
+}
