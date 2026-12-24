@@ -46,7 +46,7 @@ impl Output {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("Sound needs the pw-cat program (package pipewire-utils): {e}"))?;
+            .map_err(|e| format!("Sound needs the pw-cat program (package pipewire-utils, or pipewire-bin on Debian and Ubuntu): {e}"))?;
         let pipe = child.stdin.take();
         *player.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
         let pipe = pipe.ok_or("Sound could not be sent to pw-cat")?;

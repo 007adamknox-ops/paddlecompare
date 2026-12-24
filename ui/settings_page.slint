@@ -318,7 +318,7 @@ export component SettingsPage inherits Rectangle {
                             Row {
                                 label: "GPU decoding";
                                 hint: AppBridge.hw-decode && AppBridge.hw-failed
-                                    ? "Now: the processor, because this graphics card can't decode video. NVIDIA cards need the xorg-x11-drv-nvidia-cuda-libs package; turn this off and on again after installing it"
+                                    ? "Now: the processor, because this graphics card can't decode video. NVIDIA cards need the driver's part for it (on Fedora the package xorg-x11-drv-nvidia-cuda-libs); turn this off and on again after installing it"
                                     : "Decode on the graphics card when it supports the video";
                                 CheckBox {
                                     accessible-label: "GPU decoding";

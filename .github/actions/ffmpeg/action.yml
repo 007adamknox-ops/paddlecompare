@@ -1,0 +1,37 @@
+name: FFmpeg
+description: Fetches the FFmpeg build that the Windows app and the AppImage are made with, and shipped with
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        # A fixed build with x264, checked before use. Month-end builds are
+        # kept longest there. packaging/THIRD-PARTY.txt names it too.
+        TAG: autobuild-2026-11-30-12-45
+        BUILD: ffmpeg-n9.1-7-gb19b76de55
+      run: |
+        case "$RUNNER_OS" in
+          Windows)
+            build="$BUILD-win64-gpl-shared-9.1" kind=zip
+            sum=65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4 ;;
+          Linux)
+            build="$BUILD-linux64-gpl-shared-9.1" kind=tar.xz
+            sum=85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5 ;;
+          *) echo "No FFmpeg chosen for $RUNNER_OS" >&2; exit 1 ;;
+        esac
+        mkdir -p "$RUNNER_TEMP/ffmpeg"
+        cd "$RUNNER_TEMP/ffmpeg"
+        curl --proto '=https' --tlsv1.2 -fsSL -o "ffmpeg.$kind" "https://github.com/BtbN/FFmpeg-Builds/releases/download/$TAG/$build.$kind"
+        echo "$sum *ffmpeg.$kind" | sha256sum -c -
+        if [ "$RUNNER_OS" = Windows ]; then
+          7z x -y ffmpeg.zip > /dev/null
+          dir="$(cygpath -w "$PWD/$build")"
+          echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+          echo "$dir\\bin" >> "$GITHUB_PATH"
+        else
+          tar -xf ffmpeg.tar.xz
+          dir="$PWD/$build"
+          echo "LD_LIBRARY_PATH=$dir/lib" >> "$GITHUB_ENV"
+          echo "$dir/bin" >> "$GITHUB_PATH"
+        fi
+        echo "FFMPEG_DIR=$dir" >> "$GITHUB_ENV"

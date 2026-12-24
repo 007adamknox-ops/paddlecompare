@@ -1,0 +1,7 @@
+#!/bin/sh
+# Starts the app inside the AppImage.
+here=$(dirname "$(readlink -f "$0")")
+# The app starts the ffmpeg program for GIF export and VMAF: the one that
+# comes with it.
+export PATH="$here/usr/bin:$PATH"
+exec "$here/usr/bin/paddlecompare" "$@"

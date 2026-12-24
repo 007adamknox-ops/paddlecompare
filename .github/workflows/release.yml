@@ -1,5 +1,6 @@
-# Builds an installable Fedora 45 RPM (and a plain binary archive) and the
-# Windows installer with its update files. Runs when a version tag is pushed:
+# Builds an installable Fedora 45 RPM (and a plain binary archive), the AppImage
+# for other Linux systems and the Windows installer, the last two with their
+# update files. Runs when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
 # The release appears once all of it is there: installed copies look for the
 # newest one. Started by hand it only builds, and keeps the files with the run.
@@ -72,6 +73,95 @@ jobs:
             target/generate-rpm/*.rpm
             dist/*.tar.gz
 
+  # The AppImage's contents. Built on an old system: it needs one at least as
+  # new to run (Ubuntu 22.04, Debian 12, Fedora 36).
+  appdir:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: System packages
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git xz-utils build-essential pkg-config \
+            clang libclang-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            fonts-dejavu-core
+
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/ffmpeg
+
+      - name: Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # Again, because this is another FFmpeg than Fedora's.
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Build
+        run: |
+          packaging/linux/appdir.sh PaddleCompare.AppDir
+          tar -czf appdir.tar.gz PaddleCompare.AppDir
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appdir
+          path: appdir.tar.gz
+          retention-days: 1
+
+  # On a system with nothing the app was built with.
+  appimage:
+    needs: appdir
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: appdir
+
+      - name: Packaging tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools fuse3 xvfb libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libfontconfig1 fonts-dejavu-core
+          version=$(grep -A1 '^name = "velopack"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          dotnet tool install -g vpk --version "$version"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      # With the version before at hand, the update only holds what changed.
+      - name: The version before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p releases
+          if gh release view > /dev/null 2>&1; then
+            vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" --channel linux --outputDir releases ||
+              echo "No AppImage to compare with: the update is a full one"
+          fi
+
+      - name: AppImage
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          tar -xf appdir.tar.gz
+          packaging/linux/appimage.sh PaddleCompare.AppDir "$version" releases
+          ls -l releases
+
+      - name: Run and update it
+        run: |
+          packaging/linux/appimage.sh PaddleCompare.AppDir 99.0.0 newer
+          xvfb-run -a packaging/linux/try-appimage.sh releases newer
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paddlecompare-appimage
+          path: releases/
+
   windows:
     runs-on: windows-latest
     defaults:
@@ -80,7 +170,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: ./.github/actions/windows-ffmpeg
+      - uses: ./.github/actions/ffmpeg
 
       - name: Rust toolchain
         run: |
@@ -131,7 +221,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [rpm, windows]
+    needs: [rpm, appimage, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -149,15 +239,23 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: paddlecompare-windows-installer
-          path: releases
+          path: windows
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: paddlecompare-appimage
+          path: appimage
 
       - name: Release
         run: |
           version=$(grep -A1 '^name = "velopack"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
           dotnet tool install -g vpk --version "$version"
           # A draft until everything is attached.
-          ~/.dotnet/tools/vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
-            --channel win --outputDir releases --tag "$GITHUB_REF_NAME" --releaseName "PaddleCompare ${GITHUB_REF_NAME#v}" --merge
+          for system in "win windows" "linux appimage"; do
+            read -r channel folder <<< "$system"
+            ~/.dotnet/tools/vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
+              --channel "$channel" --outputDir "$folder" --tag "$GITHUB_REF_NAME" --releaseName "PaddleCompare ${GITHUB_REF_NAME#v}" --merge
+          done
           find linux -name '*.rpm' -o -name '*.tar.gz' | xargs gh release upload "$GITHUB_REF_NAME" --clobber
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
           gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --draft=false --latest

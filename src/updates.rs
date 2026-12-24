@@ -1,6 +1,6 @@
 //! New versions of the app, from its releases on GitHub. A copy put here by
-//! the installer fetches and installs them itself, through Velopack. One from
-//! a package, such as the RPM, only learns that there is one.
+//! the installer, or an AppImage, fetches and installs them itself, through
+//! Velopack. One from a package, such as the RPM, only learns that there is one.
 //!
 //! Installing closes every running copy of the app without asking, so callers
 //! make sure that this one has nothing to lose and that there is no other.
@@ -10,8 +10,13 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+#[cfg(not(target_os = "linux"))]
+use velopack::locator::VelopackLocatorConfig;
 use velopack::sources::{GithubSource, NoneSource};
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
+
+#[cfg(target_os = "linux")]
+use appimage::place;
 
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 
@@ -64,6 +69,52 @@ impl Update {
 
 const NOT_HERE: &str = "this copy was not put here by the installer";
 
+/// Where the parts of this copy are, or `None` if it does not update itself.
+/// The inner `None` leaves finding them to Velopack.
+#[cfg(not(target_os = "linux"))]
+fn place() -> Option<Option<VelopackLocatorConfig>> {
+    Some(None)
+}
+
+#[cfg(target_os = "linux")]
+mod appimage {
+    use std::path::{Path, PathBuf};
+
+    use velopack::locator::VelopackLocatorConfig;
+
+    /// Not left to Velopack: it would keep fetched updates in `/var/tmp`, where
+    /// any user of the computer could put one for this app to install.
+    pub fn place() -> Option<Option<VelopackLocatorConfig>> {
+        let file = PathBuf::from(std::env::var_os("APPIMAGE")?);
+        let programs = std::env::current_exe().ok()?.parent()?.to_owned();
+        let updates = crate::dirs::cache()?.join("updates");
+        of(file, programs, updates).map(Some)
+    }
+
+    /// For the AppImage `file`, opened with its programs in `programs`.
+    pub fn of(file: PathBuf, programs: PathBuf, updates: PathBuf) -> Option<VelopackLocatorConfig> {
+        let (updater, manifest) = (programs.join("UpdateNix"), programs.join("sq.version"));
+        // Another program's AppImage may have started this one.
+        let ours = updater.is_file() && manifest.is_file() && file.is_file();
+        // Anywhere else Velopack would ask for the administrator's password.
+        (ours && file.parent().is_some_and(writable)).then_some(VelopackLocatorConfig {
+            RootAppDir: file,
+            UpdateExePath: updater,
+            PackagesDir: updates,
+            ManifestPath: manifest,
+            CurrentBinaryDir: programs,
+            IsPortable: true,
+        })
+    }
+
+    fn writable(folder: &Path) -> bool {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(folder.as_os_str().as_bytes())
+            // SAFETY: a valid C string that lives through the call.
+            .is_ok_and(|f| unsafe { libc::access(f.as_ptr(), libc::W_OK) } == 0)
+    }
+}
+
 /// The page with the newest version and what changed in it.
 pub fn page() -> String {
     format!("{REPO}/releases/latest")
@@ -77,17 +128,24 @@ pub fn at_start(others_running: impl FnOnce() -> bool) {
     if std::env::args_os().any(|a| a.to_str().is_none()) {
         return;
     }
+    let Some(place) = place() else {
+        return;
+    };
     let mut just_installed = false;
-    VelopackApp::build()
+    let mut app = VelopackApp::build()
         // It would close other copies without asking.
         .set_auto_apply_on_startup(false)
-        .on_restarted(|_| just_installed = true)
-        .run();
+        .on_restarted(|_| just_installed = true);
+    if let Some(place) = place.clone() {
+        app = app.set_locator(place);
+    }
+    app.run();
+    drop(app);
     // Also after a failed attempt: then the old version goes on.
     if just_installed {
         return;
     }
-    let Ok(manager) = UpdateManager::new(NoneSource {}, None, None) else {
+    let Ok(manager) = UpdateManager::new(NoneSource {}, None, place) else {
         return;
     };
     if let Some(fetched) = manager.get_update_pending_restart()
@@ -101,7 +159,10 @@ pub fn at_start(others_running: impl FnOnce() -> bool) {
 
 /// Asks GitHub for a newer version. Takes a moment: not for the UI thread.
 pub fn look() -> Result<Option<Update>, String> {
-    match UpdateManager::new(GithubSource::new(REPO, None, false), None, None) {
+    let Some(place) = place() else {
+        return newest_release();
+    };
+    match UpdateManager::new(GithubSource::new(REPO, None, false), None, place) {
         Ok(manager) => available(manager),
         Err(velopack::Error::NotInstalled(_)) => newest_release(),
         Err(e) => Err(e.to_string()),
@@ -260,6 +321,38 @@ pub mod tests {
         let update = available(manager).expect("look").expect("news");
         assert!(update.fetch(|_| ()).is_err());
         assert!(!package.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_appimage_updates_itself_where_its_user_may_replace_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("rvc-appimage-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (programs, folder) = (dir.join("mount/usr/bin"), dir.join("My apps"));
+        fs::create_dir_all(&programs).expect("dir");
+        fs::create_dir_all(&folder).expect("dir");
+        let file = folder.join("PaddleCompare.AppImage");
+        let place = || appimage::of(file.clone(), programs.clone(), dir.join("updates"));
+        fs::write(&file, "").expect("app");
+        // Started by another program's AppImage.
+        assert!(place().is_none());
+        fs::write(programs.join("UpdateNix"), "").expect("updater");
+        fs::write(programs.join("sq.version"), "").expect("manifest");
+        let found = place().expect("place");
+        assert_eq!(found.RootAppDir, file);
+        assert_eq!(found.PackagesDir, dir.join("updates"));
+
+        // Put there by an administrator. Nothing stops root itself.
+        let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+        allow(0o555).expect("mode");
+        // SAFETY: only asks who runs this.
+        assert_eq!(place().is_some(), unsafe { libc::geteuid() } == 0);
+        allow(0o755).expect("mode");
+        fs::remove_file(&file).expect("remove");
+        assert!(place().is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

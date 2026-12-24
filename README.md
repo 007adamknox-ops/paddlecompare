@@ -2,7 +2,7 @@
 
 # PaddleCompare
 
-A desktop app for Fedora Linux that lays videos over or next to each other, so
+A desktop app for Linux that lays videos over or next to each other, so
 you can compare them frame by frame. It is written in Rust with
 [Slint](https://slint.dev), and made for two jobs:
 
@@ -24,7 +24,24 @@ a page for every screen. The same guide is in `docs/word` as Word documents.
 
 ## Install
 
-Releases come with an RPM for Fedora 45:
+[Releases](https://github.com/007adamknox-ops/paddlecompare/releases) come with
+two kinds of download for Linux.
+
+**Any recent Linux (Ubuntu 22.04, Debian 12, Fedora 36 or newer): the AppImage.**
+One file with everything in it, FFmpeg included. It updates itself. Put it in a
+folder of your own, for example `~/Applications`, allow it to run (in the file
+manager under *Properties*, or as below) and double-click it:
+
+```bash
+chmod +x PaddleCompare.AppImage
+```
+
+Sound during playback uses `pw-cat`, which most desktops have: the package is
+`pipewire-bin` on Debian and Ubuntu, `pipewire-utils` on Fedora. On AMD and Intel
+graphics, decoding video on the card needs libva 2.21 or newer; otherwise the
+processor does it.
+
+**Fedora 45: the RPM.**
 
 ```bash
 sudo dnf install ./paddlecompare-*.x86_64.rpm
@@ -88,5 +105,5 @@ PaddleCompare is made by Adam Knox. Its window is drawn with
 
 Either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), whichever you prefer.
 
-The Windows installer also contains FFmpeg built with x264, so that download as
-a whole is under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).
+The AppImage and the Windows installer also contain FFmpeg built with x264, so
+those downloads as a whole are under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).
