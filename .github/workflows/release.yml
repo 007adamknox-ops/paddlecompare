@@ -266,6 +266,12 @@ jobs:
           version=$(grep -A1 '^name = "velopack"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
           dotnet tool install -g vpk --version "$version"
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          # vpk looks for .NET where Apple's installer puts it. These Macs have it
+          # elsewhere: "Microsoft.NETCore.App 10.0.5 [HERE/shared/Microsoft.NETCore.App]".
+          DOTNET_ROOT="$(dotnet --list-runtimes | sed -n 's:^Microsoft\.NETCore\.App .*\[\(.*\)/shared/.*:\1:p' | head -n 1)"
+          export DOTNET_ROOT
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          "$HOME/.dotnet/tools/vpk" --help > /dev/null
 
       # With the version before at hand, the update only holds what changed.
       - name: The version before
