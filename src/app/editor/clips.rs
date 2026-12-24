@@ -1,6 +1,37 @@
 //! The clip being cut: saving it, starting another, and the clips bin.
 
 use super::*;
+use crate::model::Project;
+
+impl EditorSession {
+    /// The clip being cut as clip `id` of video `source`, between two frames.
+    fn finished(&self, id: ClipId, source: SourceId, (from, to): (u64, u64)) -> ClipCut {
+        let mut clip = self.draft.clone();
+        if clip.name.is_empty() {
+            clip.name = if clip.run.paddler_name.is_empty() {
+                format!("Clip {}", id.0)
+            } else {
+                format!("{} - Run", clip.run.paddler_name)
+            };
+        }
+        (clip.id, clip.source_video_id, clip.in_frame, clip.out_frame) = (id, source, from, to);
+        clip.sync_frame = self.mark_sync.unwrap_or(from);
+        clip
+    }
+
+    /// Puts the clip being cut in `project` if that was not done yet, so that
+    /// nothing marked is lost. Where In or Out is missing it reaches to that
+    /// end of the video.
+    pub(in crate::app) fn keep_unsaved_clip(&self, project: &mut Project) -> Option<ClipCut> {
+        let source = self.active.filter(|_| self.has_unsaved_clip())?;
+        let last = project.source(source)?.last_frame();
+        let from = self.mark_in.unwrap_or(0);
+        let to = self.mark_out.unwrap_or(last).max(from);
+        let clip = self.finished(project.new_clip_id(), source, (from, to));
+        project.upsert_clip(clip.clone());
+        Some(clip)
+    }
+}
 
 impl Controller {
     /// When re-editing a saved clip, writes the draft (with current marks) back
@@ -33,17 +64,7 @@ impl Controller {
                 (Some(source), Some(in_frame), Some(out_frame)) => {
                     let id = ed.editing.unwrap_or_else(|| st.project.new_clip_id());
                     let ed = &mut st.editor;
-                    let mut clip = ed.draft.clone();
-                    if clip.name.is_empty() {
-                        clip.name = if clip.run.paddler_name.is_empty() {
-                            format!("Clip {}", id.0)
-                        } else {
-                            format!("{} - Run", clip.run.paddler_name)
-                        };
-                    }
-                    (clip.id, clip.source_video_id, clip.in_frame, clip.out_frame) =
-                        (id, source, in_frame, out_frame);
-                    clip.sync_frame = ed.mark_sync.unwrap_or(in_frame);
+                    let clip = ed.finished(id, source, (in_frame, out_frame));
                     if clip.is_valid() {
                         ed.draft = clip.clone();
                         ed.editing = Some(id);
@@ -59,20 +80,44 @@ impl Controller {
             }
         };
         match result {
-            Ok((id, name)) => {
-                self.draft_saved(id);
-                self.with_ui(|ui| {
-                    ui.global::<EditorBridge>()
-                        .set_clip_name(name.clone().into())
-                });
-                self.set_status(format!("Saved clip “{name}”"));
-                self.mark_dirty();
-                self.refresh_clips();
-                self.refresh_editor();
-                self.refresh_compare_structure();
-                self.refresh_leaderboard();
-            }
+            Ok((id, name)) => self.clip_saved(id, &name),
             Err(msg) => self.set_status(msg),
+        }
+    }
+
+    fn clip_saved(&self, id: ClipId, name: &str) {
+        self.draft_saved(id);
+        self.with_ui(|ui| ui.global::<EditorBridge>().set_clip_name(name.into()));
+        self.set_status(format!("Saved clip “{name}”"));
+        self.mark_dirty();
+        self.refresh_clips();
+        self.refresh_editor();
+        self.refresh_compare_structure();
+        self.refresh_leaderboard();
+    }
+
+    /// Saves the clip being cut the way [`save_clip`](Self::save_clip) does,
+    /// also without In or Out: "Save" was the answer about unsaved work.
+    pub(in crate::app) fn save_unsaved_clip(&self) {
+        if !self.state.borrow().editor.has_unsaved_clip() {
+            return;
+        }
+        self.run_edited();
+        let kept = {
+            let mut st = self.state.borrow_mut();
+            let st = &mut *st;
+            let kept = st.editor.keep_unsaved_clip(&mut st.project);
+            if let Some(clip) = &kept {
+                let ed = &mut st.editor;
+                ed.editing = Some(clip.id);
+                [ed.mark_in, ed.mark_out, ed.mark_sync] =
+                    [clip.in_frame, clip.out_frame, clip.sync_frame].map(Some);
+                ed.draft = clip.clone();
+            }
+            kept
+        };
+        if let Some(clip) = kept {
+            self.clip_saved(clip.id, &clip.name);
         }
     }
 

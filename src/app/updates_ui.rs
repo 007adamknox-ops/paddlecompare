@@ -211,7 +211,7 @@ impl Controller {
         let project = self.state.borrow().path.clone();
         let args = project.map(OsString::from).into_iter().collect();
         match update.install(args) {
-            Ok(()) => self.quit(),
+            Ok(()) => self.leave(),
             Err(e) => self.set_error(format!("The update could not be installed: {e}")),
         }
     }

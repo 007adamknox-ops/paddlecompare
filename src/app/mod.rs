@@ -128,12 +128,21 @@ struct EditorSession {
 
 impl EditorSession {
     /// A new clip is being cut and showing another one would lose it. What a
-    /// deleted clip leaves behind keeps its number and does not count.
+    /// deleted clip leaves behind keeps its number and does not count. Nor do
+    /// a name and run details as long as nothing is marked.
     fn has_unsaved_clip(&self) -> bool {
         let marked = self.mark_in.or(self.mark_out).or(self.mark_sync).is_some();
-        self.editing.is_none()
+        let untouched = |d: &ClipCut| {
+            *d == ClipCut {
+                name: d.name.clone(),
+                run: d.run.clone(),
+                ..ClipCut::new(d.id, d.source_video_id)
+            }
+        };
+        self.active.is_some()
+            && self.editing.is_none()
             && self.draft.id == ClipId(0)
-            && (marked || !self.draft.hull_keys.is_empty() || !self.draft.strokes.is_empty())
+            && (marked || !untouched(&self.draft))
     }
 }
 
@@ -213,6 +222,9 @@ type Confirmed = Box<dyn FnOnce(&Rc<Controller>)>;
 struct AppState {
     project: Project,
     path: Option<PathBuf>,
+    /// What the project file held when it was last read or written here
+    /// ([`Project::fingerprint`]). `None` if that is not known.
+    on_disk: Option<u64>,
     dirty: bool,
     editor: EditorSession,
     compare: CompareSession,
@@ -232,6 +244,10 @@ pub struct Controller {
     recovery: RefCell<Option<session::RecoverySlot>>,
     /// What to do after the "Save changes?" question is answered.
     pending: RefCell<Option<unsaved::Pending>>,
+    /// The work that "Don't save" was answered about.
+    let_go: RefCell<Option<unsaved::Work>>,
+    /// The app is closing and unsaved work was given up.
+    leaving: Cell<bool>,
     /// Clips still to track for "Track all clips" (next one last).
     track_queue: RefCell<Vec<ClipId>>,
     /// Pop-out comparison viewer (second window), if open.
@@ -292,6 +308,8 @@ impl Controller {
             export_queue: RefCell::default(),
             recovery: RefCell::new(None),
             pending: RefCell::new(None),
+            let_go: RefCell::new(None),
+            leaving: Cell::new(false),
             track_queue: RefCell::default(),
             viewer: RefCell::new(None),
             tracker: RefCell::new(None),
@@ -304,6 +322,7 @@ impl Controller {
             state: RefCell::new(AppState {
                 project: Project::new(),
                 path: None,
+                on_disk: None,
                 dirty: false,
                 editor: EditorSession::default(),
                 compare: CompareSession::default(),

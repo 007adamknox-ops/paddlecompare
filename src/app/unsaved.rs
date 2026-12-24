@@ -1,5 +1,10 @@
 //! "Save changes?" before New, Open, a recent project, a dropped project or
-//! closing the window throws away unsaved work.
+//! closing the window throws away unsaved work. A clip that is being cut and
+//! not saved yet counts too.
+//!
+//! "Don't save" is an answer about the work as it is at that moment. It stays
+//! unsaved work, with its recovery file, until the other project is on screen
+//! or the app closes: the file window may be cancelled, or the file unreadable.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -7,7 +12,7 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 
 use super::{Controller, with_controller};
-use crate::model::Project;
+use crate::model::{ClipCut, Project};
 use crate::{AppBridge, AppWindow};
 
 /// What to do once the unsaved work is saved or discarded.
@@ -21,6 +26,14 @@ pub enum Pending {
     Close,
     /// Closing to install a new version of the app.
     Update,
+}
+
+/// What is on screen, to tell whether it changed since a question about it.
+#[derive(PartialEq)]
+pub(super) struct Work {
+    project: Project,
+    draft: ClipCut,
+    marks: [Option<u64>; 3],
 }
 
 impl Pending {
@@ -41,6 +54,8 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         let Some(action) = c.take_pending() else {
             return;
         };
+        c.stop_project_jobs();
+        c.save_unsaved_clip();
         c.spawn(move |c| async move {
             if Controller::save_project(Rc::clone(&c), false).await {
                 c.run_pending(action);
@@ -52,9 +67,11 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         if let Some(c) = weak.upgrade()
             && let Some(action) = c.take_pending()
         {
-            // The work is let go on purpose: no recovery file for it.
-            c.state.borrow_mut().dirty = false;
-            c.clear_recovery();
+            // Tracking would go on changing the project, and the question
+            // would come back.
+            c.stop_project_jobs();
+            let work = c.work();
+            *c.let_go.borrow_mut() = Some(work);
             c.run_pending(action);
         }
     });
@@ -93,7 +110,34 @@ pub fn may_quit() -> bool {
 
 impl Controller {
     fn would_lose_work(&self) -> bool {
-        self.state.borrow().dirty || self.exporting()
+        self.has_unsaved_work() || self.exporting()
+    }
+
+    /// Whether anything is not in the project file yet.
+    pub(super) fn has_unsaved_work(&self) -> bool {
+        let st = self.state.borrow();
+        st.dirty || st.editor.has_unsaved_clip()
+    }
+
+    fn work(&self) -> Work {
+        let st = self.state.borrow();
+        let ed = &st.editor;
+        Work {
+            project: st.project.clone(),
+            draft: ed.draft.clone(),
+            marks: [ed.mark_in, ed.mark_out, ed.mark_sync],
+        }
+    }
+
+    /// Whether another project may take the place of this one: nothing is
+    /// unsaved, or "Don't save" was the answer about just this.
+    pub(super) fn may_be_replaced(&self) -> bool {
+        !self.has_unsaved_work()
+            || self
+                .let_go
+                .borrow()
+                .as_ref()
+                .is_some_and(|w| *w == self.work())
     }
 
     /// Closes the window for `action`, asking first about an export that would
@@ -111,19 +155,36 @@ impl Controller {
 
     /// Runs `action` now if nothing is unsaved, otherwise asks first.
     pub(super) fn unless_unsaved(self: &Rc<Self>, action: Pending) {
-        let (dirty, name) = {
+        // An answer about something else does not count for this.
+        self.let_go.borrow_mut().take();
+        self.go_on_with(action);
+    }
+
+    /// Goes on with `action`, and asks (again) if there is unsaved work the
+    /// user has not agreed to lose.
+    pub(super) fn go_on_with(self: &Rc<Self>, action: Pending) {
+        if self.may_be_replaced() {
+            self.run_pending(action);
+            return;
+        }
+        let (dirty, cutting, name) = {
             let st = self.state.borrow();
             let name = st.path.as_ref().and_then(|p| p.file_stem()).map_or_else(
                 || "this project".to_owned(),
                 |n| format!("\"{}\"", n.to_string_lossy()),
             );
-            (st.dirty, name)
+            (st.dirty, st.editor.has_unsaved_clip(), name)
         };
-        if !dirty {
-            self.run_pending(action);
-            return;
-        }
-        let text = format!("Save changes to {name} before {}?", action.verb());
+        let verb = action.verb();
+        let text = match (dirty, cutting) {
+            (false, _) => format!(
+                "The clip you are cutting is not saved yet. Save it in {name} before {verb}?"
+            ),
+            (true, true) => {
+                format!("Save changes to {name}, with the clip you are cutting, before {verb}?")
+            }
+            (true, false) => format!("Save changes to {name} before {verb}?"),
+        };
         *self.pending.borrow_mut() = Some(action);
         self.with_ui(|ui| ui.global::<AppBridge>().set_unsaved_prompt(text.into()));
     }
@@ -142,12 +203,15 @@ impl Controller {
             Pending::Open => self.spawn(Controller::open_project),
             Pending::OpenPath(path) => self.open_path(path),
             Pending::Restore => self.restore_recovery(),
-            Pending::Close => self.quit(),
+            Pending::Close => self.leave(),
             Pending::Update => self.close_and_install(),
         }
     }
 
-    pub(super) fn quit(&self) {
+    /// Closes the app. Every question about unsaved work has been answered,
+    /// so no recovery file is left for it.
+    pub(super) fn leave(&self) {
+        self.leaving.set(true);
         self.with_ui(|ui| {
             let _ = ui.hide();
         });

@@ -71,6 +71,13 @@ fn relative_to(path: &Path, folder: &Path) -> Option<PathBuf> {
     Some(up.chain(p[shared..].iter().copied()).collect())
 }
 
+/// FNV-1a: the same in every version of the app, as recovery files keep it.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 /// `path` with `/` between its parts, which every system reads.
 fn portable(path: PathBuf) -> PathBuf {
     match path.to_str() {
@@ -505,8 +512,9 @@ impl Project {
         found
     }
 
-    /// Fails if `path` is one of the project's videos.
-    pub fn save(&self, path: &Path) -> Result<()> {
+    /// Fails if `path` is one of the project's videos. Returns the
+    /// [`fingerprint`](Self::fingerprint) of what was written.
+    pub fn save(&self, path: &Path) -> Result<u64> {
         crate::export::target::refuse_sources(path, &self.source_paths())?;
         // Note where each video is as seen from the project file, so the
         // folder can be moved or copied as a whole.
@@ -521,9 +529,15 @@ impl Project {
         let text = serde_json::to_string_pretty(&out)?;
         // Write-then-rename so a crash never leaves a truncated project file.
         let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+        fs::write(&tmp, &text).with_context(|| format!("writing {}", tmp.display()))?;
         fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
-        Ok(())
+        Ok(fnv1a(text.as_bytes()))
+    }
+
+    /// Tells one content of a project file from another. The time of the last
+    /// change would not do: programs that keep folders in step touch it too.
+    pub fn fingerprint(path: &Path) -> Option<u64> {
+        fs::read(path).ok().map(|text| fnv1a(&text))
     }
 
     pub fn alloc_id(&mut self) -> u64 {

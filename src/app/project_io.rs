@@ -9,6 +9,7 @@ use slint::ComponentHandle;
 
 use super::convert::counted;
 use super::jobs::Job;
+use super::unsaved::Pending;
 use super::{Controller, EditorSession, with_controller};
 use crate::model::{Project, SourceId, SourceVideo};
 use crate::video;
@@ -26,7 +27,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, editor, on_import_sources, |c| c
         .spawn(Controller::import_sources));
     on!(ctrl, app, on_open_project, |c| c
-        .unless_unsaved(super::unsaved::Pending::Open));
+        .unless_unsaved(Pending::Open));
     on!(ctrl, app, on_save_project, |c| {
         c.spawn(|c| async move {
             Controller::save_project(c, false).await;
@@ -50,7 +51,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, app, on_cancel_open, |c| c.cancel_open());
     on!(ctrl, app, on_dismiss_notice, |c| c.show_notice("", false));
     on!(ctrl, app, on_new_project, |c| c
-        .unless_unsaved(super::unsaved::Pending::New));
+        .unless_unsaved(Pending::New));
 }
 
 /// Files dropped on the window: a project file opens, videos are imported.
@@ -133,7 +134,7 @@ impl Controller {
                 .is_some_and(|e| e.eq_ignore_ascii_case("json"))
         };
         if let Some(project) = paths.iter().find(|p| is_project(p)) {
-            self.unless_unsaved(super::unsaved::Pending::OpenPath(project.clone()));
+            self.unless_unsaved(Pending::OpenPath(project.clone()));
             return;
         }
         let videos: Vec<PathBuf> = paths
@@ -254,7 +255,8 @@ impl Controller {
         else {
             return;
         };
-        self.open_path(file.path().to_path_buf());
+        // Work may have been done while the file window was on screen.
+        self.go_on_with(Pending::OpenPath(file.path().to_path_buf()));
     }
 
     /// Loads a project file (Open…, Recent, or dropped on the window). The
@@ -280,9 +282,13 @@ impl Controller {
             }
             c.with_ui(|ui| ui.global::<AppBridge>().set_opening("".into()));
             match loaded {
+                // Something was changed while it was read.
+                Ok(Ok(_)) if !c.may_be_replaced() => c.go_on_with(Pending::OpenPath(path)),
                 Ok(Ok(loaded)) => {
                     let summary = loaded.summary();
+                    let on_disk = loaded.on_disk;
                     c.replace_project(loaded.project, Some(path.clone()));
+                    c.state.borrow_mut().on_disk = on_disk;
                     c.remember_recent(&path);
                     c.restore_position(&path);
                     c.after_opening(summary, format!("Opened {}", path.display()));
@@ -331,6 +337,10 @@ impl Controller {
                 c.set_error("Could not open the recovered work");
                 return;
             };
+            if !c.may_be_replaced() {
+                c.go_on_with(Pending::Restore);
+                return;
+            }
             let summary = loaded.summary();
             c.replace_project(loaded.project, path);
             c.after_opening(summary, String::new());
@@ -359,7 +369,13 @@ impl Controller {
     pub(super) async fn save_project(self: Rc<Self>, choose_path: bool) -> bool {
         let existing = self.state.borrow().path.clone();
         let path = match existing {
-            Some(p) if !choose_path => p,
+            Some(p) if !choose_path => {
+                if !self.may_save_over(&p).await {
+                    self.set_status("Not saved");
+                    return false;
+                }
+                p
+            }
             _ => {
                 let Some(file) = AsyncFileDialog::new()
                     .set_title("Save project")
@@ -381,17 +397,25 @@ impl Controller {
         };
         let result = self.state.borrow().project.save(&path);
         match result {
-            Ok(()) => {
+            Ok(on_disk) => {
                 {
                     let mut state = self.state.borrow_mut();
                     state.path = Some(path.clone());
+                    state.on_disk = Some(on_disk);
                     state.dirty = false;
                 }
                 self.refresh_title();
                 self.remember_recent(&path);
                 self.remember_position();
                 self.clear_recovery();
-                self.set_status(format!("Saved {}", path.display()));
+                self.set_status(if self.state.borrow().editor.has_unsaved_clip() {
+                    format!(
+                        "Saved {}, without the clip you are cutting: press Save clip to add it",
+                        path.display()
+                    )
+                } else {
+                    format!("Saved {}", path.display())
+                });
                 self.show_notice("", false);
                 true
             }
@@ -400,6 +424,23 @@ impl Controller {
                 false
             }
         }
+    }
+
+    /// Asks before replacing what someone else has saved in the project file
+    /// at `path` since it was read or written here.
+    async fn may_save_over(&self, path: &Path) -> bool {
+        let known = self.state.borrow().on_disk;
+        let there = Project::fingerprint(path);
+        if known.is_none() || there.is_none() || known == there {
+            return true;
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.agreed(
+            &format!("Replace \"{name}\"?"),
+            "This file was changed after you opened it or last saved it here: in a second PaddleCompare window, or on another computer. Saving now replaces those changes with yours.\n\nTo keep both, choose Cancel, then File → Save as… and another name.",
+            "Replace",
+        )
+        .await
     }
 
     /// Shows (or with empty text hides) the notice banner.
@@ -548,7 +589,7 @@ impl Controller {
 
     /// Ends the background work that would change the open project or show
     /// results about it. Exports and reports have their own copy and go on.
-    fn stop_project_jobs(&self) {
+    pub(super) fn stop_project_jobs(&self) {
         self.track_queue.borrow_mut().clear();
         self.stop_tracking();
         self.stop_auto_split();
@@ -566,6 +607,7 @@ impl Controller {
             let mut state = self.state.borrow_mut();
             state.project = project;
             state.path = path;
+            state.on_disk = None;
             state.dirty = false;
             state.editor = EditorSession::default();
         }
@@ -573,6 +615,9 @@ impl Controller {
             let b = ui.global::<EditorBridge>();
             b.set_frame(slint::Image::default());
         });
+        // The work these were about is gone from the screen now.
+        self.clear_recovery();
+        self.let_go.borrow_mut().take();
         self.push_draft_fields();
         self.refresh_all();
         self.reset_history();
@@ -582,6 +627,8 @@ impl Controller {
 /// A project with its videos checked.
 struct Loaded {
     project: Project,
+    /// What the project file held, if it came from one.
+    on_disk: Option<u64>,
     /// Videos whose frame rate was corrected.
     retimed: usize,
     /// Phone videos an older build showed lying on their side.
@@ -619,7 +666,12 @@ impl Loaded {
 }
 
 fn load_project(path: &Path) -> anyhow::Result<Loaded> {
-    Ok(check_project(Project::load(path)?, path.parent()))
+    // First, so that a change in between is noticed when saving.
+    let on_disk = Project::fingerprint(path);
+    Ok(Loaded {
+        on_disk,
+        ..check_project(Project::load(path)?, path.parent())
+    })
 }
 
 /// Finds videos that moved together with the project file in `folder`, takes
@@ -663,6 +715,7 @@ fn check_project(mut project: Project, folder: Option<&Path>) -> Loaded {
     let turned = project.turn_sources(&shown);
     Loaded {
         project,
+        on_disk: None,
         retimed,
         turned,
         repaired,
