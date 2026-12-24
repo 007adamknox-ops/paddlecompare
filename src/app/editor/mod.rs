@@ -126,10 +126,11 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, bridge, on_delete_gate, |c, i: i32| c.delete_gate(i));
     on!(ctrl, bridge, on_auto_gates, |c| c.auto_gates());
     on!(ctrl, bridge, on_clear_calibration, |c| c
-        .clear_setup(|s| s.calibration = None));
+        .clear_setup(|s| s.calibrate(None)));
     on!(ctrl, bridge, on_open_calib_wizard, |c| c
         .open_calib_wizard());
-    on!(ctrl, bridge, on_calib_from_boat, |c| c.calib_from_boat());
+    on!(ctrl, bridge, on_calib_from_boat, |c, every_frame| c
+        .calib_from_boat(every_frame));
     on!(ctrl, bridge, on_clear_horizon, |c| c
         .clear_setup(|s| s.horizon = None));
     on!(ctrl, bridge, on_clear_roi, |c| c

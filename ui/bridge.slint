@@ -349,7 +349,8 @@ export global EditorBridge {
     in-out property <int> calib-wizard;
     in-out property <string> calib-boat-m: "3.5";
     callback open-calib-wizard();
-    callback calib-from-boat();
+    // The marked boat is the ruler: in every frame (true), or as it is here.
+    callback calib-from-boat(bool);
     callback clear-calibration();
 
     // Hull track / water / misc setup

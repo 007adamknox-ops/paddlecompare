@@ -419,9 +419,7 @@ impl Controller {
                 if meters <= 0.0 {
                     self.set_status("Enter the distance in metres first");
                 } else {
-                    self.edit_setup(|s| {
-                        s.calibration = Some(Calibration::TwoPoint { a, b, meters })
-                    });
+                    self.edit_setup(|s| s.calibrate(Some(Calibration::TwoPoint { a, b, meters })));
                 }
             }
             TelemetryTool::WaterFeature
@@ -470,7 +468,7 @@ impl Controller {
                     length_m,
                 };
                 if cal.mapper(1920.0, 1080.0).is_some() {
-                    self.edit_setup(|s| s.calibration = Some(cal));
+                    self.edit_setup(|s| s.calibrate(Some(cal)));
                 } else {
                     self.set_error(
                         "Plane calibration failed: check the corners and the width/length",
