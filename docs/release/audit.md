@@ -192,7 +192,8 @@ Not approved for this release, or left over:
 | G6 | Some small text has less than 4.5:1 contrast (lowest 3.0:1) | Compare the text colours in `ui/theme.slint` with their backgrounds |
 | G7 | On the Zoom page of a narrow window the tabs move to the window's edge, and the shortcut hint under the video is cut off | 1200 px wide window, Clip Editor, Zoom |
 | G8 | Fixed colours outside `ui/theme.slint`, some on purpose over video | `grep -rn '#[0-9a-f]\{6\}' ui` |
-| S4 | GoPro files with the newer GPS9 data give no speed. Seen with a made-up sample only | Import a HERO11 or later recording and look for GPS speed |
+| S4 | GoPro files with only the newer GPS9 data (HERO13) gave no speed. They are read since 0.1.0, but that was tried with made-up data only. The HERO11 writes the older data too, the HERO12 has no GPS | Import a HERO13 recording made on the boat and look for GPS speed |
+| – | On real white water with a camera that stands still, automatic tracking was measured on two runs from one spot only. A boat less than about 30 px long in a picture 960 px wide can still be lost to the paddler or a splash; most such points are marked to check. A moving camera, trees or poles in front and other rivers were not measured on real videos | Track a boat from far away, and compare its bow and stern with the picture every ten frames |
 | S6 | Undo keeps up to 200 full copies of the project in memory | From the code: `src/app/history.rs` |
 | S7 | Names starting with `=` go into the CSV as they are, and a spreadsheet may run them as a formula | Paddler `=1+1`, export the leaderboard CSV, open it in a spreadsheet |
 | S8 | Saves are not forced to the disk, so a power cut right after one could lose it | From the code: `write_atomic` |

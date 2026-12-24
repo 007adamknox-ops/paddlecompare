@@ -2,6 +2,19 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## Not released yet
+
+### Tracking, speed and GPS
+
+- Auto-tracking follows the boat much better when the camera stands still. It now
+  learns what the river looks like without the boat. It used to stick to the bank
+  behind the boat, most of all when the boat came towards the camera.
+- When a splash or a wave hides the boat for a moment, tracking goes on and marks
+  the points after it to check.
+- *Calibrate speed → Use the boat* can measure with the boat in every frame, so
+  speeds are right for a boat that comes nearer or goes away.
+- Speed from the GPS of the GoPro HERO13 is read.
+
 ## 0.1.0 (24 December 2026)
 
 The first release. The points below were put right in the release audit
