@@ -15,6 +15,9 @@ On a Mac, with x264, dav1d and vmaf:
 Slint, the window toolkit, here under the GNU General Public License, version 3.
   https://slint.dev
 
+The symbols on the buttons, from Google's Noto fonts. SIL Open Font License,
+version 1.1: LICENSE-symbols.txt.
+
 PaddleCompare's own code is under the MIT or the Apache 2.0 licence, as you
 choose. This download as a whole is under the GNU General Public License,
 version 3, because of the parts above.

@@ -218,7 +218,15 @@ jobs:
       - name: Install, update and remove it
         run: |
           packaging/windows/installer.sh dist 99.0.0 newer
-          packaging/windows/try-installer.sh releases newer
+          packaging/windows/try-installer.sh releases newer window.png
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-window
+          path: window.png
+          if-no-files-found: ignore
+          retention-days: 7
 
       - uses: actions/upload-artifact@v7
         with:

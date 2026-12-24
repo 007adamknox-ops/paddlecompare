@@ -47,6 +47,7 @@ fn main() -> Result<()> {
     dirs::adopt_old();
     video::init_backend()?;
     app::settings::apply_startup();
+    app::add_symbols();
     let ui = AppWindow::new()?;
     // The desktop finds the name and icon through packaging/paddlecompare.desktop.
     slint::set_xdg_app_id("paddlecompare")?;

@@ -28,6 +28,7 @@ install -Dm644 packaging/paddlecompare.svg "$share/icons/hicolor/scalable/apps/p
 install -Dm644 packaging/paddlecompare-256.png "$share/icons/hicolor/256x256/apps/paddlecompare.png"
 install -Dm644 -t "$share/doc/paddlecompare" README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE packaging/THIRD-PARTY.txt
 install -Dm644 "$FFMPEG_DIR/LICENSE.txt" "$share/doc/paddlecompare/LICENSE-FFmpeg.txt"
+install -Dm644 ui/fonts/OFL.txt "$share/doc/paddlecompare/LICENSE-symbols.txt"
 
 # What an AppImage has at the top.
 install -m755 packaging/linux/AppRun "$to/AppRun"

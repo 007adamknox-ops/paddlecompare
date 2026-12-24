@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
 # Installs the app on this computer, lets it update itself and removes it again:
-#   packaging/windows/try-installer.sh OUTPUT NEWER_OUTPUT
-# (folders made by installer.sh, the second with a higher version). For CI: it
-# ends every running copy of the app.
+#   packaging/windows/try-installer.sh OUTPUT NEWER_OUTPUT PICTURE
+# (folders made by installer.sh, the second with a higher version). PICTURE.png
+# becomes a picture of the screen with the app on it. For CI: it ends every
+# running copy of the app.
 set -euo pipefail
+picture="$(cygpath -aw "$3")"
 home="$(cygpath -u "$LOCALAPPDATA")/PaddleCompare"
 app="$home/current/paddlecompare.exe"
 version() { sed -n 's:.*<version>\(.*\)</version>.*:\1:p' "$home/current/sq.version"; }
 running() { tasklist //FI "IMAGENAME eq paddlecompare.exe" //NH | grep -c paddlecompare.exe || true; }
 stop() { taskkill //F //IM paddlecompare.exe > /dev/null 2>&1 || true; sleep 2; }
-fail() { echo "FAILED: $1" >&2; stop; exit 1; }
+take_picture() {
+  powershell -NoProfile -Command "
+    Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+    \$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    \$picture = New-Object System.Drawing.Bitmap \$screen.Width, \$screen.Height
+    [System.Drawing.Graphics]::FromImage(\$picture).CopyFromScreen(\$screen.Location, [System.Drawing.Point]::Empty, \$screen.Size)
+    \$picture.Save('$picture')" || echo "No picture of the screen"
+}
+fail() { echo "FAILED: $1" >&2; take_picture; stop; exit 1; }
 
 "$1"/PaddleCompare-win-Setup.exe --silent
 test -f "$app" || fail "not installed"
@@ -22,6 +32,7 @@ stop
 "$app" & sleep 15
 [ "$(running)" = 1 ] || fail "the window does not stay open"
 echo "The app runs"
+take_picture
 
 cp "$2"/PaddleCompare-*-full.nupkg "$home/packages/"
 "$app" & sleep 25

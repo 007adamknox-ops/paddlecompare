@@ -128,3 +128,6 @@ Either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE
 
 The AppImage and the installers for Windows and macOS also contain FFmpeg built
 with x264, so those downloads as a whole are under the [GNU GPL, version 3](https://www.gnu.org/licenses/gpl-3.0.html).
+
+The symbols on the buttons come from Google's Noto fonts, under the
+[SIL Open Font License](ui/fonts/OFL.txt).

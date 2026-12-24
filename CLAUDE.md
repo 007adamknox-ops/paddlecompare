@@ -36,7 +36,7 @@ paddlecompare/
 ├── Cargo.toml
 ├── build.rs
 ├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg; Windows and macOS CI: the same with FFmpeg; Windows also makes a folder to try (artifact)
-├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive, the AppImage (built in Ubuntu 22.04, run and updated on a plain runner) the Windows installer (installed, updated and removed on the runner) and the Mac ones (one job per processor: installed, opened with a project, quit and updated, with a picture of the window as an artifact), all with Velopack's `vpk` → one GitHub release once all are there, whose text is packaging/release-notes.md + the version's part of CHANGELOG.md
+├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive, the AppImage (built in Ubuntu 22.04, run and updated on a plain runner) the Windows installer (installed, updated and removed on the runner, with a picture of the window) and the Mac ones (one job per processor: installed, opened with a project, quit and updated, with a picture of the window as an artifact), all with Velopack's `vpk` → one GitHub release once all are there, whose text is packaging/release-notes.md + the version's part of CHANGELOG.md
 ├── .github/actions/ffmpeg/       # The pinned FFmpeg that comes with the app everywhere but in the RPM; on a Mac it is built from the same versions and cached
 ├── .cargo/config.toml            # Windows: the C runtime is linked in
 ├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user; windows/: stage.sh (app + FFmpeg in one folder), installer.sh, try-installer.sh (CI only); linux/: AppRun, appdir.sh (app + FFmpeg in one folder), appimage.sh, try-appimage.sh (CI only); macos/: ffmpeg.sh (builds FFmpeg), app.sh (.app with FFmpeg in it), installer.sh, try-installer.sh (CI only); THIRD-PARTY.txt goes with all three
@@ -55,6 +55,7 @@ paddlecompare/
 │   ├── theatre_view.slint        # Full-window video with auto-hiding transport (theatre mode)
 │   ├── viewer_window.slint       # Pop-out comparison viewer window (second screen / TV)
 │   ├── leaderboard.slint         # Leaderboard tab: filters (group, discipline, class, name), sortable run metadata, split times, speeds, stroke rate, CSV export, per-gate time-lost chart
+│   ├── fonts/                    # symbols.ttf: every special character the app shows, for systems whose interface font lacks them (Windows, macOS); made by make.py from the Noto fonts (OFL.txt), `cargo test` fails when one is missing
 │   └── widgets/                  # keys (Shortcut: how labels write Ctrl or ⌘; PlayerKeys: playback/zoom keys of every view; AppKeys: window-wide keys; FocusRing: Tab/Space/Enter for our own controls), dialog (Modal: Tab stays inside, Enter, Esc), tab_strip, status_bar (jobs, MessageBar, ErrorBar),
 │                                 #   transport (sound button, loop buttons), video_canvas (zoom/pan, wipe, loupe), vector_overlay, timeline_bar, speed_graph, layer_row, mark_field, tool_bar (hover tooltips), hud_panel, shortcuts_help
 └── src/
@@ -66,7 +67,7 @@ paddlecompare/
     │                             #   clock (real-time playback), jobs (status-bar jobs with cancel, error bar, confirm dialog), view (theatre/pop-out),
     │                             #   history (undo/redo incl. settings), session (autosave, recovery per running copy, recent, per-project position), settings (saved preferences),
     │                             #   setups (saved camera setups), unsaved ("Save changes?"), updates_ui (new version banner, "Check now"; installing asks what closing asks), telemetry_ui (GoPro GPS speed, find strokes), thumbs (+ filmstrip), sound_ui (sound during playback),
-    │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui,
+    │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui, fonts (adds ui/fonts/symbols.ttf),
     │                             #   leaderboard (filters), project_io (+ locate moved videos, "Open with" files),
     │                             #   end_to_end (tests: the real window without a screen, import to crash recovery, background jobs), by_keyboard (test: shared controls by keyboard)
     ├── updates.rs                # New versions: Velopack for copies from the installer and AppImages (installing closes every running copy, so never with a second one open; an AppImage's updates wait in the user's cache folder, not in /var/tmp), the newest GitHub release for the rest

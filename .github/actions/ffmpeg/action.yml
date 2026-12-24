@@ -18,7 +18,10 @@ runs:
       run: |
         dir="$RUNNER_TEMP/ffmpeg"
         if [ "$KEPT" != true ]; then
-          brew install --quiet meson nasm
+          # Homebrew has no Python ready for Intel Macs, which its meson needs:
+          # it would build one for an hour. The runner has another.
+          brew install --quiet nasm
+          pipx install --quiet meson==1.12.1
           packaging/macos/ffmpeg.sh "$dir"
         fi
         echo "FFMPEG_DIR=$dir" >> "$GITHUB_ENV"

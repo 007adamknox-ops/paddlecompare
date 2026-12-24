@@ -26,6 +26,7 @@ mod editor;
 #[cfg(all(test, feature = "ffmpeg", target_os = "linux"))]
 mod end_to_end;
 mod export_ui;
+mod fonts;
 mod handles;
 mod history;
 mod jobs;
@@ -66,6 +67,7 @@ use crate::{
     OverlayPath, ViewerWindow,
 };
 
+pub use fonts::add_symbols;
 pub use project_io::{command_line_answer, open_files};
 pub use tools::Tool;
 pub use unsaved::may_quit;

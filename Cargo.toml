@@ -31,6 +31,7 @@ assets = [
     { source = "README.md", dest = "/usr/share/doc/paddlecompare/README.md", mode = "644", doc = true },
     { source = "LICENSE-MIT", dest = "/usr/share/licenses/paddlecompare/LICENSE-MIT", mode = "644" },
     { source = "LICENSE-APACHE", dest = "/usr/share/licenses/paddlecompare/LICENSE-APACHE", mode = "644" },
+    { source = "ui/fonts/OFL.txt", dest = "/usr/share/licenses/paddlecompare/LICENSE-symbols.txt", mode = "644" },
     { source = "packaging/paddlecompare.svg", dest = "/usr/share/icons/hicolor/scalable/apps/paddlecompare.svg", mode = "644" },
 ]
 auto-req = "auto"
@@ -44,7 +45,8 @@ pipewire-utils = "*"
 
 [dependencies]
 # unstable-winit-030: file drag-and-drop events from the window.
-slint = { version = "1.19", features = ["unstable-winit-030"] }
+# unstable-fontique-012: the font with the app's own symbols.
+slint = { version = "1.19", features = ["unstable-winit-030", "unstable-fontique-012"] }
 rfd = "0.18"
 ffmpeg-next = { version = "9.1", optional = true }
 rayon = "1.10"

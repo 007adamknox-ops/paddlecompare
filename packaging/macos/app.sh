@@ -29,6 +29,7 @@ for library in "$FFMPEG_DIR"/lib/lib*.dylib; do
 done
 install -m644 packaging/paddlecompare.icns README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE packaging/THIRD-PARTY.txt "$rest/"
 install -m644 "$FFMPEG_DIR/LICENSE.txt" "$rest/LICENSE-FFmpeg.txt"
+install -m644 ui/fonts/OFL.txt "$rest/LICENSE-symbols.txt"
 install -m644 packaging/macos/Info.plist "$to/Contents/Info.plist"
 for key in CFBundleShortVersionString CFBundleVersion; do
   plutil -replace "$key" -string "$version" "$to/Contents/Info.plist"
