@@ -370,9 +370,11 @@ jobs:
             PaddleCompare-osx-{arm64,x64}-Setup.pkg "paddlecompare-${GITHUB_REF_NAME#v}-1.x86_64.rpm"; do
             grep -qxF "$file" there.txt || { echo "$file is missing: the release stays a draft" >&2; cat there.txt >&2; exit 1; }
           done
+          # Only for people who read the list: without them the release is still good.
+          packaging/label-downloads.sh "$GITHUB_REF_NAME" || echo "::warning::Some downloads are shown by their file names"
           # Which file to take, then this version's part of the changelog.
           {
-            cat packaging/release-notes.md
+            sed "s/TAG/$GITHUB_REF_NAME/g; s/VERSION/${GITHUB_REF_NAME#v}/g" packaging/release-notes.md
             awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md |
               sed "s|](docs/|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/|g"
           } > notes.md
