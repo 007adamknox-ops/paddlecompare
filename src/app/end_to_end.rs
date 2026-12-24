@@ -176,6 +176,23 @@ fn closing_the_window_ends_the_app_with_the_viewer_open() {
     run_apart("closing", |_| true);
 }
 
+/// The sound output goes away while a video plays, as when headphones are
+/// unplugged. This stand-in lasts for some three seconds of sound, and once
+/// there is a file `broken` for none.
+#[test]
+fn the_sound_comes_back_after_its_output_went_away() {
+    run_apart("unplugging", |dir| {
+        program(
+            &dir.join("bin/pw-cat"),
+            &format!(
+                "cd '{}'\ntest -e broken && exit 1\nexec head -c 1200000 > sound-$$.raw",
+                dir.display()
+            ),
+        );
+        video(&dir.join("a.mp4"), "320x180", 25, 2, 440)
+    });
+}
+
 /// The installer's own program is a stand-in that writes down what it is told.
 #[test]
 fn an_update_never_closes_work_unasked() {
@@ -325,6 +342,46 @@ fn session() {
 #[ignore = "run by background_work_stays_with_its_clip_and_project"]
 fn jobs() {
     play(|dir| async move { jobs_script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by the_sound_comes_back_after_its_output_went_away"]
+fn unplugging() {
+    play(|dir| async move {
+        let app = start();
+        let (e, a) = (
+            app.ui.global::<EditorBridge>(),
+            app.ui.global::<AppBridge>(),
+        );
+        app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+        let video = vec![dir.join("a.mp4")];
+        app.c.spawn(move |c| c.import_paths(video));
+        until("import", || app.project().sources.len() == 1).await;
+        let outputs = || {
+            fs::read_dir(&dir)
+                .expect("dir")
+                .flatten()
+                .filter(|f| f.file_name().to_string_lossy().starts_with("sound-"))
+                .count()
+        };
+        e.set_loop_enabled(true);
+        e.invoke_toggle_play();
+        until("sound", || outputs() == 1).await;
+        until("sound on another output", || outputs() == 2).await;
+        assert!(e.get_playing() && a.get_sound_on() && a.get_error().is_empty());
+        assert!(heard(&dir));
+        // An output that never works is not tried for ever, and it is said.
+        fs::write(dir.join("broken"), "").expect("write");
+        until("the end of trying", || !a.get_sound_on()).await;
+        assert!(
+            a.get_error().contains("keeps stopping"),
+            "{}",
+            a.get_error()
+        );
+        assert!(e.get_playing(), "the picture goes on");
+        assert_eq!(outputs(), 2);
+        e.invoke_toggle_play();
+    });
 }
 
 #[test]
