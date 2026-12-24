@@ -124,6 +124,7 @@ impl Controller {
         if std::mem::replace(&mut self.updates.borrow_mut().busy, true) {
             return;
         }
+        update.set_cancelled(false);
         self.show_update(Stage::Hidden, String::new());
         let label = format!("Downloading PaddleCompare {}", update.version);
         self.job_running(Job::Update, label, Some(0.0));
@@ -147,6 +148,12 @@ impl Controller {
         }
     }
 
+    pub(super) fn cancel_update_download(&self) {
+        if let Some(update) = &self.updates.borrow().found {
+            update.set_cancelled(true);
+        }
+    }
+
     fn on_downloaded(&self, update: &Update, fetched: Result<(), String>) {
         self.updates.borrow_mut().busy = false;
         self.job_ended(Job::Update);
@@ -163,7 +170,11 @@ impl Controller {
                     Stage::Found,
                     format!("PaddleCompare {version} is available."),
                 );
-                self.set_error(format!("The update could not be downloaded: {e}"));
+                if update.is_cancelled() {
+                    self.set_status("Download cancelled");
+                } else {
+                    self.set_error(format!("The update could not be downloaded: {e}"));
+                }
             }
         }
     }
@@ -200,7 +211,7 @@ impl Controller {
         let project = self.state.borrow().path.clone();
         let args = project.map(OsString::from).into_iter().collect();
         match update.install(args) {
-            Ok(()) => self.quit(),
+            Ok(()) => self.leave(),
             Err(e) => self.set_error(format!("The update could not be installed: {e}")),
         }
     }

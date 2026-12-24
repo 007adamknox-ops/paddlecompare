@@ -63,7 +63,8 @@ fontdb = "0.24"
 png = "0.18"
 # New versions: installing them (the same version as `vpk` in the release
 # workflow), and asking GitHub where the app came from a package.
-velopack = "1"
+# `public-utils` only makes the types public that a source of our own needs.
+velopack = { version = "1", features = ["public-utils"] }
 ureq = "3"
 semver = "1"
 

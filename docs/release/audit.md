@@ -13,7 +13,7 @@ and fixed; N13 and N14 turned up while those fixes were tried out. N13 was then
 approved and fixed too, which brought up N15. N16 and N17 turned up while the
 guide's pictures were retaken with new test videos; both were approved and are
 fixed. N18 turned up while the beginner task was walked through; it is small and
-only listed.
+was only listed. It and nine others are fixed since, see "Fixed after 0.1.0".
 
 ## Verdict: READY for the documents and the video
 
@@ -172,31 +172,91 @@ and their own checks still stand.
   made-up videos and data. The owner tracked a real run, before and after N17 was
   fixed; GoPro speed is untried.
 
+## Fixed after 0.1.0
+
+Ten known issues of 0.1.0 were small enough to wait. They are fixed for 0.1.1, on
+the branch `small-fixes-0.1.1` of this repository. Each was looked at again first
+and was still there. The tests named here fail when the fix is taken out, except
+the one for S8.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| N8 | Marks beyond the end of a video were put right without a word when its frame rate had changed too. With the same frame rate, worse than first listed, nothing was put right and the last picture stood still | Both are put right, and the banner asks to check those clips | `clips_stop_at_the_end_of_a_video_that_got_shorter`, `what_a_shorter_video_changed_is_told`, `a_project_is_saved_under_its_own_name` |
+| N9 | In the PDF all runs had the same blue when no comparison was set up | Each run has its own colour, fastest first | `builds_report_with_runs_and_splits` |
+| N10 | The title showed no "•" after a penalty was added | It does after every change to a saved clip, and not after only looking at one | `a_project_is_saved_under_its_own_name` |
+| N11 | A project opened while the save dialog was open was saved under the name chosen for the first one | Nothing is saved, and an error says so | `a_project_is_saved_under_its_own_name` |
+| N14 | A red error stayed after the next save or open worked | An error about saving or opening goes then; others stay | `a_project_is_saved_under_its_own_name` |
+| N18 | The list of playback speeds stayed open after an arrow key and could not be reached from the keyboard. The lists *Metric on the timeline*, *Clip group* and *Save new marks to* had the same fault | Arrows choose, Enter or Esc closes | `open_lists_keep_the_keyboard` |
+| G6 | Some small text had less than 4.5:1 contrast | The text colours of both themes have at least 4.5:1 on every background they are used on | `small_text_is_readable_in_both_themes` |
+| G7 | In a window 1200 px wide the panel on the right went 9 px over the edge on every page. Only the Zoom tab showed it, because it is the last one. The hint under the video was cut off before "? all shortcuts" | Under 1300 px the *Loop* button shows only its symbol, so everything fits. "? all shortcuts" comes first in the hint; the end of the hint is still cut off when there is no room | `the_clip_editor_fits_in_the_smallest_window` |
+| S7 | Names starting with `=` went into the CSV as they were, and a spreadsheet could run them as a formula | Names starting with `=`, `+`, `-` or `@` get an apostrophe in front | `a_name_in_the_csv_is_never_a_formula` |
+| S8 | Saves were not forced to the disk | Projects and saved camera setups are on the disk before the old file is replaced. The recovery copy is sent there right after it is written, without making the window wait | `a_safe_write_replaces_the_file_and_leaves_nothing_else`. It cannot show a power cut: a recorder of the calls showed that the file is forced to the disk before it takes the old one's place |
+
+## Found after 0.1.0
+
+A second review looked at the parts for Windows, macOS, the AppImage and the
+updates, and at how projects are saved. It read the Windows and Mac code but could
+not run it. The faults below are fixed on the branch `review-fixes`. Each fix was
+taken out once, and the test named here then failed or, for the time limit in P5,
+never ended.
+
+The fixes passed GitHub's tests on Linux, Windows and macOS (commit `33e2662`), among
+them those for a sleeping computer (P4), a dead connection (P5) and noticing that
+the sound output is gone (P6: `only_an_output_that_goes_away_breaks_the_sound_off`).
+The tests that use the whole window run on Linux only: `nothing_unsaved_is_lost_unasked`,
+`an_update_never_closes_work_unasked`, `the_sound_comes_back_after_its_output_went_away`
+and `the_app_from_import_to_reopening`. Nobody has tried the fixes by hand on Windows
+or a Mac.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| P1 | A clip being cut was no unsaved work: closing, opening and updating lost it without a question, and the recovery copy did not have it | It is asked about and in the recovery copy | `nothing_unsaved_is_lost_unasked` |
+| P2 | *Don't save* gave the work up before the other project was open. Cancelling the file window left it on screen, counted as saved. Changes made meanwhile were lost | The answer counts for the work as it was, and only once the other project is open or the app closes | `nothing_unsaved_is_lost_unasked`, `an_update_never_closes_work_unasked` |
+| P3 | Of two windows with the same project, the last to save won without a word | Saving asks if the file changed since it was read or written | `nothing_unsaved_is_lost_unasked` |
+| P4 | Windows: after a long sleep in looped playback the sound "missed" was collected, 1.4 GB for each hour | More than 10 s behind, the sound starts again at the picture | `a_sleeping_computer_does_not_collect_the_sound_it_missed` |
+| P5 | A download over a dead connection never ended and could not be cancelled | It ends after a minute without an answer, and has *Cancel* | `a_download_over_a_dead_connection_ends`, `an_update_never_closes_work_unasked` |
+| P6 | Sound stayed off after its output went away, on Windows with every change of the output | It starts again on the output there is now, and after three failures in a row says so | `the_sound_comes_back_after_its_output_went_away` |
+| P7 | On a Mac or Linux, a project from Windows did not find its videos in subfolders | It does, also for projects saved by 0.1.0 | `a_project_folder_from_windows_finds_its_videos` |
+| P8 | Uninstalling on Windows left up to 20 GB of preview files | They are deleted; settings and recovered work stay | `the_app_from_import_to_reopening` (the deleting only) |
+| P13 | Starting the release workflow by hand on a tag published | It only builds | – |
+
+**Still to try by hand on Windows:** plug in headphones while a clip plays; let the
+computer sleep with a clip looping; uninstall and look for
+`%LOCALAPPDATA%\paddlecompare-cache`, which should be gone.
+
+## Measured on real runs after 0.1.0
+
+Automatic tracking, speed and split times were compared with marks made by eye on
+two real wildwater runs, filmed from one spot with the camera standing still: 24
+tracks, 12 forwards and 12 backwards, 276 points. The faults below are fixed on the
+branch `tracking-real-runs`. The tests use drawn videos and made-up data.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| R1 | With a camera that stands still, tracking stuck to the bank behind the boat. No forward track followed the boat until it left the picture, and 35 points more than a fifth of the boat's length off were called sure | It learns the river without the boat and looks at what moved. 10 of 12 forward tracks follow the boat until it leaves the picture, and 2 such points are called sure. Split times came within 0.02 s in the 8 of 10 tracks that reach the line; before, 1 did. Backwards it still loses the boat before the end of the clip, after about a second instead of at once | `follows_a_boat_past_a_bank_that_stands_still`, `a_boat_that_vanishes_is_lost_past_a_bank_too`, `a_boat_hidden_for_a_moment_leaves_the_points_after_it_to_check`, `an_end_that_is_not_boat_is_noticed_and_moved_in` |
+| R2 | *Calibrate speed → Use the boat* measured with the boat of one frame, so the speed was far too low while the boat was far away and too high close to the camera | It can measure with the boat in every frame. The middle speed was within 1 m/s in 15 of 19 tracks, and up to 2.1 m/s off in the others | `the_boat_is_the_right_ruler_near_and_far`, `a_boat_that_is_only_a_dot_is_no_ruler`, `the_boat_as_ruler_is_saved_only_when_it_is_used`, `background_work_stays_with_its_clip_and_project` |
+| S4 | GoPro files with only the newer GPS9 data (HERO13) gave no speed. The HERO11 writes the older data too, and the HERO12 has no GPS | They are read | `reads_the_speed_of_newer_cameras`, `a_speed_written_both_ways_counts_once`, `mixed_data_without_its_types_is_ignored` |
+
 ## Known issues
 
-Not approved for this release, or left over:
+Not approved for 0.1.0, or left over, and still open:
 
 | ID | Issue | How to see it |
 |---|---|---|
 | N15 | While something covers the bow or stern, a point called sure can be up to about 15 % of the boat's length off. Before N17 was fixed, a plain bar without a paddler could also stick to a post and be called sure; tried again, tracking stopped there and marked its points | Track a boat past a pole that starts above it and ends below it, and look at the points at the pole |
 | N7 | Two running copies making the same preview share one temporary file: one of them shows an error, the finished file is intact | Import the same large video in two copies at once |
-| N8 | Marks beyond the end of a video are put right without a notice | Open a project whose video was replaced by a shorter one |
-| N9 | In the PDF all runs have the same blue when no comparison is set up | Export a report without layers |
-| N10 | The title shows no "•" after a penalty is added; closing still asks to save | Add +2 to a saved clip, look at the title |
-| N11 | A project opened while the save dialog is open could be saved under the name chosen for the first one | From the code: `save_project` in `src/app/project_io.rs` |
 | N12 | The RPM is not signed. `dnf install ./…rpm` takes it with a warning, `rpm -i` refuses it | Tried with an empty test package |
-| N14 | A red error stays until it is dismissed, even when the next save or open works | Cause a save error, then open a project |
-| N18 | In *Overlay & Compare*, the list of playback speeds stays open after an arrow key: the first one changes the speed, then arrows, Enter and Esc do not reach the list. A click anywhere closes it. With the mouse it works | Open the speed list, press ↑ twice, then Esc |
+| P9 | Windows: exporting over a file that is open in a player may fail at the very end, and the finished export is then deleted | From the code: `PartFile::commit` in `src/export/target.rs` |
+| P10 | Signing out of Windows or shutting it down asks nothing about unsaved work. The recovery copy has all but the last minute | From the code of the window library |
+| P11 | A file named with a relative path on the command line is not opened if a fetched update is installed at that start | From the code: `at_start` in `src/updates.rs` |
+| P12 | A publish step that failed half way cannot be run again before the draft release is deleted | From the code of `vpk upload` |
+| P14 | Two version tags pushed close together can finish in the wrong order, and the older one is then the "latest" | `.github/workflows/release.yml` |
 | – | CI does not check the formatting | `.github/workflows/ci.yml` |
 | A3 | `LICENSE-MIT:3` names "The PaddleCompare contributors". Needs the owner's decision | Read the line |
-| G6 | Some small text has less than 4.5:1 contrast (lowest 3.0:1) | Compare the text colours in `ui/theme.slint` with their backgrounds |
-| G7 | On the Zoom page of a narrow window the tabs move to the window's edge, and the shortcut hint under the video is cut off | 1200 px wide window, Clip Editor, Zoom |
 | G8 | Fixed colours outside `ui/theme.slint`, some on purpose over video | `grep -rn '#[0-9a-f]\{6\}' ui` |
-| S4 | GoPro files with only the newer GPS9 data (HERO13) gave no speed. They are read since 0.1.0, but that was tried with made-up data only. The HERO11 writes the older data too, the HERO12 has no GPS | Import a HERO13 recording made on the boat and look for GPS speed |
+| S4 | Speed from the GPS of a GoPro HERO13 is read since 0.1.1, but that was tried with made-up data only, see "Measured on real runs" | Import a HERO13 recording made on the boat and look for GPS speed |
 | – | On real white water with a camera that stands still, automatic tracking was measured on two runs from one spot only. A boat less than about 30 px long in a picture 960 px wide can still be lost to the paddler or a splash; most such points are marked to check. A moving camera, trees or poles in front and other rivers were not measured on real videos | Track a boat from far away, and compare its bow and stern with the picture every ten frames |
 | S6 | Undo keeps up to 200 full copies of the project in memory | From the code: `src/app/history.rs` |
-| S7 | Names starting with `=` go into the CSV as they are, and a spreadsheet may run them as a formula | Paddler `=1+1`, export the leaderboard CSV, open it in a spreadsheet |
-| S8 | Saves are not forced to the disk, so a power cut right after one could lose it | From the code: `write_atomic` |
 | – | Seven crates are no longer maintained, with no fixed version: `chrono`, `pin-utils`, `zbus_names`, `zvariant`, `zvariant_derive` (through Slint), `ttf-parser` (through `ab_glyph`), and `bincode`, which is not part of the Linux build | `cargo audit` |
 | – | In a dialog, going round with Tab passes one step (two with Shift+Tab) where no button has the ring. Enter is the main button there | Open "Unsaved changes", press Tab four times |
 | – | The leak checker reports 144 bytes in 3 allocations from an unknown library, the same as before the fixes. Leaks in NVIDIA's driver start-up are left out of the count | Run the tests with the address sanitizer |

@@ -60,7 +60,7 @@ export component ToolButton inherits Rectangle {
         }
         if root.shortcut != "": Text {
             text: root.shortcut;
-            color: Theme.caption;
+            color: root.active ? Theme.soft : Theme.caption;
             font-size: 10px;
             vertical-alignment: center;
         }

@@ -97,7 +97,8 @@ export component LayersPage inherits ComparePage {
                     horizontal-stretch: 1;
                     model: CompareBridge.group-names;
                     current-index <=> CompareBridge.group-index;
-                    selected => { CompareBridge.group-selected(self.current-index); root.refocus(); }
+                    // Keeps the keyboard, for choosing with the arrow keys.
+                    selected => { CompareBridge.group-selected(self.current-index); }
                 }
                 Button {
                     Tooltip { text: @markdown("Replace the current layers with this group's clips"); }

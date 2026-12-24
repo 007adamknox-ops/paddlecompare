@@ -18,7 +18,9 @@ mod zoom;
 pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
 pub use geometry::{LineSeg, NormRect, Pt, angle_at, segment_crossing};
-pub use project::{BlendMode, ClipGroup, ComparisonLayer, LayerSample, Project, Timing, ZoomView};
+pub use project::{
+    BlendMode, ClipGroup, ComparisonLayer, LayerSample, Project, Timing, ZoomView, video_file_name,
+};
 pub use run::{BoatClass, Discipline, PenaltyStatus, RunMetadata};
 pub use setup::{
     CameraSetup, GateKind, TriggerGate, TriggerMarker, WaterFeatureKind, WaterFeatureOverlay,

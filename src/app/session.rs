@@ -167,9 +167,16 @@ fn recent_file() -> Option<PathBuf> {
 struct Recovery {
     /// Where the project was saved, if it ever was.
     path: Option<PathBuf>,
+    /// What the file there held when it was last read or written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    on_disk: Option<u64>,
+    /// With the clip that was being cut, even if it was not saved yet.
     project: Project,
 }
 
+/// For settings, lists and the like: a crash of the app never leaves half a
+/// file. The user's own work also has to outlast a power cut, see
+/// [`write_safely`](crate::sys::write_safely).
 pub(super) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -282,18 +289,23 @@ impl Controller {
     }
 
     /// Writes the recovery file if anything is unsaved; `true` once written.
+    /// With nothing unsaved (any more), there is none.
     pub(super) fn autosave(&self) -> bool {
         let Some(file) = self.recovery_file() else {
             return false;
         };
+        if !self.has_unsaved_work() {
+            self.clear_recovery();
+            return false;
+        }
         let text = {
             let st = self.state.borrow();
-            if !st.dirty {
-                return false;
-            }
+            let mut project = st.project.clone();
+            st.editor.keep_unsaved_clip(&mut project);
             let recovery = Recovery {
                 path: st.path.clone(),
-                project: st.project.clone(),
+                on_disk: st.on_disk,
+                project,
             };
             match serde_json::to_string(&recovery) {
                 Ok(t) => t,
@@ -301,9 +313,11 @@ impl Controller {
             }
         };
         if let Err(e) = write_atomic(&file, &text) {
-            self.set_error(format!("Could not save the crash-recovery copy: {e}"));
+            self.set_file_error(format!("Could not save the crash-recovery copy: {e}"));
             return false;
         }
+        // Without waiting: this happens while the user works or watches.
+        crate::sys::send_to_disk(file);
         true
     }
 
@@ -323,10 +337,11 @@ impl Controller {
         let Some((file, r)) = offered_recovery().and_then(|f| read_recovery(&f).map(|r| (f, r)))
         else {
             self.offer_recovery();
-            self.set_error("The recovered work could not be read");
+            self.set_file_error("The recovered work could not be read");
             return;
         };
         self.open_checked(r.project, r.path, move |c| {
+            c.state.borrow_mut().on_disk = r.on_disk;
             c.mark_dirty();
             if c.autosave() {
                 let _ = fs::remove_file(&file);
@@ -371,7 +386,7 @@ impl Controller {
         self.cancel_export();
         self.export.borrow_mut().take();
         self.remember_position();
-        if !self.state.borrow().dirty {
+        if self.leaving.get() || !self.has_unsaved_work() {
             self.clear_recovery();
         } else {
             // Unsaved work at exit is kept for the next start rather than lost.
@@ -470,6 +485,7 @@ mod tests {
         let write = |name: &str| {
             let r = Recovery {
                 path: Some(name.into()),
+                on_disk: None,
                 project: Project::new(),
             };
             fs::write(
@@ -512,6 +528,7 @@ mod tests {
         let save = |slot: &RecoverySlot, name: &str| {
             let r = Recovery {
                 path: Some(name.into()),
+                on_disk: None,
                 project: Project::new(),
             };
             fs::write(&slot.file, serde_json::to_string(&r).expect("json")).expect("write");

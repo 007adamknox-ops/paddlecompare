@@ -2,7 +2,10 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## Not released yet
+## 0.1.1 (not released yet)
+
+Better tracking and speed, measured on real runs; what a second review of the app
+found; and small problems left from the check before 0.1.0.
 
 ### Tracking, speed and GPS
 
@@ -13,8 +16,61 @@ What changed for people who use PaddleCompare, newest first.
   the points after it to check. It also marks points whose bow or stern lies in
   spray instead of on the boat.
 - *Calibrate speed → Use the boat* can measure with the boat in every frame, so
-  speeds are right for a boat that comes nearer or goes away.
+  the speed no longer grows just because the boat comes nearer.
 - Speed from the GPS of the GoPro HERO13 is read.
+
+### Your files are safer
+
+- A clip you are still cutting counts as unsaved work. Closing the app, opening
+  another project and installing an update ask about it, and it is in the
+  crash-recovery copy.
+- After *Don't save* your work stays until the other project is really open. If
+  you cancel the file window, or the file cannot be read, nothing is lost.
+- Changes made while the file window is on screen are asked about too.
+- Saving asks first if the project file was changed since you opened it, in a
+  second window or on another computer. It used to replace those changes without
+  a word.
+- Opening another project while the save dialog is still on screen no longer
+  saves that project under the name you chose for the first one. Nothing is
+  saved, and the app says so.
+- A saved project is on the disk, not only in the computer's memory, when the
+  app says it is saved. A power cut right after can no longer lose it.
+- If a video was replaced by a shorter one, the app says so when you open the
+  project and asks you to check the clips cut from it. In, Out and Sync move to
+  the new end; other marks after the end are removed.
+- In the leaderboard's CSV file a name that starts with `=`, `+`, `-` or `@`
+  gets an apostrophe in front, so a spreadsheet does not run it as a formula.
+
+### Fixed
+
+- The sound goes on when headphones are plugged in or taken out while a video
+  plays (Windows). If the sound output keeps stopping, the app says so.
+- A long sleep while a clip loops with sound no longer fills the computer's
+  memory afterwards (Windows).
+- Looking for or downloading a new version gives up after a minute without an
+  answer, and the download can be cancelled.
+- A project folder from Windows finds its videos in subfolders on a Mac and on
+  Linux. *Locate…* finds the others in the same folder there too.
+- Uninstalling on Windows also deletes the preview files, up to 20 GB.
+- The title shows the "•" for unsaved changes at once after every change to a
+  clip, such as a penalty.
+- An error about saving or opening a project goes away by itself once the next
+  save or open works.
+- In the PDF report every run has its own colour, also without a comparison.
+- When a project has both corrections and missing videos, the notice at the top
+  names both.
+
+### Easier to use
+
+- The list of playback speeds in *Overlay & Compare* works from the keyboard:
+  the arrow keys choose, and Enter or Esc closes it. The same goes for the lists
+  of quality measurements, clip groups and *Save new marks to*.
+- Small grey, amber and green text is easier to read, in both themes.
+- In the narrowest window the panel on the right of the Clip Editor no longer
+  reaches past the edge. To make room, *Loop* shows only its symbol in a window
+  less than 1300 pixels wide.
+- The line of keys under the video starts with "? all shortcuts", which used to
+  be cut off.
 
 ## 0.1.0 (24 December 2026)
 
