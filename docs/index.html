@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<!-- The download page, for GitHub Pages (this folder, .nojekyll beside it).
+     Loads nothing from other sites: the policy below forbids it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Download PaddleCompare</title>
+<meta name="description" content="Compare kayak runs on video, frame by frame. Free, for Windows, Mac and Linux.">
+<meta property="og:title" content="Download PaddleCompare">
+<meta property="og:description" content="Compare kayak runs on video, frame by frame. Free, for Windows, Mac and Linux.">
+<meta property="og:image" content="https://007adamknox-ops.github.io/paddlecompare/images/readme-banner.jpg">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="images/logo.svg" type="image/svg+xml">
+<style>
+:root {
+  --page: #f1f4f7; --card: #ffffff; --ink: #0b1b3a; --soft: #47536a; --line: #cdd5df;
+  --link: #0b5cad; --button: #ff6b35; --button-over: #ff8052; --button-ink: #0b1b3a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0c1424; --card: #15203a; --ink: #eef2f8; --soft: #aab6c9; --line: #2c3a58;
+    --link: #7cc4ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 1.0625rem/1.55 system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+.wrap { max-width: 60rem; margin: 0 auto; padding: 0 1.25rem; }
+a { color: var(--link); text-underline-offset: .15em; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; border-radius: 4px; }
+img { display: block; max-width: 100%; height: auto; }
+h1, h2, h3 { line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(1.8rem, 5vw, 2.7rem); letter-spacing: -.02em; }
+h2 { font-size: 1.5rem; letter-spacing: -.01em; margin: 3.25rem 0 1rem; }
+h3 { font-size: 1.15rem; }
+p { margin: .6rem 0; max-width: 42rem; }
+
+header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: .9rem; padding-bottom: .9rem; }
+.name { display: flex; align-items: center; gap: .6rem; font-weight: 700; }
+/* Only the strip with the boats, so that the button below is seen at once. */
+.photo { width: 100%; aspect-ratio: 1920 / 420; object-fit: cover; object-position: 0 60%; border-radius: 12px; }
+@media (max-width: 40rem) { .photo { aspect-ratio: 1920 / 820; } }
+.intro { padding-top: 1.5rem; }
+.intro p { color: var(--soft); font-size: 1.15rem; }
+
+/* The downloads. Without a script all of them look the same. */
+.downloads { display: grid; gap: .9rem; margin-top: 1.6rem; }
+.get { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem 1.25rem; }
+.get p { color: var(--soft); font-size: .97rem; margin: .5rem 0 0; }
+.buttons { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: .75rem; }
+.button { display: inline-block; padding: .6rem 1.1rem; border-radius: 8px; border: 1px solid var(--line); font-weight: 600; text-decoration: none; }
+.button:hover { border-color: var(--link); }
+.button small { display: block; font-weight: 400; font-size: .85rem; }
+.yours { padding: 1.5rem; }
+.yours h3 { font-size: 1.35rem; }
+.yours .button { background: var(--button); border-color: var(--button); color: var(--button-ink); font-size: 1.25rem; padding: .85rem 1.6rem; }
+.yours .button:hover { background: var(--button-over); border-color: var(--button-over); }
+.others { margin: 1rem 0 0; font-weight: 600; }
+#phone { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.25rem; margin: 1.6rem 0 0; max-width: none; }
+
+/* What to click. */
+details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: .9rem; }
+summary { cursor: pointer; padding: .95rem 1.25rem; font-weight: 700; font-size: 1.15rem; }
+.how { padding: 0 1.25rem 1.25rem; }
+ol { padding-left: 1.4rem; margin: .6rem 0; max-width: 42rem; }
+li { margin: .4rem 0; }
+code { font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; font-size: .92em; overflow-wrap: anywhere; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1.1rem; margin: 1.1rem 0; }
+figure { margin: 0; display: flex; flex-direction: column; }
+figcaption { margin-bottom: .5rem; }
+.shot { flex: 1; border-radius: 8px; padding: 1.1rem; font-size: .87rem; line-height: 1.45; display: flex; flex-direction: column; gap: .6rem; }
+.shot b { font-size: 1.1rem; font-weight: 600; }
+.shot .row { margin-top: auto; padding-top: .8rem; display: flex; gap: .6rem; justify-content: flex-end; flex-wrap: wrap; }
+.shot .row span { padding: .35rem .9rem; }
+.here { outline: 3px solid var(--button); outline-offset: 3px; border-radius: 3px; }
+.windows { background: #0a5a9c; color: #fff; }
+.windows .row span { background: #d9e6f1; color: #10243a; }
+.windows .more { text-decoration: underline; align-self: flex-start; }
+.mac { background: #ececee; color: #1d1d1f; border: 1px solid #c9c9ce; }
+.mac .row span { background: #fff; border: 1px solid #c4c4c9; border-radius: 6px; }
+.note { color: var(--soft); font-size: .95rem; }
+
+.guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1.5rem; align-items: center; }
+.guide img { border-radius: 10px; border: 1px solid var(--line); }
+footer { border-top: 1px solid var(--line); margin-top: 3.5rem; padding: 1.4rem 0 2.2rem; color: var(--soft); font-size: .95rem; }
+footer ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <span class="name"><img src="images/logo.svg" width="36" height="36" alt="">PaddleCompare</span>
+    <a href="https://github.com/007adamknox-ops/paddlecompare/blob/main/docs/README.md">User guide</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <img class="photo" src="images/readme-banner.jpg" width="1920" height="820" alt="Two wildwater kayaks, Adam and Fraser, from two runs laid over each other in PaddleCompare">
+  <div class="intro">
+    <h1>See where the time went between two kayak runs</h1>
+    <p>PaddleCompare lays your videos over each other or side by side, so you can compare them frame by frame. It is free, and your videos stay on your computer, unchanged.</p>
+  </div>
+
+  <p id="phone" hidden>PaddleCompare runs on a computer, not on a phone or tablet. Open this page there to download it.</p>
+
+  <div class="downloads" id="downloads">
+    <section class="get" data-for="windows">
+      <h3>Windows</h3>
+      <div class="buttons">
+        <a class="button" href="https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare-win-Setup.exe">Download for Windows</a>
+      </div>
+      <p>About 110 MB. Windows shows a warning the first time: <a href="#windows">what to click</a>.</p>
+    </section>
+    <section class="get" data-for="mac">
+      <h3>Mac</h3>
+      <div class="buttons">
+        <a class="button" href="https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare-osx-arm64-Setup.pkg">Mac with Apple chip <small>M1 or newer</small></a>
+        <a class="button" href="https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare-osx-x64-Setup.pkg">Mac with Intel <small>most Macs from before 2021</small></a>
+      </div>
+      <p>Not sure which? Open the Apple menu at the top left and choose <em>About This Mac</em>. It names the chip or the processor.</p>
+      <p>About 35 MB, for macOS 12 or newer. The Mac shows a warning the first time: <a href="#mac">what to click</a>.</p>
+    </section>
+    <section class="get" data-for="linux">
+      <h3>Linux</h3>
+      <div class="buttons">
+        <a class="button" href="https://github.com/007adamknox-ops/paddlecompare/releases/latest/download/PaddleCompare.AppImage">Download for Linux</a>
+      </div>
+      <p>About 110 MB, an AppImage for Ubuntu 22.04, Debian 12, Fedora 36 or newer: <a href="#linux">how to start it</a>. For Fedora 45 there is also an RPM with the <a href="https://github.com/007adamknox-ops/paddlecompare/releases/latest">newest release</a>.</p>
+    </section>
+  </div>
+
+  <h2>After the download: what to click</h2>
+  <p>Windows and Mac warn about apps whose maker has not paid to be registered with them. PaddleCompare is one of those. Go past the warning only if you downloaded the file from this page.</p>
+
+  <div id="steps">
+    <details open id="windows" data-for="windows">
+      <summary>Windows</summary>
+      <div class="how">
+        <p>Open the downloaded file, <code>PaddleCompare-win-Setup.exe</code>. If your browser asks whether to keep it, keep it.</p>
+        <div class="shots">
+          <figure>
+            <figcaption>1. Click <strong>More info</strong>.</figcaption>
+            <div class="shot windows" role="img" aria-label="Drawing of the blue Windows warning, with More info marked">
+              <b>Windows protected your PC</b>
+              <span>Microsoft Defender SmartScreen prevented an unrecognised app from starting.</span>
+              <span class="more here">More info</span>
+              <div class="row"><span>Don't run</span></div>
+            </div>
+          </figure>
+          <figure>
+            <figcaption>2. Click <strong>Run anyway</strong>.</figcaption>
+            <div class="shot windows" role="img" aria-label="Drawing of the same warning, now with a Run anyway button, which is marked">
+              <b>Windows protected your PC</b>
+              <span>App: PaddleCompare-win-Setup.exe<br>Publisher: Unknown publisher</span>
+              <div class="row"><span class="here">Run anyway</span><span>Don't run</span></div>
+            </div>
+          </figure>
+        </div>
+        <p>PaddleCompare then installs itself and puts an icon on your desktop. It needs no administrator.</p>
+      </div>
+    </details>
+
+    <details open id="mac" data-for="mac">
+      <summary>Mac</summary>
+      <div class="how">
+        <p>Open the downloaded file, <code>PaddleCompare-osx-…-Setup.pkg</code>. The Mac refuses at first.</p>
+        <div class="shots">
+          <figure>
+            <figcaption>1. Click <strong>Done</strong>, not <em>Move to Trash</em>.</figcaption>
+            <div class="shot mac" role="img" aria-label="Drawing of the Mac's warning, with the Done button marked">
+              <b>“PaddleCompare…pkg” Not Opened</b>
+              <span>Apple could not verify that it is free of malware.</span>
+              <div class="row"><span>Move to Trash</span><span class="here">Done</span></div>
+            </div>
+          </figure>
+          <figure>
+            <figcaption>2. In <strong>System Settings → Privacy &amp; Security</strong>, scroll down and click <strong>Open Anyway</strong>.</figcaption>
+            <div class="shot mac" role="img" aria-label="Drawing of the Security part of the settings, with the Open Anyway button marked">
+              <b>Security</b>
+              <span>“PaddleCompare…pkg” was blocked to protect your Mac.</span>
+              <div class="row"><span class="here">Open Anyway</span></div>
+            </div>
+          </figure>
+        </div>
+        <p>Before macOS 13 this is in <em>System Preferences → Security &amp; Privacy → General</em>.</p>
+        <p>In the installer, choose <em>Change Install Location… → Install for me only</em>. The app can then update itself without a password.</p>
+      </div>
+    </details>
+
+    <details open id="linux" data-for="linux">
+      <summary>Linux</summary>
+      <div class="how">
+        <p>There is no warning, but the file must be allowed to run:</p>
+        <ol>
+          <li>Put <code>PaddleCompare.AppImage</code> in a folder of your own, for example <code>Applications</code> in your home folder.</li>
+          <li>Right-click it, choose <em>Properties</em> and allow it to run as a program. In a terminal: <code>chmod +x PaddleCompare.AppImage</code></li>
+          <li>Double-click it.</li>
+        </ol>
+      </div>
+    </details>
+  </div>
+  <p class="note">The warnings are drawn here. On your computer they can look a little different.</p>
+
+  <h2>Your first comparison</h2>
+  <div class="guide">
+    <img src="images/clip-editor.jpg" width="1600" height="1000" loading="lazy" alt="PaddleCompare with a kayak run open: the video, its timeline, and the gates and times beside it">
+    <div>
+      <p>The guide takes you from your first video to two runs on top of each other, one step at a time, with pictures.</p>
+      <p><a href="https://github.com/007adamknox-ops/paddlecompare/blob/main/docs/tutorials/01-getting-started.md">Getting started</a><br>
+      <a href="https://github.com/007adamknox-ops/paddlecompare/blob/main/docs/tutorials/02-compare-two-runs.md">Compare two runs</a><br>
+      <a href="https://github.com/007adamknox-ops/paddlecompare/blob/main/docs/README.md">The whole user guide</a></p>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <ul>
+      <li><a href="https://github.com/007adamknox-ops/paddlecompare/issues">Something does not work?</a></li>
+      <li><a href="https://github.com/007adamknox-ops/paddlecompare/blob/main/CHANGELOG.md">What is new</a></li>
+      <li><a href="https://github.com/007adamknox-ops/paddlecompare">Source code and licences</a></li>
+    </ul>
+    <p>Made by Adam Knox. This page has no trackers and loads nothing from other sites.</p>
+  </div>
+</footer>
+
+<script>
+// Puts the visitor's own computer first. Nothing is sent anywhere. A Mac does not
+// tell its processor, so both of its downloads are shown.
+(function () {
+  var agent = navigator.userAgent;
+  var touchMac = /Macintosh/.test(agent) && navigator.maxTouchPoints > 1; // an iPad says it is a Mac
+  if (/Android|iPhone|iPad|iPod/.test(agent) || touchMac) {
+    document.getElementById("phone").hidden = false;
+    return;
+  }
+  var system = /Windows/.test(agent) ? "windows" : /Macintosh/.test(agent) ? "mac"
+    : /Linux/.test(agent) ? "linux" : null; // a Chromebook says "CrOS"
+  if (!system) return;
+
+  var list = document.getElementById("downloads");
+  var own = list.querySelector('[data-for="' + system + '"]');
+  own.classList.add("yours");
+  var others = document.createElement("p");
+  others.className = "others";
+  others.textContent = "For another computer";
+  list.prepend(own, others);
+
+  var steps = document.getElementById("steps");
+  steps.querySelectorAll("details").forEach(function (d) { d.open = d.dataset.for === system; });
+  steps.prepend(document.getElementById(system));
+  // A link to the steps of another computer opens them.
+  function show() {
+    var d = location.hash && document.getElementById(location.hash.slice(1));
+    if (d && d.tagName === "DETAILS") { d.open = true; d.scrollIntoView(); }
+  }
+  addEventListener("hashchange", show);
+  show();
+})();
+</script>
+</body>
+</html>

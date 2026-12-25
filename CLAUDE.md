@@ -29,14 +29,14 @@ A multi-video motion comparison, non-destructive clip-sorting, sports performanc
 
 ```
 paddlecompare/
-├── README.md                     # Overview, install and build steps; LICENSE-MIT and LICENSE-APACHE beside it
+├── README.md                     # Overview, downloads, install help, build steps last; LICENSE-MIT and LICENSE-APACHE beside it
 ├── CHANGELOG.md                  # What changed for users, newest first
 ├── CLAUDE.md
-├── docs/                         # User guide (README, reference, tutorials, Word copies, images); release/audit.md
+├── docs/                         # User guide (README, reference, tutorials, Word copies, images); index.html: the download page for GitHub Pages (nothing from other sites); release/audit.md
 ├── Cargo.toml
 ├── build.rs
 ├── .github/workflows/ci.yml      # Fedora 45 CI: clippy -D warnings + tests, with and without FFmpeg; Windows and macOS CI: the same with FFmpeg; Windows also makes a folder to try (artifact)
-├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm) + binary archive, the AppImage (built in Ubuntu 22.04, run and updated on a plain runner) the Windows installer (installed, updated and removed on the runner, with a picture of the window) and the Mac ones (one job per processor: installed, opened with a project, quit and updated, with a picture of the window as an artifact), all with Velopack's `vpk` → one GitHub release once all are there, whose text is packaging/release-notes.md + the version's part of CHANGELOG.md
+├── .github/workflows/release.yml # On a v* tag (must equal the Cargo version): clippy, tests, release build → RPM (cargo generate-rpm), the AppImage (built in Ubuntu 22.04, run and updated on a plain runner) the Windows installer (installed, updated and removed on the runner, with a picture of the window) and the Mac ones (one job per processor: installed, opened with a project, quit and updated, with a picture of the window as an artifact), all with Velopack's `vpk` → one GitHub release once all are there, whose text is packaging/release-notes.md (links to the files) + the version's part of CHANGELOG.md; packaging/label-downloads.sh says in the file list what each file is for. Never rename the files: updates and links go by the names
 ├── .github/actions/ffmpeg/       # The pinned FFmpeg that comes with the app everywhere but in the RPM; on a Mac it is built from the same versions and cached
 ├── .cargo/config.toml            # Windows: the C runtime is linked in
 ├── packaging/                    # .desktop entry, project file type (.xml), software-centre entry (.metainfo.xml), logo / app icon (SVG, and PNG for the window), installed by the RPM; install.sh does it for one user; windows/: stage.sh (app + FFmpeg in one folder), installer.sh, try-installer.sh (CI only); linux/: AppRun, appdir.sh (app + FFmpeg in one folder), appimage.sh, try-appimage.sh (CI only); macos/: ffmpeg.sh (builds FFmpeg), app.sh (.app with FFmpeg in it), installer.sh, try-installer.sh (CI only); THIRD-PARTY.txt goes with all three
