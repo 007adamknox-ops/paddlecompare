@@ -416,6 +416,12 @@ pub struct FfmpegDecoder {
     info: VideoInfo,
     /// Index of the most recently decoded frame since the last seek.
     position: Option<u64>,
+    /// The highest index among the packets read since the last seek.
+    read_to: Option<u64>,
+    /// The last frame there is, once a request went past it: a file can say it
+    /// has more frames than can be read, for example after a cut without
+    /// encoding again, or when its sound goes on for longer.
+    end: Option<u64>,
     eof_sent: bool,
     ring: FrameRing,
     shared_scaler: Option<SharedScaler>,
@@ -523,6 +529,8 @@ impl FfmpegDecoder {
             start_pts,
             info,
             position: None,
+            read_to: None,
+            end: None,
             eof_sent: false,
             ring: FrameRing::new(options.cache_radius, options.cache_budget_bytes),
             shared_scaler: None,
@@ -553,6 +561,7 @@ impl FfmpegDecoder {
         self.decoder.flush();
         self.eof_sent = false;
         self.position = None;
+        self.read_to = None;
         Ok(())
     }
 
@@ -579,10 +588,10 @@ impl FfmpegDecoder {
             let mut packet = Packet::empty();
             match packet.read(&mut self.input) {
                 Ok(()) if packet.stream() == self.stream_index => {
+                    let index = packet.pts().map(|pts| self.pts_to_index(pts));
+                    self.read_to = self.read_to.max(index);
                     // One frame of slack for rounded timestamps.
-                    let skippable = packet
-                        .pts()
-                        .is_some_and(|pts| self.pts_to_index(pts) + 1 < wanted_from);
+                    let skippable = index.is_some_and(|i| i + 1 < wanted_from);
                     self.decoder.skip_frame(if skippable {
                         Discard::NonReference
                     } else {
@@ -704,21 +713,27 @@ impl FfmpegDecoder {
         Ok((w, h, packed(&rgba, (w, h))))
     }
 
-    /// Decodes up to `target`, caching every frame that lands in the ring window.
-    fn decode_until(&mut self, target: u64) -> Result<RgbaFrame, DecodeError> {
+    /// Decodes up to `target`, caching every frame that lands in the ring
+    /// window. `None` if the video ends before it.
+    fn decode_until(&mut self, target: u64) -> Result<Option<RgbaFrame>, DecodeError> {
         let mut backoff = 0.0;
         let mut first_after_seek = self.position.is_none();
-        let mut last: Option<(u64, AvFrame)> = None;
         // Frames the cache wants on the way to `target`.
         let wanted_from = self.ring.window_start().min(target);
 
         loop {
             let Some((index, frame)) = self.next_frame(wanted_from)? else {
-                // Past EOF (frame count was an estimate): hold the last frame we saw.
-                let (index, frame) = last.ok_or(DecodeError::FrameUnavailable(target))?;
-                let rgba = self.convert_to_rgba(&frame)?;
-                self.ring.insert(index, rgba.clone());
-                return Ok(rgba);
+                if self.position.is_some() {
+                    return Ok(None);
+                }
+                // The seek went past the last picture: retry further back.
+                let all = self.info.fps.frame_to_seconds(target as i64);
+                if backoff >= all {
+                    return Err(DecodeError::FrameUnavailable(target));
+                }
+                backoff = (backoff * 2.0).clamp(1.0_f64.min(all), all);
+                self.seek_to(target, backoff)?;
+                continue;
             };
 
             // Inexact keyframe index: the seek overshot, so retry further back.
@@ -733,26 +748,48 @@ impl FfmpegDecoder {
             if index >= target {
                 let rgba = self.convert_to_rgba(&frame)?;
                 self.ring.insert(index, rgba.clone());
-                return Ok(rgba);
+                return Ok(Some(rgba));
             }
             if self.ring.in_window(index) && self.ring.get(index).is_none() {
                 let rgba = self.convert_to_rgba(&frame)?;
                 self.ring.insert(index, rgba);
             }
-            last = Some((index, frame));
         }
     }
 
+    /// The last frame there is, as far as known.
+    fn last_index(&self) -> u64 {
+        let told = self.info.total_frames.saturating_sub(1);
+        self.end.map_or(told, |end| end.min(told))
+    }
+
+    /// Frame `index`, or the last one if the video ends before it.
     fn fetch(&mut self, index: u64) -> Result<RgbaFrame, DecodeError> {
-        if let Some(frame) = self.ring.get(index) {
-            return Ok(frame);
+        let mut index = index.min(self.last_index());
+        loop {
+            if let Some(frame) = self.ring.get(index) {
+                return Ok(frame);
+            }
+            let sequential =
+                matches!(self.position, Some(p) if index > p && index - p <= SEQUENTIAL_WINDOW);
+            if !sequential {
+                self.seek_to(index, 0.0)?;
+            }
+            if let Some(frame) = self.decode_until(index)? {
+                return Ok(frame);
+            }
+            // Some of the last frames may have been left out on the way, but
+            // not their packets; the very last of those may not be readable.
+            let end = self
+                .read_to
+                .max(self.position)
+                .filter(|end| *end < index)
+                .or(self.position.filter(|end| *end < index))
+                .ok_or(DecodeError::FrameUnavailable(index))?;
+            self.end = Some(end);
+            self.ring.recenter(self.ring.center().min(end));
+            index = end;
         }
-        let sequential =
-            matches!(self.position, Some(p) if index > p && index - p <= SEQUENTIAL_WINDOW);
-        if !sequential {
-            self.seek_to(index, 0.0)?;
-        }
-        self.decode_until(index)
     }
 }
 
@@ -762,13 +799,13 @@ impl FrameDecoder for FfmpegDecoder {
     }
 
     fn frame(&mut self, index: u64) -> Result<RgbaFrame, DecodeError> {
-        let index = index.min(self.info.total_frames.saturating_sub(1));
+        let index = index.min(self.last_index());
         self.ring.recenter(index);
         self.fetch(index)
     }
 
     fn extra_frame(&mut self, index: u64) -> Result<RgbaFrame, DecodeError> {
-        self.fetch(index.min(self.info.total_frames.saturating_sub(1)))
+        self.fetch(index)
     }
 
     fn set_cache_budget(&mut self, bytes: usize) {
@@ -776,7 +813,7 @@ impl FrameDecoder for FfmpegDecoder {
     }
 
     fn prefetch(&mut self, forward: bool) -> Result<bool, DecodeError> {
-        match self.ring.next_missing(forward, self.info.total_frames) {
+        match self.ring.next_missing(forward, self.last_index() + 1) {
             Some(index) => self.fetch(index).map(|_| true),
             None => Ok(false),
         }
@@ -898,6 +935,106 @@ mod tests {
                 );
                 before = Some(shown);
             }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Files that promise more frames than can be read: cut without encoding
+    /// again (the frames from the key picture to the cut are there, but
+    /// hidden), and with sound that goes on after the last picture.
+    #[test]
+    fn a_video_shorter_than_it_says_holds_its_last_picture() {
+        let dir = std::env::temp_dir().join(format!("rvc-end-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        init().expect("init");
+        let whole = dir.join("whole.mp4");
+        let (cut, sound) = (dir.join("cut.mp4"), dir.join("sound.mkv"));
+        let from = whole.to_string_lossy();
+        let made = run_ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=25:duration=8",
+                "-c:v",
+                "mpeg4",
+                "-g",
+                "50",
+                "-bf",
+                "2",
+            ],
+            &whole,
+        ) && run_ffmpeg(&["-ss", "3", "-i", &from, "-c", "copy"], &cut)
+            && run_ffmpeg(
+                &[
+                    "-i",
+                    &from,
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=duration=12",
+                    "-c:v",
+                    "copy",
+                ],
+                &sound,
+            );
+        if !made {
+            eprintln!("skipped: no ffmpeg program");
+            return;
+        }
+        let open = |path: &Path, cache_radius| {
+            let options = DecodeOptions {
+                cache_radius,
+                ..DecodeOptions::export()
+            };
+            FfmpegDecoder::open(path, options).expect("open")
+        };
+        let mut whole = open(&whole, 2);
+        // The first frame of each, how many there are, and how many it says.
+        for (path, first, real, told) in [(&cut, 75, 125, 150), (&sound, 0, 200, 300)] {
+            let name = path.display();
+            let mut there: Vec<RgbaFrame> = (0..real)
+                .map(|i| whole.frame(first + i).expect("whole"))
+                .collect();
+            there.resize(told as usize, there[real as usize - 1].clone());
+            let is = |i: u64, f: &RgbaFrame| {
+                assert!(f.data == there[i as usize].data, "{name}: frame {i}");
+            };
+            let mut d = open(path, 2);
+            let says = d.info().total_frames;
+            assert!(says.abs_diff(told) <= 2, "{name} says {says} frames");
+            // One after the other, as an export reads them.
+            for i in 0..told {
+                is(i, &d.frame(i).expect("in order"));
+            }
+            // Straight to the end, and all over it.
+            for radius in [0, 2, 60] {
+                for start in [told - 1, real, real - 1, real + 3] {
+                    let mut d = open(path, radius);
+                    for i in [
+                        start,
+                        7,
+                        told - 1,
+                        real - 2,
+                        real + 1,
+                        real - 1,
+                        60,
+                        told - 2,
+                    ] {
+                        is(i, &d.frame(i).expect("anywhere"));
+                        is(told - 1, &d.extra_frame(told - 1).expect("a ghost"));
+                    }
+                }
+            }
+            // Reading ahead comes to an end too.
+            let mut d = open(path, 20);
+            is(real - 5, &d.frame(real - 5).expect("near the end"));
+            let mut steps = 0;
+            while d.prefetch(true).expect("prefetch") {
+                steps += 1;
+                assert!(steps < 100, "{name}: reading ahead must end");
+            }
+            is(real - 1, &d.ring.get(real - 1).expect("read ahead"));
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

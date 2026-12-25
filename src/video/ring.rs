@@ -56,6 +56,11 @@ impl FrameRing {
         self.evict();
     }
 
+    /// Where the playhead is.
+    pub fn center(&self) -> u64 {
+        self.center
+    }
+
     pub fn recenter(&mut self, center: u64) {
         self.center = center;
         self.evict();

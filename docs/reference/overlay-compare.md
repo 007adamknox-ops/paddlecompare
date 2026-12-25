@@ -109,7 +109,7 @@ After a scan, frame-size strips appear for A and B (red I frames, blue P frames,
 
 | # | Control | What it does |
 |---|---|---|
-| 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a PDF report with a still, split times, speed graphs and the notes of each run. |
+| 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a PDF report with a still, split times, speed graphs and the notes of each run. The report has no emojis and writes some letters without their accents (*ř* as *r*, *ł* as *l*). |
 | 16 | **Video (MP4)…** · speed **1× ½× ¼×** | Export the comparison as an H.264 video with sound. ½× and ¼× make slow-motion video; the sound is slowed to match at the same pitch. |
 | 17 | **For phones (MP4)…** · **GIF…** | A small 720p video for WhatsApp, Instagram or email, or a short animated GIF (needs the `ffmpeg` program; keep the range short). Both use the In / Out range. |
 | 18 | **[ In** · **Out ]** · **✕** | Limit video exports to part of the comparison: move the playhead and click **[ In**, then **Out ]**. The label shows the range (*Whole comparison* when none is set). **✕** clears it. |
@@ -133,6 +133,8 @@ Remarks that belong to one moment of a run, such as *late on the left stroke*. T
 | The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
 
 While the comparison plays, a note shows at the bottom of the picture for three seconds of the run, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.
+
+In pictures and videos you export, the letters of a note are larger where the picture itself becomes small, for example with several runs side by side, so that it can be read on a phone. Emojis are left out there.
 
 #### Voice-over
 

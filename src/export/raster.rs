@@ -8,7 +8,7 @@ use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Rect, Stroke, StrokeDash, Transform,
 };
 
-use crate::overlay::{Rgba, Scene, VNotes};
+use crate::overlay::{Rgba, Scene, VNote, VNotes};
 
 fn font() -> Option<&'static FontVec> {
     static FONT: OnceLock<Option<FontVec>> = OnceLock::new();
@@ -50,8 +50,10 @@ fn paint(c: Rgba) -> Paint<'static> {
 }
 
 /// Draws `scene` over `pixels` (`w × h` RGBA8, opaque). Stroke widths and text
-/// are specified at 720p and scaled with frame height.
-pub fn draw_scene(pixels: &mut [u8], w: u32, h: u32, scene: &Scene) {
+/// are specified at 720p and scaled with frame height. `readable` is the size
+/// of the smallest letters that can still be read, in pixels: notes are not
+/// written smaller where there is room.
+pub fn draw_scene(pixels: &mut [u8], w: u32, h: u32, scene: &Scene, readable: f32) {
     // Floor keeps HUD text and hairlines legible on small exports.
     let scale = (h as f32 / 720.0).max(0.6);
     let Some(mut pixmap) = PixmapMut::from_bytes(pixels, w, h) else {
@@ -105,8 +107,8 @@ pub fn draw_scene(pixels: &mut [u8], w: u32, h: u32, scene: &Scene) {
     for label in &scene.labels {
         let x0 = label.at.x * fw + 6.0 * scale;
         let baseline = label.at.y * fh - 6.0 * scale;
-        let width: f32 = label
-            .text
+        let text = writable(font, &label.text);
+        let width: f32 = text
             .chars()
             .map(|c| scaled.h_advance(font.glyph_id(c)))
             .sum();
@@ -128,43 +130,121 @@ pub fn draw_scene(pixels: &mut [u8], w: u32, h: u32, scene: &Scene) {
             px,
             x0,
             baseline,
-            &label.text,
+            &text,
             label.color,
         );
     }
     for notes in &scene.notes {
-        draw_notes(&mut pixmap, (w, h), font, 12.0 * scale, notes);
+        draw_notes(&mut pixmap, (w, h), font, (12.0 * scale, readable), notes);
+    }
+}
+
+/// `text` without the signs the font does not have (it would draw a box for
+/// each), such as emojis.
+fn writable(font: &FontVec, text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| font.glyph_id(*c).0 != 0)
+        .collect()
+}
+
+/// A note broken into lines.
+struct Laid {
+    /// How far from the left each begins, which line it stands on, what it
+    /// says and in which colour.
+    lines: Vec<(f32, usize, String, Rgba)>,
+    width: f32,
+    height: f32,
+}
+
+/// Lays out a note in letters of `px` for a part of the picture `width` wide.
+fn lay_out(note: &VNote, width: f32, px: f32, measure: impl Fn(&str) -> f32) -> Laid {
+    let (pad, bar, line) = (0.45 * px, 0.25 * px, 1.3 * px);
+    let room = 0.94 * width - bar - 2.0 * pad;
+    let (mut x, mut row, mut lines) = (bar + pad, 0, Vec::new());
+    if !note.who.is_empty() {
+        let beside = measure(&note.who) + 0.6 * px;
+        if room - beside >= 0.4 * width {
+            lines.push((x, row, note.who.clone(), note.color));
+            x += beside;
+        } else {
+            // Beside a long name there would be room for a few letters only:
+            // the words go below it.
+            for name in wrap(&note.who, room, &measure) {
+                lines.push((x, row, name, note.color));
+                row += 1;
+            }
+        }
+    }
+    if !note.text.is_empty() {
+        for words in wrap(&note.text, 0.94 * width - x - pad, &measure) {
+            lines.push((x, row, words, [255; 4]));
+            row += 1;
+        }
+    }
+    let widest = lines.iter().map(|(x, _, text, _)| x + measure(text));
+    Laid {
+        width: widest.fold(0.0, f32::max) + pad,
+        height: line * row.max(1) as f32 + pad,
+        lines,
     }
 }
 
 /// Notes in boxes at the bottom of their part of the picture. The window draws
-/// them with the same measures: ui/widgets/note_captions.slint.
+/// them with the same measures: ui/widgets/note_captions.slint. `least` is the
+/// smallest size on any picture, and the smallest that can be read once the
+/// picture is made smaller.
 fn draw_notes(
     pixmap: &mut PixmapMut,
     (w, h): (u32, u32),
     font: &FontVec,
-    least: f32,
+    (least, readable): (f32, f32),
     notes: &VNotes,
 ) {
     let area = notes.area;
     let (left, width) = (area.x * w as f32, area.w * w as f32);
     let (bottom, height) = ((area.y + area.h) * h as f32, area.h * h as f32);
-    let px = (height.min(0.75 * width) * 0.034).max(least);
-    let scaled = font.as_scaled(PxScale::from(px));
-    let measure = |s: &str| -> f32 { s.chars().map(|c| scaled.h_advance(font.glyph_id(c))).sum() };
+    let notes: Vec<VNote> = notes
+        .notes
+        .iter()
+        .map(|note| VNote {
+            who: writable(font, &note.who).trim().to_owned(),
+            text: writable(font, &note.text).trim().to_owned(),
+            color: note.color,
+        })
+        .filter(|note| !(note.who.is_empty() && note.text.is_empty()))
+        .collect();
+    // Some 25 letters fit on a line, however narrow the part is.
+    let most = 0.07 * width;
+    let usual = (height.min(0.75 * width) * 0.034).max(least.min(most));
+    let mut px = usual.max(readable.min(most)).max(1.0);
+    // The window means the size of the letters, and this font library the
+    // height of a line of them, which is about a third more.
+    let line_height = font.height_unscaled() / font.units_per_em().unwrap_or(1000.0);
+    let laid = loop {
+        let scaled = font.as_scaled(PxScale::from(px * line_height));
+        let measure =
+            |s: &str| -> f32 { s.chars().map(|c| scaled.h_advance(font.glyph_id(c))).sum() };
+        let laid: Vec<Laid> = notes
+            .iter()
+            .map(|note| lay_out(note, width, px, measure))
+            .collect();
+        // Long notes would cover the part above: smaller then, but not smaller
+        // than usual.
+        let tall: f32 = laid.iter().map(|note| note.height + 0.3 * px).sum();
+        if px <= usual || tall + 0.6 * px <= height {
+            break laid;
+        }
+        px = (0.9 * px).max(usual);
+    };
+    let scaled = font.as_scaled(PxScale::from(px * line_height));
     let (pad, bar, line) = (0.45 * px, 0.25 * px, 1.3 * px);
 
     let mut bottom = bottom - 0.6 * px;
-    for note in notes.notes.iter().rev() {
-        let who = measure(&note.who);
-        let before = bar + pad + if who > 0.0 { who + 0.6 * px } else { 0.0 };
-        let room = 0.94 * width - before - pad;
-        let lines = wrap(&note.text, room, measure);
-        let text = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
+    for (note, laid) in notes.iter().zip(&laid).rev() {
         // In whole pixels: sharp, and tiny-skia does not like thin boxes that
         // lie between two.
-        let bw = (before + text + pad).round();
-        let bh = (line * lines.len() as f32 + pad).round();
+        let (bw, bh) = (laid.width.round(), laid.height.round());
         let (x, y) = ((left + (width - bw) / 2.0).round(), (bottom - bh).round());
         for (part, color) in [(bw, [0, 0, 0, 205]), (bar.round().max(1.0), note.color)] {
             if let Some(rect) = Rect::from_xywh(x, y, part, bh) {
@@ -172,12 +252,19 @@ fn draw_notes(
             }
         }
         let first = y + pad / 2.0 + (line + scaled.ascent() + scaled.descent()) / 2.0;
-        let mut write = |x: f32, y: f32, text: &str, color: Rgba| {
-            draw_text(pixmap.data_mut(), w, h, font, px, x, y, text, color);
-        };
-        write(x + bar + pad, first, &note.who, note.color);
-        for (i, text) in lines.iter().enumerate() {
-            write(x + before, first + line * i as f32, text, [255; 4]);
+        for (from, row, text, color) in &laid.lines {
+            let at = first + line * *row as f32;
+            draw_text(
+                pixmap.data_mut(),
+                w,
+                h,
+                font,
+                px * line_height,
+                x + from,
+                at,
+                text,
+                *color,
+            );
         }
         bottom = y - 0.3 * px;
     }
@@ -255,7 +342,6 @@ fn draw_text(
 mod tests {
     use super::*;
     use crate::model::NormRect;
-    use crate::overlay::VNote;
 
     #[test]
     fn long_notes_go_on_in_the_next_line() {
@@ -294,7 +380,7 @@ mod tests {
                 h: 1.0,
             };
             scene.add_notes(right, notes);
-            draw_scene(&mut pixels, w, h, &scene);
+            draw_scene(&mut pixels, w, h, &scene, 13.0);
             let at: Vec<(u32, u32)> = (0..w * h)
                 .filter(|i| pixels[*i as usize * 4] != 90)
                 .map(|i| (i % w, i / w))
@@ -313,6 +399,124 @@ mod tests {
         assert!(long.1 < short.1, "more lines are higher");
         let two = changed(vec![note("Late"), note("Early")]);
         assert!(two.1 < short.1, "one above the other");
+    }
+
+    #[test]
+    fn beside_a_long_name_the_words_are_not_broken_up() {
+        let by_letter = |s: &str| s.chars().count() as f32 * 10.0;
+        let note = |who: &str| VNote {
+            who: who.into(),
+            text: "Late on the left stroke at the third gate".into(),
+            color: [255, 90, 90, 255],
+        };
+        let lines = |who: &str, width: f32| -> Vec<(usize, String)> {
+            let laid = lay_out(&note(who), width, 16.0, by_letter);
+            assert!(laid.width <= width, "{who}: {} of {width}", laid.width);
+            laid.lines.into_iter().map(|l| (l.1, l.2)).collect()
+        };
+        // Room enough: they begin on the same line.
+        let short = lines("Ann", 240.0);
+        assert_eq!((short[0].0, short[1].0), (0, 0), "{short:?}");
+        assert_eq!(short[0].1, "Ann");
+        // Too little: below the name, in whole words.
+        for (who, names) in [("GX010234 run 2", 1), ("GX010234 second run of Ann", 2)] {
+            let long = lines(who, 213.0);
+            let (name, text) = long.split_at(names);
+            let joined = |lines: &[(usize, String)]| {
+                let words: Vec<_> = lines.iter().map(|l| l.1.as_str()).collect();
+                words.join(" ")
+            };
+            assert_eq!(joined(name), who);
+            assert_eq!(joined(text), note("").text);
+            assert!(long.iter().enumerate().all(|(i, l)| l.0 == i), "{long:?}");
+        }
+    }
+
+    /// The rows of a `w × h` picture that a note changed.
+    fn covered(w: u32, h: u32, area: NormRect, note: &VNote, readable: f32) -> Vec<u32> {
+        let mut pixels = vec![90u8; (w * h * 4) as usize];
+        let mut scene = Scene::default();
+        scene.add_notes(area, vec![note.clone()]);
+        draw_scene(&mut pixels, w, h, &scene, readable);
+        (0..h)
+            .filter(|y| {
+                let row = &pixels[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
+                row.iter().step_by(4).any(|v| *v != 90)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn notes_can_be_read_where_there_is_room() {
+        if font().is_none() {
+            return; // no fonts here
+        }
+        // The middle one of three beside each other, and one of a grid.
+        let middle = NormRect {
+            x: 1.0 / 3.0,
+            y: 0.0,
+            w: 1.0 / 3.0,
+            h: 1.0,
+        };
+        let below = NormRect {
+            x: 0.0,
+            y: 0.5,
+            w: 0.5,
+            h: 0.5,
+        };
+        let note = |text: &str| VNote {
+            who: "Ann".into(),
+            text: text.into(),
+            color: [255, 90, 90, 255],
+        };
+        let short = note("Late");
+        let usual = covered(1920, 360, middle, &short, 0.0).len();
+        let large = covered(1920, 360, middle, &short, 30.0).len();
+        assert!(usual < 25 && large > 45, "{usual} and {large} high");
+        // A long one gets smaller again rather than cover the part above.
+        let long = note(&"Late on the left stroke. ".repeat(12));
+        let rows = covered(960, 720, below, &long, 30.0);
+        assert!(rows[0] >= 360 && rows.len() > 180, "{rows:?}");
+    }
+
+    #[test]
+    fn signs_the_font_lacks_leave_no_boxes() {
+        let Some(font) = font() else {
+            return; // no fonts here
+        };
+        let thumb = "\u{1f44d}\u{1f3fd}";
+        if thumb.chars().any(|c| font.glyph_id(c).0 != 0) {
+            return; // this one has them
+        }
+        let picture = |text: &str, label: &str| {
+            let mut pixels = vec![90u8; 640 * 360 * 4];
+            let mut scene = Scene::default();
+            let whole = NormRect {
+                x: 0.0,
+                y: 0.0,
+                w: 1.0,
+                h: 1.0,
+            };
+            let note = VNote {
+                who: String::new(),
+                text: text.into(),
+                color: [255, 90, 90, 255],
+            };
+            scene.add_notes(whole, vec![note]);
+            scene.labels.push(crate::overlay::VLabel {
+                at: crate::model::Pt::new(0.1, 0.2),
+                text: label.into(),
+                color: [255; 4],
+                boxed: true,
+            });
+            draw_scene(&mut pixels, 640, 360, &scene, 13.0);
+            pixels
+        };
+        let plain = picture("Good line", "Gate 3");
+        assert!(picture(&format!("Good {thumb} line"), &format!("Gate{thumb} 3")) == plain);
+        // Nothing left to say: no box at all.
+        assert!(picture(thumb, "Gate 3") == picture("", "Gate 3"));
+        assert!(picture("", "Gate 3") != plain);
     }
 
     /// The bar beside a note is thinner than two pixels on a small picture.
@@ -334,7 +538,7 @@ mod tests {
                 color: [255, 90, 90, 255],
             };
             scene.add_notes(whole, vec![note]);
-            draw_scene(&mut pixels, w, h, &scene);
+            draw_scene(&mut pixels, w, h, &scene, 13.0);
         }
     }
 }

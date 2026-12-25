@@ -167,13 +167,10 @@ impl Controller {
             ),
             Out::Gif => ("gif", "comparison.gif", "GIF animation", "Export GIF"),
         };
-        let Some((path, unasked)) = export_path(title, (filter, ext), name).await else {
-            return;
-        };
-
-        // Exports render every tile at full source resolution.
-        let opts = self.export_opts();
-        let job = {
+        // As it is now, whatever is done while the file window is open. Exports
+        // render every tile at full source resolution.
+        let (opts, slow) = (self.export_opts(), self.export_slow());
+        let (project, range) = {
             let st = self.state.borrow();
             let p = &st.project;
             let range = if video {
@@ -181,20 +178,27 @@ impl Controller {
             } else {
                 (st.compare.master, st.compare.master)
             };
-            let kind = match out {
-                Out::Png => ExportKind::Png(path),
-                Out::Mp4 => ExportKind::Mp4(path),
-                Out::Phone => ExportKind::PhoneMp4(path),
-                Out::Gif => ExportKind::Gif(path),
-            };
-            let slow = self
-                .ui
-                .upgrade()
-                .map_or(1, |ui| ui.global::<CompareBridge>().get_export_slow())
-                .max(1) as u32;
-            export_job(kind, p.clone(), range, opts, slow)
+            (p.clone(), range)
         };
+        let Some((path, unasked)) = export_path(title, (filter, ext), name).await else {
+            return;
+        };
+        let kind = match out {
+            Out::Png => ExportKind::Png(path),
+            Out::Mp4 => ExportKind::Mp4(path),
+            Out::Phone => ExportKind::PhoneMp4(path),
+            Out::Gif => ExportKind::Gif(path),
+        };
+        let job = export_job(kind, project, range, opts, slow);
         self.start_exports(vec![job], unasked).await;
+    }
+
+    /// How many times slower than real time videos are written.
+    fn export_slow(&self) -> u32 {
+        self.ui
+            .upgrade()
+            .map_or(1, |ui| ui.global::<CompareBridge>().get_export_slow())
+            .max(1) as u32
     }
 
     /// Runs `jobs` one after another. Refuses to write over the project's
@@ -353,6 +357,13 @@ impl Controller {
             return;
         }
         self.pause_compare();
+        // As it is now, as for a single export.
+        let (opts, slow) = (self.export_opts(), self.export_slow());
+        let (project, ein, eout) = {
+            let st = self.state.borrow();
+            let c = &st.compare;
+            (st.project.clone(), c.export_in, c.export_out)
+        };
         let Some(dir) = AsyncFileDialog::new()
             .set_title("Batch export: pick a folder")
             .pick_folder()
@@ -361,16 +372,8 @@ impl Controller {
             return;
         };
         let dir = dir.path().to_path_buf();
-        let opts = self.export_opts();
-        let slow = self
-            .ui
-            .upgrade()
-            .map_or(1, |ui| ui.global::<CompareBridge>().get_export_slow())
-            .max(1) as u32;
         let jobs = {
-            let st = self.state.borrow();
-            let p = &st.project;
-            let (ein, eout) = (st.compare.export_in, st.compare.export_out);
+            let p = &project;
             let mut jobs = Vec::new();
             let range = export_frames(p, ein, eout, opts.timing);
             jobs.push(export_job(
@@ -525,6 +528,111 @@ mod tests {
             assert_eq!(noted(kind, here), (20..95).collect::<Vec<_>>());
             assert!(noted(kind, NotesShown::Off).is_empty());
         }
+    }
+
+    /// Runs `job` to its end.
+    fn finish(job: ExportJob) {
+        let (tx, rx) = mpsc::channel();
+        let _handle = export::spawn(job, move |e| {
+            if !matches!(e, ExportEvent::Progress(_)) {
+                let _ = tx.send(e);
+            }
+        })
+        .expect("spawn");
+        match rx.recv_timeout(Duration::from_secs(120)) {
+            Ok(ExportEvent::Done(_)) => {}
+            Ok(ExportEvent::Failed(m)) => panic!("the export failed: {m}"),
+            _ => panic!("the export did not finish"),
+        }
+    }
+
+    /// A project that compares `runs` clips of the whole of `path`.
+    fn comparing(path: &Path, runs: usize) -> Project {
+        let info = crate::video::probe(path).expect("probe");
+        let mut p = Project::new();
+        let source = p.add_source(SourceVideo {
+            id: SourceId(0),
+            file_path: path.into(),
+            display_name: "a".into(),
+            total_frames: info.total_frames,
+            fps: info.fps,
+            width: info.width,
+            height: info.height,
+            rotation: info.rotation,
+            relative_path: None,
+        });
+        for _ in 0..runs {
+            let mut clip = ClipCut::new(p.new_clip_id(), source);
+            clip.out_frame = info.total_frames - 1;
+            p.comparison.push(ComparisonLayer::new(clip.id, 1.0));
+            p.upsert_clip(clip);
+        }
+        p
+    }
+
+    #[test]
+    fn exports_keep_sound_and_picture_together() {
+        use crate::export::audio::tests::{flash_and_tone, flashes};
+        crate::video::init_backend().expect("video");
+        let dir = std::env::temp_dir().join(format!("rvc-export-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        for video in flashes(&dir) {
+            let out = dir.join("out.mp4");
+            let p = comparing(&video, 1);
+            let kind = ExportKind::Mp4(out.clone());
+            finish(export_job(kind, p, (20, 80), CompareOpts::default(), 1));
+            let (white, tone) = flash_and_tone(&out);
+            assert_eq!(white, 30, "{}", video.display());
+            assert!((tone - 30.0).abs() < 0.7, "{}: {tone}", video.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Three videos beside each other are 5760 pixels wide, and the file for
+    /// phones 1280.
+    #[test]
+    fn notes_can_be_read_on_a_phone() {
+        crate::video::init_backend().expect("video");
+        let dir = std::env::temp_dir().join(format!("rvc-export-notes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let video = dir.join("a.mp4");
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .args(["color=black:s=1920x1080:r=25:d=0.4", "-c:v", "mpeg4"])
+            .arg(&video)
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            return; // no ffmpeg program
+        }
+        let mut p = comparing(&video, 3);
+        // Letters as high as they get, with nothing below the line.
+        p.clips[1].set_note(0, "HHHH");
+        let opts = CompareOpts {
+            layout: crate::render::Layout::SideBySide,
+            notes: NotesShown::Here,
+            ..CompareOpts::default()
+        };
+        let out = dir.join("out.mp4");
+        finish(export_job(
+            ExportKind::PhoneMp4(out.clone()),
+            p,
+            (0, 4),
+            opts,
+            1,
+        ));
+        let mut d = crate::video::open_decoder(&out, crate::video::DecodeOptions::export())
+            .expect("decoder");
+        let f = d.frame(2).expect("frame");
+        assert_eq!((f.width, f.height), (1280, 240));
+        let white = |p: &[u8]| p[..3].iter().all(|v| *v > 200);
+        let rows = f
+            .pixels()
+            .chunks(f.width as usize * 4)
+            .filter(|row| row.as_chunks::<4>().0.iter().any(|p| white(p)))
+            .count();
+        // Capital letters are some 0.7 of the size.
+        assert!((11..20).contains(&rows), "letters {rows} pixels high");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Full export path: two layers (one with a simulated 2 s slalom pause),
