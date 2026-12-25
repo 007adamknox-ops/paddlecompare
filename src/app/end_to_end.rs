@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use std::{env, fs};
 
 use i_slint_backend_testing::{AccessibleRole, ElementQuery};
-use slint::platform::WindowEvent;
-use slint::{ComponentHandle, Model};
+use slint::platform::{PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model};
 
 use super::Controller;
 use super::session::RecoverySlot;
@@ -506,6 +506,22 @@ fn press(app: &App, label: &str) {
     found[0].invoke_accessible_default_action();
 }
 
+/// Clicks a button of the popup with the mouse, as a person does.
+fn click(app: &App, label: &str) {
+    let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, label);
+    let button = found.last().unwrap_or_else(|| panic!("no {label}"));
+    let (at, size) = (button.absolute_position(), button.size());
+    let position = LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        app.ui.window().dispatch_event(event);
+    }
+}
+
 #[test]
 #[ignore = "started by the_app_from_import_to_reopening"]
 fn session() {
@@ -620,7 +636,8 @@ async fn keeping_script(dir: &Path) {
     app.ui.window().dispatch_event(WindowEvent::CloseRequested);
     assert!(a.get_unsaved_prompt().contains("clip you are cutting"));
     assert!(app.ui.window().is_visible());
-    a.invoke_unsaved_cancel();
+    click(&app, "Cancel");
+    assert!(a.get_unsaved_prompt().is_empty(), "the button did nothing");
     // Started afresh, there is nothing left to keep.
     e.invoke_new_clip();
     assert!(!app.c.autosave() && kept().is_none());
@@ -639,7 +656,7 @@ async fn keeping_script(dir: &Path) {
     assert_eq!(there().len(), 1);
     a.invoke_new_project();
     assert!(!a.get_unsaved_prompt().is_empty());
-    a.invoke_unsaved_save();
+    click(&app, "Save");
     until("a new project", || app.project().sources.is_empty()).await;
     assert_eq!(there(), [clip("Base", 0, 40), clip("Ann - Run", 20, 99)]);
 
@@ -654,7 +671,7 @@ async fn keeping_script(dir: &Path) {
     let asked = || !a.get_unsaved_prompt().is_empty();
     open(&broken);
     until("question", asked).await;
-    a.invoke_unsaved_discard();
+    click(&app, "Don't save");
     until("refusal", || !a.get_error().is_empty()).await;
     assert_eq!(app.project().clips.len(), 3);
     assert_eq!(kept(), Some(3), "the recovery file went too early");
@@ -1862,7 +1879,11 @@ async fn speaking_script(dir: &Path) {
     // One is removed after a question.
     press(&app, "Remove Voice-over 3");
     assert_eq!(a.get_confirm_title(), "Remove \"Voice-over 3\"?");
-    a.invoke_confirm_yes();
+    click(&app, "Cancel");
+    assert!(a.get_confirm_text().is_empty(), "the button did nothing");
+    assert_eq!(v.get_recordings().row_count(), 3);
+    press(&app, "Remove Voice-over 3");
+    click(&app, "Remove");
     assert_eq!(v.get_recordings().row_count(), 2);
 
     // The app "crashes" in the middle of one, some words after it was last
