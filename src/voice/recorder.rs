@@ -25,6 +25,12 @@ const BETWEEN: f64 = 0.25;
 const FAINT: f32 = 0.003;
 /// After this long without a sound the user is told.
 const SILENT: f64 = 3.0;
+/// How often in a row a microphone that broke off is opened again, and how
+/// long one has to give sound, in seconds, for that to have worked.
+const TRIES: u32 = 2;
+const LASTED: f64 = 2.0;
+/// Something that was just plugged in is not ready at once.
+const BEFORE_LAST_TRY: Duration = Duration::from_millis(500);
 
 /// What has been heard so far.
 #[derive(Debug, Clone, Copy, Default)]
@@ -69,8 +75,9 @@ pub struct Recorder {
 
 impl Recorder {
     /// Records what `open` gives to `path`, from the first sound that comes.
+    /// It is asked again when a microphone breaks off.
     pub fn start(
-        open: impl FnOnce() -> Result<Box<dyn Source>, String> + Send + 'static,
+        open: impl FnMut() -> Result<Box<dyn Source>, String> + Send + 'static,
         path: PathBuf,
     ) -> Self {
         let shared = Arc::new(Shared::default());
@@ -131,12 +138,65 @@ fn seconds(samples: u64) -> f64 {
     samples as f64 / f64::from(RATE)
 }
 
+/// The microphone in use. When it breaks off, for instance because headphones
+/// with another one were plugged in, the recording goes on with the one that
+/// is chosen in the system's settings by then.
+struct Microphone<F> {
+    open: F,
+    /// `None` after it broke off, for the reason in `why`.
+    now: Option<Box<dyn Source>>,
+    why: String,
+    /// How often in a row one was opened again, and what the latest gave.
+    tries: u32,
+    samples: u64,
+}
+
+impl<F: FnMut() -> Result<Box<dyn Source>, String>> Microphone<F> {
+    fn new(mut open: F) -> Result<Self, String> {
+        Ok(Self {
+            now: Some(open()?),
+            open,
+            why: String::new(),
+            tries: 0,
+            samples: 0,
+        })
+    }
+}
+
+impl<F: FnMut() -> Result<Box<dyn Source>, String>> Source for Microphone<F> {
+    fn next(&mut self) -> Result<Vec<f32>, String> {
+        match self.now.as_mut().map(|source| source.next()) {
+            Some(Ok(piece)) => {
+                self.samples += piece.len() as u64;
+                return Ok(piece);
+            }
+            Some(Err(why)) => {
+                if seconds(self.samples) > LASTED {
+                    self.tries = 0;
+                }
+                // Let go of before the next is opened.
+                (self.now, self.why, self.samples) = (None, why, 0);
+            }
+            None => {}
+        }
+        if self.tries == TRIES {
+            return Err(std::mem::take(&mut self.why));
+        }
+        self.tries += 1;
+        if self.tries == TRIES {
+            thread::sleep(BEFORE_LAST_TRY);
+        }
+        self.now = (self.open)().ok();
+        Ok(Vec::new())
+    }
+}
+
 fn record(
-    open: impl FnOnce() -> Result<Box<dyn Source>, String>,
+    open: impl FnMut() -> Result<Box<dyn Source>, String>,
     path: PathBuf,
     shared: &Shared,
 ) -> Ended {
-    let mut source = match open() {
+    let mut source = match Microphone::new(open) {
         Ok(source) => source,
         Err(why) => {
             return Ended {
@@ -247,7 +307,27 @@ mod tests {
     }
 
     fn made_up(source: MadeUp, path: &Path) -> Recorder {
-        Recorder::start(move || Ok(Box::new(source) as _), path.to_path_buf())
+        one_after_the_other(vec![source], path)
+    }
+
+    /// Whenever one breaks off the next is there, until there is none.
+    fn one_after_the_other(sources: Vec<MadeUp>, path: &Path) -> Recorder {
+        let mut sources = sources.into_iter();
+        let open = move || {
+            let next = sources.next().ok_or("no other")?;
+            Ok(Box::new(next) as Box<dyn Source>)
+        };
+        Recorder::start(open, path.to_path_buf())
+    }
+
+    fn end_of(r: &Recorder) -> Ended {
+        let end = std::cell::RefCell::new(None);
+        until(|| {
+            let mut end = end.borrow_mut();
+            *end = r.ended().or(end.take());
+            end.is_some()
+        });
+        end.take().expect("the end")
     }
 
     /// The loudest in every tenth of a second, as it is played.
@@ -327,19 +407,12 @@ mod tests {
             level: |_| 0.4,
             then: Err("unplugged"),
         };
-        let r = made_up(gone, &path);
-        let end = std::cell::RefCell::new(None);
-        until(|| {
-            let mut end = end.borrow_mut();
-            *end = r.ended().or(end.take());
-            end.is_some()
-        });
         assert_eq!(
-            end.take(),
-            Some(Ended {
+            end_of(&made_up(gone, &path)),
+            Ended {
                 seconds: 2.0,
                 why: Some("unplugged".into())
-            })
+            }
         );
         assert_eq!(loudness(&path, 2.0).len(), 20);
 
@@ -364,6 +437,45 @@ mod tests {
         assert_eq!(r.clock(), None);
         assert_eq!(r.finish(), Ended::default());
         assert!(!none.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Headphones with a microphone are plugged in: that one is used from then
+    /// on, in the same file.
+    #[test]
+    fn another_microphone_takes_over() {
+        let dir = folder("voice-another");
+        let path = dir.join("talk.m4a");
+        type Level = fn(usize) -> f32;
+        let source = |pieces: usize, level: Level, then| MadeUp {
+            sent: 0,
+            pieces,
+            level,
+            then,
+        };
+        let gone = Err("unplugged");
+        let r = one_after_the_other(
+            vec![source(100, |_| 0.2, gone), source(100, |_| 0.6, Ok(()))],
+            &path,
+        );
+        until(|| r.clock().is_some_and(|c| c >= 4.0));
+        assert_eq!(
+            r.finish(),
+            Ended {
+                seconds: 4.0,
+                why: None
+            }
+        );
+        let loud = loudness(&path, 4.0);
+        assert!((loud[10] - 0.2).abs() < 0.06 && (loud[30] - 0.6).abs() < 0.06);
+
+        // Again and again is not a microphone; now and then is one.
+        let end = |pieces: usize, times: usize| {
+            let all = (0..times).map(|_| source(pieces, |_| 0.4, gone)).collect();
+            end_of(&one_after_the_other(all, &path))
+        };
+        assert_eq!(end(10, 9).seconds, 0.6, "the first and two more");
+        assert_eq!(end(150, 4).seconds, 12.0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

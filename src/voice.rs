@@ -34,6 +34,11 @@ pub const AS_RECORDED: f32 = std::f32::consts::SQRT_2;
 #[cfg(feature = "ffmpeg")]
 const MOMENT: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// How many pieces of sound can wait while the disk is slow. Of the ten or
+/// twenty milliseconds each has, that is half a minute: more than that is lost.
+#[cfg(feature = "ffmpeg")]
+const WAITING: usize = 3000;
+
 /// How long the sound file at `path` is, in seconds.
 #[cfg(feature = "ffmpeg")]
 pub fn length(path: &std::path::Path) -> Option<f64> {

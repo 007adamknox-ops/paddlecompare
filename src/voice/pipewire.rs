@@ -6,7 +6,7 @@ use std::thread;
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 
-use super::{MOMENT, Source};
+use super::{MOMENT, Source, WAITING};
 
 struct Microphone {
     program: Child,
@@ -24,7 +24,7 @@ pub fn open() -> Result<Box<dyn Source>, String> {
         .spawn()
         .map_err(|e| format!("Recording needs the pw-record program (package pipewire-utils, or pipewire-bin on Debian and Ubuntu): {e}."))?;
     let pipe = program.stdout.take();
-    let (tx, sound) = bounded(256);
+    let (tx, sound) = bounded(WAITING);
     // Without a microphone the program waits, and a read with it.
     if let Some(pipe) = pipe {
         thread::spawn(move || pass_on(pipe, &tx));

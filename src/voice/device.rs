@@ -5,7 +5,7 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 
 use super::resample::Resampler;
-use super::{MOMENT, Source};
+use super::{MOMENT, Source, WAITING};
 
 /// A piece of sound at the device's own rate, or why there will be no more.
 type Piece = Result<Vec<f32>, String>;
@@ -24,7 +24,7 @@ pub fn open() -> Result<Box<dyn Source>, String> {
         .ok_or("There is no microphone on this computer. Plug one in and record again.")?;
     let format = device.default_input_config().map_err(refused)?;
     let config = format.config();
-    let (tx, sound) = bounded(256);
+    let (tx, sound) = bounded(WAITING);
     let stream = match format.sample_format() {
         SampleFormat::I8 => listen::<i8>(&device, config, tx),
         SampleFormat::I16 => listen::<i16>(&device, config, tx),
@@ -83,11 +83,13 @@ where
                     sum / voices as f32
                 })
                 .collect();
-            // Never waits: the system would lose sound. There is room for seconds.
+            // Never waits: the system would lose sound.
             let _ = to.try_send(Ok(mixed));
         },
         move |e: cpal::Error| {
-            // After these the sound goes on.
+            // After these the sound goes on. After any other the default
+            // microphone of that moment is opened: Windows, for instance, stays
+            // with the old one when another becomes the default.
             use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
             if !matches!(e.kind(), DeviceChanged | RealtimeDenied | Xrun) {
                 let _ = broken.try_send(Err(format!("The microphone stopped: {e}.")));

@@ -148,7 +148,8 @@ Talk a paddler through the comparison, and send it as a video. PaddleCompare kee
 - The bar beside the time shows how loud you are. If the microphone stays silent, the app says so.
 - The videos make no sound while you record. You hear them again afterwards, and quietly in an exported video.
 - Drawings appear later the way you drew them, stroke by stroke. **Undo** and **Clear** wipe them away from that moment on. Drawings that were there before you began are part of the recording too. What you draw while you record belongs to the recording and does not stay on the comparison.
-- Going to another tab, opening another project or closing the window ends the recording and keeps it. If the microphone is unplugged, what you said up to then is kept.
+- Going to another tab or to **Settings**, opening another project or closing the window ends the recording and keeps it.
+- If the microphone is unplugged, or another one becomes the computer's own choice, the recording goes on with the one that is chosen now. If there is none, it ends, and what you said up to then is kept.
 
 **The list of recordings**
 
