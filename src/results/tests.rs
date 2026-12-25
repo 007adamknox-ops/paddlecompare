@@ -496,6 +496,19 @@ fn every_clip_is_offered_the_run_it_shows() {
         ]),
         [Some((0, 1)), Some((0, 0)), Some((1, 0))]
     );
+    // Both are nearest to the second run, but only one of them can be it.
+    let ann = |a, b| clips(&[("Ann Example", K1, Some(a)), ("Ann Example", K1, Some(b))]);
+    let [first, second] = [0, 1].map(|run| list.entries[0].runs[run].seconds.expect("time"));
+    let (slow, fast) = (first.max(second), first.min(second));
+    let (slower, faster) = (usize::from(second > first), usize::from(second < first));
+    let part = slow - fast + 0.3;
+    assert!(part < 3.0, "{part}");
+    assert_eq!(
+        ann(slow - part, fast - part),
+        [Some((0, slower)), Some((0, faster))]
+    );
+    // Two cameras saw the same run.
+    assert_eq!(ann(fast, fast + 0.1), [Some((0, faster)); 2]);
     // Without times, or only for a part of the course, the clips are in order.
     assert_eq!(
         clips(&[

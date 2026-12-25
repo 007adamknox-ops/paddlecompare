@@ -132,27 +132,94 @@ fn find(list: &List, clip: &Mine) -> Option<usize> {
     found.all(|i| crew(i) == crew(first)).then_some(first)
 }
 
+/// How far a measured time may be from the one in the list, in seconds: a
+/// camera may have seen no more than a part of the course.
+fn near(measured: f64) -> f64 {
+    (measured * 0.05).max(3.0)
+}
+
+/// Clips whose times are this close may be one run seen by two cameras.
+const SAME_RUN: f64 = 0.2;
+
+/// The runs that fit the clips of one boat best when all are looked at
+/// together, so that a clip does not take the run of another one that is only
+/// a little nearer. Both are `(which, seconds)`, the fastest first; the answer
+/// is a run for each clip.
+fn together(clips: &[(usize, f64)], runs: &[(usize, f64)]) -> Vec<Option<usize>> {
+    // How far off the first clips are with the first runs, squared and added
+    // up, and what they get.
+    let none = (0.0, Vec::new());
+    let mut before = vec![none.clone()];
+    for clip in clips {
+        let (off, mut found) = before[before.len() - 1].clone();
+        found.push(None);
+        before.push((off + near(clip.1).powi(2), found));
+    }
+    for (run, seconds) in runs {
+        let mut now = before.clone();
+        for last in 1..=clips.len() {
+            // Without this clip.
+            let (off, mut found) = now[last - 1].clone();
+            found.push(None);
+            let mut best = (off + near(clips[last - 1].1).powi(2), found);
+            // This run is for `first..last`: one clip, or several of one run.
+            for first in (0..last).rev() {
+                let these = &clips[first..last];
+                let apart = |c: &(usize, f64)| (c.1 - seconds).abs();
+                if these[these.len() - 1].1 - these[0].1 > SAME_RUN
+                    || these.iter().any(|c| apart(c) > near(c.1))
+                {
+                    break;
+                }
+                let (off, mut found) = before[first].clone();
+                let more: f64 = these.iter().map(|c| apart(c).powi(2)).sum();
+                // Two runs, if one second off is enough for that.
+                let off = off + more + (these.len() - 1) as f64;
+                found.resize(last, Some(*run));
+                if off < best.0 {
+                    best = (off, found);
+                }
+            }
+            if before[last].0 < best.0 {
+                best = before[last].clone();
+            }
+            now[last] = best;
+        }
+        before = now;
+    }
+    before.pop().unwrap_or(none).1
+}
+
 /// Proposes a run of the list for every clip: its place among the entries, and
 /// among the runs there.
 pub fn propose(list: &List, clips: &[Mine]) -> Vec<Option<(usize, usize)>> {
     let boats: Vec<Option<usize>> = clips.iter().map(|c| find(list, c)).collect();
-    // By the time first. It only counts if it is near: a camera may have seen
-    // no more than a part of the course.
-    let mut found: Vec<Option<(usize, usize)>> = clips
-        .iter()
-        .zip(&boats)
-        .map(|(clip, boat)| {
-            if clip.has.is_some() {
-                return clip.has;
-            }
-            let (boat, measured) = ((*boat)?, clip.seconds?);
-            let runs = list.entries[boat].runs.iter().enumerate();
-            let (off, run) = runs
-                .filter_map(|(i, r)| Some(((r.seconds? - measured).abs(), i)))
-                .min_by(|a, b| a.0.total_cmp(&b.0))?;
-            (off <= (measured * 0.05).max(3.0)).then_some((boat, run))
-        })
-        .collect();
+    let mut found: Vec<Option<(usize, usize)>> = clips.iter().map(|c| c.has).collect();
+    // By the time first.
+    for (boat, entry) in list.entries.iter().enumerate() {
+        let sorted = |mut times: Vec<(usize, f64)>| {
+            times.sort_by(|a, b| a.1.total_cmp(&b.1));
+            times
+        };
+        let mine = clips.iter().zip(&boats).enumerate();
+        let mine = sorted(
+            mine.filter(|(_, (c, b))| c.has.is_none() && **b == Some(boat))
+                .filter_map(|(i, (c, _))| Some((i, c.seconds?)))
+                .collect(),
+        );
+        if mine.is_empty() {
+            continue;
+        }
+        let runs = entry.runs.iter().enumerate();
+        let runs = sorted(
+            runs.filter(|(run, _)| !found.contains(&Some((boat, *run))))
+                .filter_map(|(run, r)| Some((run, r.seconds?)))
+                .collect(),
+        );
+        for ((clip, _), run) in mine.iter().zip(together(&mine, &runs)) {
+            found[*clip] = run.map(|run| (boat, run));
+        }
+    }
     // The other clips are the other runs, one after the other.
     for (i, boat) in boats.iter().enumerate() {
         if let (None, Some(boat)) = (found[i], *boat) {
