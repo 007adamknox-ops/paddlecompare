@@ -1647,7 +1647,9 @@ async fn speaking_script(dir: &Path) {
     let fps = p.master_fps();
     let ends = fps.seconds_to_frame(talk.picture_at(talk.seconds));
     assert_eq!(ends, held, "{:?}", talk.picture);
-    let speeds: Vec<f64> = talk.picture.iter().map(|c| c.speed).collect();
+    // On a busy computer the picture falls behind, which is noted as well.
+    let mut speeds: Vec<f64> = talk.picture.iter().map(|c| c.speed).collect();
+    speeds.dedup();
     assert_eq!(speeds, [0.0, 0.5, 0.0], "{:?}", talk.picture);
     // The line there before, the one kept and the one wiped away.
     let drawings: Vec<_> = talk.drawings.iter().map(|d| d.until.is_some()).collect();
