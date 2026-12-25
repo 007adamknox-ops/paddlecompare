@@ -155,8 +155,8 @@ Talk a paddler through the comparison, and send it as a video. PaddleCompare kee
 | Control | What it does |
 |---|---|
 | Name | Click it to give the recording another name. |
-| **▶ Play** · **■ Stop** | Plays the recording with the runs, layout and drawings it was made with, whatever the comparison shows now. **Stop**, or any use of the playback controls, brings the comparison back as it was. |
-| **Export video…** | Saves an MP4 at full size with your voice. Where the picture runs at normal speed, the sound of layer 1 is heard quietly under it. |
+| **▶ Play** · **■ Stop** | Plays the recording with the runs, layout and drawings it was made with, whatever the comparison shows now. You see the same pictures you spoke about, also after you moved In, Out, a sync point, a pause or a gate crossing of a clip. **Stop**, or any use of the playback controls, brings the comparison back as it was. |
+| **Export video…** | Saves an MP4 at full size with your voice. Where the picture runs at normal speed, the sound of layer 1 is heard quietly under it. Videos with more than 60 pictures a second are saved with half as many, or a quarter. |
 | **For phones…** | The same as a small 720p video for WhatsApp, Instagram or email. |
 | **✕** | Removes the recording, after asking. *Undo* brings it back. |
 
