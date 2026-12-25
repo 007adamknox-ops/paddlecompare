@@ -3,6 +3,7 @@
 
 import { LineEdit, SpinBox } from "std-widgets.slint";
 import { CompareBridge, TeleTool } from "../bridge.slint";
+import { NotesBridge } from "../notes_bridge.slint";
 import { ToolButton } from "../widgets/tool_bar.slint";
 import { FocusRing } from "../widgets/keys.slint";
 import { TabStrip } from "../widgets/tab_strip.slint";
@@ -211,6 +212,7 @@ export component CompareToolRow inherits Rectangle {
             InspectToggle { tip: "Show the purple sync & alignment lines. Hiding them keeps the runs synced"; icon: "┃"; text: "Sync markers"; on <=> CompareBridge.show-markers; }
             InspectToggle { tip: "Show the split gates drawn in the Clip Editor"; icon: "‖"; text: "Split gates"; on <=> CompareBridge.show-gates; }
             InspectToggle { tip: "Show the clock and split times over the video, here and in exports"; icon: "⏱"; text: "Split-time HUD"; on <=> CompareBridge.show-hud; }
+            InspectToggle { tip: "Show the notes written at moments of the runs over the video, here and in exports"; icon: "✎"; text: "Notes"; on <=> NotesBridge.show; }
         }
         Rectangle { horizontal-stretch: 1; }
     }

@@ -8,7 +8,7 @@ use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Rect, Stroke, StrokeDash, Transform,
 };
 
-use crate::overlay::{Rgba, Scene};
+use crate::overlay::{Rgba, Scene, VNotes};
 
 fn font() -> Option<&'static FontVec> {
     static FONT: OnceLock<Option<FontVec>> = OnceLock::new();
@@ -132,6 +132,82 @@ pub fn draw_scene(pixels: &mut [u8], w: u32, h: u32, scene: &Scene) {
             label.color,
         );
     }
+    for notes in &scene.notes {
+        draw_notes(&mut pixmap, (w, h), font, 12.0 * scale, notes);
+    }
+}
+
+/// Notes in boxes at the bottom of their part of the picture. The window draws
+/// them with the same measures: ui/widgets/note_captions.slint.
+fn draw_notes(
+    pixmap: &mut PixmapMut,
+    (w, h): (u32, u32),
+    font: &FontVec,
+    least: f32,
+    notes: &VNotes,
+) {
+    let area = notes.area;
+    let (left, width) = (area.x * w as f32, area.w * w as f32);
+    let (bottom, height) = ((area.y + area.h) * h as f32, area.h * h as f32);
+    let px = (height.min(0.75 * width) * 0.034).max(least);
+    let scaled = font.as_scaled(PxScale::from(px));
+    let measure = |s: &str| -> f32 { s.chars().map(|c| scaled.h_advance(font.glyph_id(c))).sum() };
+    let (pad, bar, line) = (0.45 * px, 0.25 * px, 1.3 * px);
+
+    let mut bottom = bottom - 0.6 * px;
+    for note in notes.notes.iter().rev() {
+        let who = measure(&note.who);
+        let before = bar + pad + if who > 0.0 { who + 0.6 * px } else { 0.0 };
+        let room = 0.94 * width - before - pad;
+        let lines = wrap(&note.text, room, measure);
+        let text = lines.iter().map(|l| measure(l)).fold(0.0, f32::max);
+        let (bw, bh) = (before + text + pad, line * lines.len() as f32 + pad);
+        let (x, y) = (left + (width - bw) / 2.0, bottom - bh);
+        for (part, color) in [(bw, [0, 0, 0, 205]), (bar, note.color)] {
+            if let Some(rect) = Rect::from_xywh(x, y, part, bh) {
+                pixmap.fill_rect(rect, &paint(color), Transform::identity(), None);
+            }
+        }
+        let first = y + pad / 2.0 + (line + scaled.ascent() + scaled.descent()) / 2.0;
+        let mut write = |x: f32, y: f32, text: &str, color: Rgba| {
+            draw_text(pixmap.data_mut(), w, h, font, px, x, y, text, color);
+        };
+        write(x + bar + pad, first, &note.who, note.color);
+        for (i, text) in lines.iter().enumerate() {
+            write(x + before, first + line * i as f32, text, [255; 4]);
+        }
+        bottom = y - 0.3 * px;
+    }
+}
+
+/// `text` in lines no wider than `room`, broken between words, or inside one
+/// that is too long by itself.
+pub fn wrap(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let line = lines.last_mut().expect("line");
+        let longer = if line.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{line} {word}")
+        };
+        if measure(&longer) <= room {
+            *line = longer;
+            continue;
+        }
+        if !line.is_empty() {
+            lines.push(String::new());
+        }
+        for c in word.chars() {
+            let line = lines.last_mut().expect("line");
+            line.push(c);
+            if measure(line) > room && line.chars().count() > 1 {
+                line.pop();
+                lines.push(c.to_string());
+            }
+        }
+    }
+    lines
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -169,5 +245,70 @@ fn draw_text(
                 data[i + ch] = (d + (f32::from(color[ch]) - d) * a).round() as u8;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::NormRect;
+    use crate::overlay::VNote;
+
+    #[test]
+    fn long_notes_go_on_in_the_next_line() {
+        let by_letter = |s: &str| s.chars().count() as f32;
+        assert_eq!(
+            wrap("late on the left stroke", 10.0, by_letter),
+            ["late on", "the left", "stroke"]
+        );
+        assert_eq!(
+            wrap("a Wildwasserrennen ends", 8.0, by_letter),
+            ["a", "Wildwass", "errennen", "ends"]
+        );
+        assert_eq!(wrap("x", 0.0, by_letter), ["x"], "no room is no hang");
+        assert_eq!(wrap("", 9.0, by_letter), [""]);
+    }
+
+    #[test]
+    fn notes_stay_in_their_part_of_the_picture() {
+        if font().is_none() {
+            return; // no fonts here
+        }
+        let (w, h) = (1280u32, 360u32);
+        let before = vec![90u8; (w * h * 4) as usize];
+        let note = |text: &str| VNote {
+            who: "Ann".into(),
+            text: text.into(),
+            color: [255, 90, 90, 255],
+        };
+        let changed = |notes: Vec<VNote>| {
+            let mut pixels = before.clone();
+            let mut scene = Scene::default();
+            let right = NormRect {
+                x: 0.5,
+                y: 0.0,
+                w: 0.5,
+                h: 1.0,
+            };
+            scene.add_notes(right, notes);
+            draw_scene(&mut pixels, w, h, &scene);
+            let at: Vec<(u32, u32)> = (0..w * h)
+                .filter(|i| pixels[*i as usize * 4] != 90)
+                .map(|i| (i % w, i / w))
+                .collect();
+            let x = at.iter().map(|p| p.0);
+            let left = (x.clone().min(), x.max());
+            (left, at.iter().map(|p| p.1).min(), at.len())
+        };
+        assert_eq!(changed(Vec::new()).2, 0);
+        let short = changed(vec![note("Late")]);
+        let long = changed(vec![note(&"Late on the left stroke. ".repeat(9))]);
+        for ((left, right), top, _) in [short, long] {
+            assert!(left > Some(640) && right < Some(1279), "{left:?} {right:?}");
+            assert!(top > Some(180));
+        }
+        assert!(long.1 < short.1, "more lines are higher");
+        let two = changed(vec![note("Late"), note("Early")]);
+        assert!(two.1 < short.1, "one above the other");
     }
 }

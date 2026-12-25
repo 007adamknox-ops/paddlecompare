@@ -4,9 +4,11 @@
 
 import { Button, ComboBox } from "std-widgets.slint";
 import { AppBridge, CompareBridge, TeleTool } from "bridge.slint";
+import { NotesBridge } from "notes_bridge.slint";
 import { EvenTool, ToolButton } from "widgets/tool_bar.slint";
 import { PlayerKeys } from "widgets/keys.slint";
 import { HudPanel } from "widgets/hud_panel.slint";
+import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
 import { TimelineBar } from "widgets/timeline_bar.slint";
 import { CompareLoopButton, SoundButton } from "widgets/transport.slint";
@@ -65,6 +67,7 @@ export component ComparisonView inherits Rectangle {
                             frame: CompareBridge.frame;
                             overlay-paths: CompareBridge.overlay-paths;
                             overlay-labels: CompareBridge.overlay-labels;
+                            notes: NotesBridge.compared-shown;
                             crosshair: CompareBridge.active-tele-tool != TeleTool.none;
                             placeholder: CompareBridge.layers.length > 0 ? "Loading the picture…" : "Add two or more extracted clips as layers";
                             loupe-enabled: CompareBridge.loupe-enabled;
@@ -91,6 +94,10 @@ export component ComparisonView inherits Rectangle {
                             background: #000000c0;
                             border-radius: 6px;
                             hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
+                        }
+                        if NotesBridge.writing == 1: NoteField {
+                            y: parent.height - self.height - 10px;
+                            width: min(620px, parent.width - 20px);
                         }
                     }
 

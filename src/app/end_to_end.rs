@@ -18,7 +18,10 @@ use crate::engine::RenderEngine;
 use crate::export::{ExportEvent, ExportFrame, ExportJob, ExportKind};
 use crate::model::{HullKeyFrame, Project, Pt};
 use crate::updates::Update;
-use crate::{AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, SettingsBridge};
+use crate::{
+    AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, NoteArea, NoteItem,
+    NotesBridge, SettingsBridge, TimelineTick,
+};
 
 const DIR: &str = "RVC_TEST_DIR";
 
@@ -264,6 +267,14 @@ fn a_project_goes_to_somebody_else_in_one_file() {
         );
         video(&dir.join("a.mp4"), "320x180", 25, 8, 440)
             && video(&dir.join("b.mp4"), "320x180", 25, 4, 880)
+    });
+}
+
+#[test]
+fn notes_belong_to_a_moment_of_a_run() {
+    run_apart("notes", |dir| {
+        video(&dir.join("a.mp4"), "320x180", 25, 8, 440)
+            && video(&dir.join("b.mp4"), "320x180", 50, 6, 880)
     });
 }
 
@@ -663,6 +674,275 @@ fn sharing() {
     play(|dir| async move { sharing_script(&dir).await });
 }
 
+#[test]
+#[ignore = "run by notes_belong_to_a_moment_of_a_run"]
+fn notes() {
+    play(|dir| async move { notes_script(&dir).await });
+}
+
+async fn notes_script(dir: &Path) {
+    use slint::platform::Key;
+    let app = start();
+    let (e, k, n) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+        app.ui.global::<NotesBridge>(),
+    );
+    let (a, s) = (
+        app.ui.global::<AppBridge>(),
+        app.ui.global::<SettingsBridge>(),
+    );
+    s.set_auto_proxies(false);
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let write = async |text: &str| {
+        app.key("a");
+        assert!(n.get_writing() >= 0, "{}", app.status());
+        wait(20).await;
+        for c in text.chars() {
+            app.key(c);
+        }
+        app.key(Key::Return);
+        wait(20).await;
+        assert_eq!(n.get_writing(), -1);
+    };
+    // Frame and text of a clip's notes in the project.
+    let notes = |clip: usize| -> Vec<(u64, String)> {
+        app.project().clips[clip]
+            .moment_notes
+            .iter()
+            .map(|n| (n.frame, n.text.clone()))
+            .collect()
+    };
+    let note = |frame: u64, text: &str| (frame, text.to_owned());
+    let list = |m: slint::ModelRc<NoteItem>| -> Vec<String> {
+        m.iter()
+            .map(|n| format!("{} {} {}", n.time, n.who, n.text))
+            .collect()
+    };
+    let over = |m: slint::ModelRc<NoteArea>| -> Vec<(f32, String)> {
+        m.iter()
+            .flat_map(|a| a.notes.iter().map(move |n| (a.x, n.text.into())))
+            .collect()
+    };
+    let ticks = |m: slint::ModelRc<TimelineTick>| m.iter().filter(|t| t.kind == 11).count();
+    let frame = || app.c.state.borrow().editor.frame;
+    let master = || app.c.state.borrow().compare.master;
+
+    app.key("a");
+    assert_eq!(app.status(), "Select a source video first");
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+
+    // On a clip that is not saved yet; saving keeps it.
+    e.invoke_select_source(0);
+    e.invoke_new_clip();
+    e.invoke_jump_to(35);
+    write("Early").await;
+    assert!(app.c.has_unsaved_work(), "a note is work");
+    for (at, set) in [(10, 0), (180, 1), (30, 2)] {
+        e.invoke_jump_to(at);
+        match set {
+            0 => e.invoke_set_in(),
+            1 => e.invoke_set_out(),
+            _ => e.invoke_set_sync(),
+        }
+    }
+    e.set_clip_name("One".into());
+    e.set_paddler("Ann".into());
+    e.invoke_run_edited();
+    e.invoke_save_clip();
+    assert_eq!(notes(0), [note(35, "Early")]);
+
+    // On a saved one straight into the project, letters that are keys too.
+    e.invoke_jump_to(80);
+    write("Late, as before.").await;
+    assert_eq!(notes(0)[1], note(80, "Late, as before."));
+    assert_eq!(app.status(), "Note written");
+    assert_eq!(
+        list(n.get_clip_notes()),
+        ["+00:00.200  Early", "+00:02.000  Late, as before."]
+    );
+    assert_eq!(ticks(e.get_ticks()), 2);
+    let shown = || over(n.get_clip_shown());
+    assert_eq!(shown(), [(0.0, "Late, as before.".into())]);
+    app.key(Key::RightArrow);
+    assert!(shown().is_empty(), "paused, only at its own frame");
+    app.key(",");
+    assert_eq!(frame(), 80);
+    app.key(",");
+    app.key(",");
+    assert_eq!(
+        (frame(), app.status().as_str()),
+        (35, "That was the first note")
+    );
+    app.key(".");
+    assert_eq!(frame(), 80);
+
+    // Undo and redo.
+    wait(1200).await;
+    app.key("a");
+    assert!(n.get_changing());
+    assert_eq!(n.get_text(), "Late, as before.");
+    n.set_text("Late".into());
+    wait(20).await;
+    app.key(Key::Return);
+    assert_eq!(notes(0)[1], note(80, "Late"));
+    wait(1200).await;
+    a.invoke_undo();
+    assert_eq!(notes(0)[1], note(80, "Late, as before."));
+    assert!(list(n.get_clip_notes())[1].ends_with("as before."));
+    a.invoke_redo();
+    assert_eq!(notes(0)[1], note(80, "Late"));
+    assert_eq!(
+        app.c.state.borrow().editor.draft.moment_notes[1].text,
+        "Late"
+    );
+
+    // Esc leaves it as it was, and the keys belong to the video again.
+    app.key("a");
+    wait(20).await;
+    app.key("x");
+    app.key(Key::Escape);
+    wait(20).await;
+    assert_eq!((n.get_writing(), notes(0).len()), (-1, 2));
+    app.key(Key::RightArrow);
+    assert_eq!((frame(), &notes(0)[1]), (81, &note(80, "Late")));
+    // Not outside the clip.
+    e.invoke_jump_to(190);
+    app.key("a");
+    assert_eq!(n.get_writing(), -1);
+    assert_eq!(app.status(), "Notes must lie between In and Out");
+    // The field goes with its clip.
+    e.invoke_jump_to(90);
+    app.key("a");
+    assert_eq!(n.get_writing(), 0);
+    app.cut(1, "Two", [0, 50, 250]);
+    assert_eq!((n.get_writing(), notes(1).len()), (-1, 0));
+
+    // Played to, a note stays for a while, also when paused there.
+    e.invoke_select_clip(0);
+    e.invoke_jump_to(77);
+    assert!(shown().is_empty());
+    app.key("l");
+    until("the note", || !shown().is_empty()).await;
+    until("a later frame", || frame() > 84).await;
+    app.key("k");
+    assert_eq!(shown().len(), 1);
+    app.key(Key::RightArrow);
+    assert!(shown().is_empty());
+
+    // In the comparison: the second video has twice the frames.
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    k.set_side_tab(4);
+    wait(20).await;
+    assert_eq!(
+        list(n.get_compared_notes()),
+        ["+00:00.200 Ann Early", "+00:02.000 Ann Late"]
+    );
+    app.c.seek_master(25);
+    app.key("a");
+    assert_eq!((n.get_writing(), n.get_runs().row_count()), (1, 2));
+    assert_eq!(n.get_run(), 0);
+    wait(20).await;
+    press(&app, "Note for Two");
+    assert_eq!(n.get_run(), 1);
+    wait(20).await;
+    for c in "Too far left".chars() {
+        app.key(c);
+    }
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(1), [note(100, "Too far left")]);
+    assert_eq!(
+        list(n.get_compared_notes())[1],
+        "+00:01.000 Two Too far left"
+    );
+    assert_eq!(ticks(k.get_ticks()), 3);
+    app.key(".");
+    assert_eq!(master(), 50);
+    app.key(",");
+    assert_eq!(master(), 25);
+
+    // Side by side it is on its own run's picture; the switch hides it, and
+    // is remembered.
+    let shown = || over(n.get_compared_shown());
+    assert_eq!(shown(), [(0.0, "Too far left".into())]);
+    k.set_layout(1);
+    k.invoke_toggles_changed();
+    assert_eq!(shown(), [(0.5, "Too far left".into())]);
+    k.set_tool_group(3);
+    wait(20).await;
+    press(&app, "Notes");
+    assert!(shown().is_empty());
+    assert!(!super::settings::load().show_notes);
+    press(&app, "Notes");
+    assert_eq!(shown().len(), 1);
+
+    // Before its start a run cannot be chosen; the first one can.
+    app.c.seek_master(-22);
+    app.key("a");
+    let can: Vec<bool> = n.get_runs().iter().map(|r| r.can).collect();
+    assert_eq!(can, [false, true]);
+    assert_eq!(n.get_run(), 1);
+    app.key(Key::Escape);
+    wait(20).await;
+
+    // From the list, with the clip open in the Clip Editor.
+    press(&app, "Change the note: Ann, +00:02.000");
+    assert_eq!(
+        (master(), n.get_run(), n.get_text().as_str()),
+        (50, 0, "Late")
+    );
+    n.set_text("  Late on the left ".into());
+    wait(20).await;
+    app.key(Key::Return);
+    assert_eq!(notes(0)[1], note(80, "Late on the left"));
+    assert_eq!(
+        app.c.state.borrow().editor.draft.moment_notes[1].text,
+        "Late on the left"
+    );
+    wait(20).await;
+    press(&app, "Remove the note: Ann, +00:00.200");
+    assert_eq!(notes(0), [note(80, "Late on the left")]);
+    assert_eq!(app.c.state.borrow().editor.draft.moment_notes.len(), 1);
+
+    // Everything has a name, also with the field open.
+    app.key("a");
+    wait(20).await;
+    assert_eq!(app.unnamed_controls(), Vec::<String>::new());
+    app.key(Key::Escape);
+    wait(20).await;
+    // Theatre mode has the field and the notes too.
+    a.set_theatre(true);
+    wait(50).await;
+    app.c.seek_master(60);
+    app.key("a");
+    wait(20).await;
+    for c in "Good".chars() {
+        app.key(c);
+    }
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(0)[1], note(90, "Good"));
+    a.set_theatre(false);
+    wait(20).await;
+    app.show_tab(0);
+    wait(20).await;
+    app.key("a");
+    wait(20).await;
+    assert_eq!(app.unnamed_controls(), Vec::<String>::new());
+    app.key(Key::Escape);
+
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
 async fn sharing_script(dir: &Path) {
     let app = start();
     let a = app.ui.global::<AppBridge>();
@@ -698,6 +978,7 @@ async fn sharing_script(dir: &Path) {
     app.cut(1, "Two", [0, 10, 90]);
     app.show_tab(1);
     k.invoke_add_layer(0);
+    app.c.state.borrow_mut().project.clips[0].set_note(120, "Late");
 
     // Only the run that is compared, as "run.paddlecompare".
     let mail = dir.join("mail");
@@ -725,6 +1006,10 @@ async fn sharing_script(dir: &Path) {
     assert_eq!((p.clips.len(), p.sources.len()), (1, 1));
     let c = &p.clips[0];
     assert_eq!((c.name.as_str(), c.out_frame - c.in_frame), ("One", 50));
+    // Its note is still ten frames after the sync point.
+    let notes = &c.moment_notes;
+    assert_eq!((notes.len(), notes[0].text.as_str()), (1, "Late"));
+    assert_eq!(notes[0].frame - c.sync_frame, 10);
     assert_eq!(p.sources[0].file_path, mail.join("run/videos/01 a.mp4"));
     assert_eq!(a.get_error(), "");
 

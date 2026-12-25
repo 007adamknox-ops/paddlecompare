@@ -98,6 +98,7 @@ impl Controller {
         v.set_frame(b.get_frame());
         v.set_overlay_paths(b.get_overlay_paths());
         v.set_overlay_labels(b.get_overlay_labels());
+        v.set_overlay_notes(ui.global::<crate::NotesBridge>().get_compared_shown());
         v.set_hud_lines(b.get_hud_lines());
         v.set_show_hud(b.get_show_hud() && b.get_layout() == 0);
         let wipe = b.get_wipe_enabled() && b.get_layout() == 0;

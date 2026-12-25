@@ -1,0 +1,54 @@
+// Notes over the video, in boxes at the bottom of the part of the picture they
+// belong to. Exports draw them with the same measures: src/export/raster.rs.
+
+import { NoteArea } from "../notes_bridge.slint";
+
+export component NoteCaptions inherits Rectangle {
+    in property <[NoteArea]> areas;
+    // Bigger text (the pop-out viewer on a TV).
+    in property <length> least: 13px;
+
+    for area in areas: VerticalLayout {
+        property <length> size: max(root.least, min(self.height, 0.75 * self.width) * 0.034);
+        x: area.x * root.width;
+        y: area.y * root.height;
+        width: area.w * root.width;
+        height: area.h * root.height;
+        alignment: end;
+        spacing: 0.3 * size;
+        padding-bottom: 0.6 * size;
+        for note in area.notes: HorizontalLayout {
+            alignment: center;
+            padding-left: 0.03 * area.w * root.width;
+            padding-right: self.padding-left;
+            Rectangle {
+                background: #000000cd;
+                HorizontalLayout {
+                    padding-right: 0.45 * size;
+                    spacing: 0.45 * size;
+                    Rectangle { width: 0.25 * size; background: note.color; }
+                    if note.who != "": VerticalLayout {
+                        padding-top: 0.2 * size;
+                        Text {
+                            text: note.who;
+                            color: note.color;
+                            font-size: size;
+                            font-weight: 700;
+                        }
+                    }
+                    VerticalLayout {
+                        padding-top: 0.2 * size;
+                        padding-bottom: 0.25 * size;
+                        Text {
+                            text: note.text;
+                            color: white;
+                            font-size: size;
+                            font-weight: 700;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

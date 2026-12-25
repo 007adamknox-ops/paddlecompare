@@ -8,6 +8,11 @@ use crate::app::sound_ui::Owner;
 
 impl Controller {
     pub(in crate::app) fn seek_editor(&self, frame: i64) {
+        self.show_editor_frame(frame, false);
+    }
+
+    /// `rolling`: the video got there by playing.
+    fn show_editor_frame(&self, frame: i64, rolling: bool) {
         {
             let mut st = self.state.borrow_mut();
             let Some(last) = st
@@ -19,6 +24,7 @@ impl Controller {
                 return;
             };
             st.editor.frame = frame.clamp(0, last as i64) as u64;
+            st.editor.rolling = rolling;
         }
         self.refresh_editor();
         self.request_editor_frame();
@@ -162,7 +168,7 @@ impl Controller {
                 if ended {
                     c.stop_editor_playback();
                 }
-                c.seek_editor(next);
+                c.show_editor_frame(next, true);
                 c.editor_sound();
             });
         self.refresh_editor();

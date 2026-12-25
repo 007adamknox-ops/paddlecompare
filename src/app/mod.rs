@@ -71,8 +71,8 @@ use crate::metrics::{MetricsEngine, QualitySample};
 use crate::model::{ClipCut, ClipId, Project, Pt, SourceId, TelestratorShape};
 use crate::video::DecodeOptions;
 use crate::{
-    AppBridge, AppWindow, CompareBridge, EditorBridge, HudLine, JobItem, LayerItem, OverlayLabel,
-    OverlayPath, ViewerWindow,
+    AppBridge, AppWindow, CompareBridge, EditorBridge, HudLine, JobItem, LayerItem, NoteArea,
+    NotesBridge, OverlayLabel, OverlayPath, ViewerWindow,
 };
 
 pub use fonts::add_symbols;
@@ -140,6 +140,8 @@ struct EditorSession {
     points: Vec<Pt>,
     /// Signed shuttle speed (frames per tick); 0 = stopped.
     shuttle: i32,
+    /// The frame shown was played to, not gone to: notes just gone by stay.
+    rolling: bool,
     /// Clips listed in the open "copy to other clips" dialog.
     copy_ids: Vec<ClipId>,
 }
@@ -179,6 +181,7 @@ impl Default for EditorSession {
             grab: None,
             points: Vec::new(),
             shuttle: 0,
+            rolling: false,
             copy_ids: Vec::new(),
         }
     }
@@ -189,6 +192,9 @@ struct CompareSession {
     /// Master clock position in base-layer frames relative to sync (0 = t 0.0 s).
     master: i64,
     shuttle: i32,
+    /// Where playing last got to. While it is still shown, notes just gone by
+    /// stay.
+    played_to: Option<i64>,
     tele_draft: Option<TelestratorShape>,
     /// Tile, clip and zoom the current drawing started in.
     tele_target: compare::TeleTarget,
@@ -224,6 +230,9 @@ struct CompareSession {
 struct OverlayRows {
     paths: Rc<VecModel<OverlayPath>>,
     labels: Rc<VecModel<OverlayLabel>>,
+    notes: Rc<VecModel<NoteArea>>,
+    /// The notes in there.
+    noted: RefCell<Vec<crate::overlay::VNotes>>,
 }
 
 impl OverlayRows {
@@ -231,6 +240,11 @@ impl OverlayRows {
         let (paths, labels) = convert::scene_rows(scene);
         convert::sync_model(&self.paths, paths);
         convert::sync_model(&self.labels, labels);
+        // A note stays for many frames: laid out once.
+        if *self.noted.borrow() != scene.notes {
+            self.notes.set_vec(notes_ui::note_rows(&scene.notes));
+            self.noted.borrow_mut().clone_from(&scene.notes);
+        }
     }
 }
 
@@ -322,6 +336,8 @@ pub struct Controller {
     /// Sound of the view that is playing.
     sound: RefCell<Option<sound_ui::Playing>>,
     updates: RefCell<updates_ui::Updates>,
+    /// The note being written, while its field is open.
+    writing: RefCell<Option<notes_ui::Writing>>,
 }
 
 impl Controller {
@@ -386,6 +402,7 @@ impl Controller {
             compare_timer: Timer::default(),
             sound: RefCell::new(None),
             updates: RefCell::default(),
+            writing: RefCell::default(),
         });
         CONTROLLER.with(|c| *c.borrow_mut() = Rc::downgrade(&this));
 
@@ -397,6 +414,9 @@ impl Controller {
         let editor = ui.global::<EditorBridge>();
         editor.set_overlay_paths(ModelRc::from(this.editor_overlay.paths.clone()));
         editor.set_overlay_labels(ModelRc::from(this.editor_overlay.labels.clone()));
+        let notes = ui.global::<NotesBridge>();
+        notes.set_clip_shown(ModelRc::from(this.editor_overlay.notes.clone()));
+        notes.set_compared_shown(ModelRc::from(this.compare_overlay.notes.clone()));
         jobs::bind(&this, ui);
         convert::init_static_models(ui);
         project_io::bind(&this, ui);

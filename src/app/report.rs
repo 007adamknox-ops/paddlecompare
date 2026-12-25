@@ -1,7 +1,8 @@
 //! PDF coaching report. Page 1: the current comparison frame, a results
 //! table, gate-by-gate splits against the fastest run, a time bar chart and
 //! the coach's notes. Page 2 (when there is data for it): boat speed over
-//! the run, time lost at each gate, and stroke rates.
+//! the run, time lost at each gate, and stroke rates. Then the notes written
+//! at moments of the runs.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -9,9 +10,9 @@ use std::rc::Rc;
 use rfd::AsyncFileDialog;
 use slint::ComponentHandle;
 
-use super::Controller;
 use super::convert::project_name;
 use super::jobs::Job;
+use super::{Controller, format_seconds};
 use crate::export::pdf::{A4, Image, Page, save_document, text_width};
 use crate::model::kinematics::{RunSummary, summarize_with};
 use crate::model::{ClipCut, Project};
@@ -579,6 +580,72 @@ pub fn build(
     );
     let mut pages = vec![page];
     pages.extend(analysis_page(p, &runs));
+    pages.extend(notes_pages(p, &runs));
+    pages
+}
+
+/// The notes written at moments of the runs, as many pages as they need.
+fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
+    let (pw, ph) = A4;
+    let bottom = MARGIN + 6.0;
+    let mut pages: Vec<Page> = Vec::new();
+    let mut y = 0.0;
+    // Goes `by` down for the next line, over to a new page when full.
+    let mut down = |pages: &mut Vec<Page>, by: f32, keep: f32| {
+        y -= by;
+        if pages.is_empty() || y - keep < bottom {
+            let mut page = Page::default();
+            y = ph - MARGIN - 18.0;
+            page.text(MARGIN, y, 14.0, true, INK, "Notes at moments of the runs");
+            y -= 10.0;
+            page.line((MARGIN, y), (pw - MARGIN, y), 1.0, ACCENT);
+            page.text(
+                MARGIN,
+                MARGIN - 14.0,
+                7.5,
+                false,
+                MUTED,
+                "PaddleCompare · times from the sync point of each run",
+            );
+            y -= 24.0;
+            pages.push(page);
+        }
+        y
+    };
+    for r in runs {
+        let Some(fps) = p.clip_source(r.clip).map(|s| s.fps) else {
+            continue;
+        };
+        let mut named = false;
+        for note in r.clip.kept_notes() {
+            let text = |s: &str| text_width(s, 9.5);
+            let lines = crate::export::raster::wrap(&note.text, pw - 2.0 * MARGIN - 80.0, text);
+            if !named {
+                named = true;
+                // Never a name alone at the end of a page.
+                let y = down(&mut pages, 24.0, 28.0);
+                let page = pages.last_mut().expect("page");
+                page.rect(MARGIN, y, 6.0, 8.0, r.color);
+                let name = if who(r.clip) == r.clip.name {
+                    r.clip.name.clone()
+                } else {
+                    format!("{} · {}", who(r.clip), r.clip.name)
+                };
+                let room = pw - 2.0 * MARGIN - 12.0;
+                page.text_fit(MARGIN + 12.0, y, (11.0, true, INK), &name, room);
+                down(&mut pages, 4.0, 0.0);
+            }
+            for (n, line) in lines.iter().enumerate() {
+                let y = down(&mut pages, if n == 0 { 15.0 } else { 12.0 }, 0.0);
+                let page = pages.last_mut().expect("page");
+                if n == 0 {
+                    let at = format_seconds(r.clip.note_seconds(note, fps));
+                    page.text(MARGIN + 12.0, y, 9.0, false, MUTED, &at);
+                }
+                page.text(MARGIN + 80.0, y, 9.5, false, INK, line);
+            }
+        }
+    }
     pages
 }
 
@@ -715,6 +782,33 @@ mod tests {
         p.comparison.clear();
         let colors: Vec<_> = runs(&p).iter().map(|r| r.color).collect();
         assert_eq!(colors, [layer_color(0), layer_color(1), layer_color(2)]);
+
+        // Notes at moments go on pages of their own, as many as they need.
+        for (i, clip) in p.clips.iter_mut().enumerate() {
+            clip.sync_frame = 100;
+            for k in 0..20 {
+                let text = format!("Remark {k}: {}", "a longer one (with a bracket) ".repeat(9));
+                clip.set_note(100 + 25 * k, &text);
+            }
+            clip.set_note(60 + i as u64, "Early");
+        }
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        let bytes = crate::export::pdf::document_bytes(&pages);
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(pages.len() > 4, "{} pages", pages.len());
+        for (what, times) in [("Remark 7:", 3), ("(Early)", 3), ("(+00:02.000)", 3)] {
+            assert_eq!(text.matches(what).count(), times, "{what}");
+        }
+        assert!(text.contains("(-00:01.600)"), "before the sync point");
+        if let Ok(out) = std::env::var("RVC_REPORT_OUT") {
+            std::fs::write(format!("{out}.notes.pdf"), &bytes).expect("write report");
+        }
+        // Those outside In to Out are not part of the run.
+        for clip in &mut p.clips {
+            clip.in_frame = 4000;
+        }
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        assert_eq!(pages.len(), 2);
 
         let bytes = crate::export::pdf::document_bytes(&pages);
         assert!(bytes.starts_with(b"%PDF-1.4"));

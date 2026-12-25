@@ -11,13 +11,13 @@ This tab plays several clips together as **layers**. By default they are stacked
 | # | Area | What it does |
 |---|---|---|
 | 1 | **Draw · Layout · Inspect · Show** | The tool row. Pick a group on the left and its tools appear beside it. A dot marks a group with something switched on. Pressing a drawing key opens **Draw** by itself. See [The tool row](#the-tool-row). |
-| 2 | **Layers · Sync · Quality · Export** | The pages of the left-hand panel. Detailed below. |
+| 2 | **Layers · Sync · Quality · Export · Coach** | The pages of the left-hand panel. Detailed below. |
 | 3 | **Layers** | The clips being compared, top of the list = base (backdrop). Detailed below. |
 | 4 | **Groups** | Save sets of clips (for example *K1 Men*, *Morning session*) and load them as layers in one click. Detailed below. |
 | 5 | **Comparison video** | The combined picture. Draw on it with a drawing tool. Wheel to zoom, right-drag to pan, double-click to fit. |
 | 6 | **Split-time HUD** | A live race clock (overlay layout). First line: `t` relative to sync. Then one line per layer, in its colour: time since the start gate (or *ready* before it), the last split (**S1 11.03**) and, for other layers, the difference to layer 1 in brackets, the live **gap** to layer 1 in seconds and metres, stroke rate (**150/min**) and **PAUSE +1.7s** while a simulated pause holds. |
 | 7 | **Track lines and pitch meters** | Each tracked boat's path in its layer colour, its bow-to-stern arrow and the hull pitch angle. |
-| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
+| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. Thick pink at the top: [notes](#notes). After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
 | 9 | **Transport** | **◀◀ J** backwards, **◀ −1** frame back, **▶ Play** / **⏸ Pause** (`Space`), **+1 ▶** frame forward, **t = 0** jump to the sync point. **Loop ▾** plays the comparison, or one section of it, over and over, see [below](#looping-a-section). **🔊** turns the sound of layer 1 on or off. |
 | 10 | **Playback speed** | 0.1×, 0.25×, 0.5× or 1.0×. Slow playback slows the sound too, at the same pitch. |
 | 11 | **Graph ▾** | Hides or shows the graph, to give the video more room. |
@@ -109,13 +109,26 @@ After a scan, frame-size strips appear for A and B (red I frames, blue P frames,
 
 | # | Control | What it does |
 |---|---|---|
-| 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a one-page PDF report with stills, split times and speed graphs. |
+| 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a PDF report with a still, split times, speed graphs and the notes of each run. |
 | 16 | **Video (MP4)…** · speed **1× ½× ¼×** | Export the comparison as an H.264 video with sound. ½× and ¼× make slow-motion video; the sound is slowed to match at the same pitch. |
 | 17 | **For phones (MP4)…** · **GIF…** | A small 720p video for WhatsApp, Instagram or email, or a short animated GIF (needs the `ffmpeg` program; keep the range short). Both use the In / Out range. |
 | 18 | **[ In** · **Out ]** · **✕** | Limit video exports to part of the comparison: move the playhead and click **[ In**, then **Out ]**. The label shows the range (*Whole comparison* when none is set). **✕** clears it. |
 | 19 | **Batch: comparison + each layer…** | Pick a folder; the comparison and each layer on its own are exported as separate videos, one after another. |
 
 Exports run in the background, with progress and **Cancel** in the status bar at the bottom of the window. They always use full-resolution video, whatever the preview quality.
+
+### Coach page
+
+#### Notes
+
+Remarks that belong to one moment of a run, such as *late on the left stroke*. They are the same notes as in the [Clip Editor](clip-editor.md#clip-page).
+
+| Control | What it does |
+|---|---|
+| **Write note here… [A]** | Opens a small field over the video for a note at this moment. With more than one layer, first choose which run it is about; a run that has not started yet or is already over cannot be chosen. `Enter` saves it, `Esc` leaves it. If the run has a note here already, that one opens; saving it empty removes it. |
+| The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
+
+While the comparison plays, a note shows at the bottom of the picture for three seconds of the run, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.
 
 ## The tool row
 
@@ -197,6 +210,7 @@ What is drawn over the video, here and in exports.
 | 5 | **┃ Sync markers** | The purple sync and alignment lines. Hiding them keeps the runs synced. |
 | 6 | **‖ Split gates** | The start, split and finish gates drawn in the Clip Editor. |
 | 7 | **⏱ Split-time HUD** | The race clock box. In side by side, top/bottom, grid and pairs it is each clip's time line. |
+| | **✎ Notes** | The [notes](#notes) written at moments of the runs. |
 
 The defaults for most of these toggles are set in [Settings](settings.md).
 
@@ -216,4 +230,4 @@ The defaults for most of these toggles are set in [Settings](settings.md).
 
 ## Keyboard shortcuts in this tab
 
-`Space` play/pause · `←` `→` step (`Shift` ×10) · `J` `K` `L` shuttle · `B` loop · `[` `]` loop from / to here · `Q W E R T Y U M` drawing tools · `Esc` put the pen down · `+` `−` `Ctrl+0` zoom · `F` theatre · `F11` full screen · `Ctrl+Z` / `Ctrl+Y` undo/redo.
+`Space` play/pause · `←` `→` step (`Shift` ×10) · `J` `K` `L` shuttle · `B` loop · `[` `]` loop from / to here · `A` note · `,` `.` previous / next note · `Q W E R T Y U M` drawing tools · `Esc` put the pen down · `+` `−` `Ctrl+0` zoom · `F` theatre · `F11` full screen · `Ctrl+Z` / `Ctrl+Y` undo/redo.

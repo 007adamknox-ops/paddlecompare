@@ -6,6 +6,7 @@ import { EvenButton, EvenTool, ToolButton } from "../widgets/tool_bar.slint";
 import { MarkField } from "../widgets/mark_field.slint";
 import { Theme } from "../theme.slint";
 import { FieldRow, EditorTab } from "rows.slint";
+import { NotesBox } from "notes_box.slint";
 
 export component ClipTab inherits EditorTab {
     GroupBox {
@@ -95,6 +96,8 @@ export component ClipTab inherits EditorTab {
             }
         }
     }
+
+    NotesBox { refocus => { root.refocus(); } }
 
     GroupBox {
         title: "Run Metadata";

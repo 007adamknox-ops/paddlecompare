@@ -30,6 +30,8 @@ While a control has the ring, `Space` presses it instead of playing the video. C
 | `Shift` + `←` / `→` | Step ten frames |
 | `J` / `K` / `L` | Shuttle back / stop / forward. Press `J` or `L` again to go faster. |
 | `B` | Loop playback on and off |
+| `A` | Write a note at this moment, or change the one that is there |
+| `,` / `.` | Go to the previous / next note |
 | `+` / `−` / `Ctrl+0` | Zoom in / zoom out / fit the picture |
 | `Esc` | Leave theatre mode |
 

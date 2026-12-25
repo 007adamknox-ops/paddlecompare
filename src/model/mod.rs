@@ -23,7 +23,7 @@ pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
 #[allow(unused_imports)] // until the three parts of 0.2.0 are together
 pub use coaching::{
-    MomentNote, OfficialResult, OfficialStatus, PictureCue, SpokenDrawing, VoiceOver,
+    MomentNote, OfficialResult, OfficialStatus, PictureCue, SpokenDrawing, VoiceOver, notes_playing,
 };
 #[cfg(feature = "ffmpeg")]
 pub use cut::VideoPart;

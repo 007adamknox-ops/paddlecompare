@@ -111,9 +111,12 @@ fn export_job(
     kind: ExportKind,
     project: Project,
     (lo, hi): (i64, i64),
-    opts: CompareOpts,
+    mut opts: CompareOpts,
     slow: u32,
 ) -> ExportJob {
+    if !matches!(kind, ExportKind::Png(_)) {
+        opts.notes = opts.notes.in_video();
+    }
     ExportJob {
         kind,
         sources: project.source_paths(),

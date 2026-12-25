@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Annotation, ClipId, ComparisonLayer};
+use super::{
+    Annotation, ClipCut, ClipId, ComparisonLayer, FrameRate, LayerSample, Project, Timing,
+};
 
 /// A remark at one frame of a clip's own video, so that it stays with the
 /// moment whatever the clip is lined up on.
@@ -13,6 +15,102 @@ use super::{Annotation, ClipId, ComparisonLayer};
 pub struct MomentNote {
     pub frame: u64,
     pub text: String,
+}
+
+/// For how long a note shows while the run is playing, in seconds of the run.
+const NOTE_SECONDS: f64 = 3.0;
+/// And how many of a run at most, so that they never cover the picture.
+const NOTES_AT_ONCE: usize = 3;
+
+impl ClipCut {
+    /// The notes within the clip, from In to Out.
+    pub fn kept_notes(&self) -> impl Iterator<Item = &MomentNote> {
+        self.moment_notes
+            .iter()
+            .filter(|n| (self.in_frame..=self.out_frame).contains(&n.frame))
+    }
+
+    /// Where a note is, in seconds from the main sync point.
+    pub fn note_seconds(&self, note: &MomentNote, fps: FrameRate) -> f64 {
+        fps.frame_to_seconds(note.frame as i64 - self.sync_frame as i64)
+    }
+}
+
+/// Those of `notes` to be seen while playing at `frame`, which may be between
+/// two frames or past the ends of the clip.
+pub fn notes_playing<'a>(
+    notes: impl Iterator<Item = &'a MomentNote>,
+    frame: f64,
+    fps: FrameRate,
+) -> Vec<&'a MomentNote> {
+    let last = NOTE_SECONDS * fps.as_f64();
+    let mut shown: Vec<_> = notes
+        .filter(|n| (-0.5..last).contains(&(frame - n.frame as f64)))
+        .collect();
+    shown.drain(..shown.len().saturating_sub(NOTES_AT_ONCE));
+    shown
+}
+
+impl Project {
+    /// The comparison frame at which `layer` comes to a note of its clip.
+    fn note_master(
+        &self,
+        layer: &ComparisonLayer,
+        note: &MomentNote,
+        timing: Timing,
+    ) -> Option<i64> {
+        let clip = self.clip(layer.clip_id)?;
+        let fps = self.clip_source(clip)?.fps;
+        self.master_frame_for(layer, clip.note_seconds(note, fps), timing)
+    }
+
+    /// The notes of all compared clips in the order in which they come, each
+    /// with its comparison frame and layer.
+    pub fn compared_notes(&self, timing: Timing) -> Vec<(i64, usize, &MomentNote)> {
+        let mut all = Vec::new();
+        for (i, layer) in self.comparison.iter().enumerate() {
+            let notes = self.clip(layer.clip_id).into_iter();
+            for note in notes.flat_map(ClipCut::kept_notes) {
+                all.extend(
+                    self.note_master(layer, note, timing)
+                        .map(|at| (at, i, note)),
+                );
+            }
+        }
+        all.sort_by_key(|(at, i, _)| (*at, *i));
+        all
+    }
+
+    /// The notes of `layer` at comparison frame `master`, where it shows
+    /// `sample`. With `playing` also those just gone by.
+    pub fn layer_notes(
+        &self,
+        layer: &ComparisonLayer,
+        sample: &LayerSample,
+        master: i64,
+        timing: Timing,
+        playing: bool,
+    ) -> Vec<&MomentNote> {
+        let Some(clip) = self.clip(layer.clip_id) else {
+            return Vec::new();
+        };
+        let Some(fps) = self.clip_source(clip).map(|s| s.fps) else {
+            return Vec::new();
+        };
+        if playing {
+            // The clip's time goes on while its first or last frame is held.
+            let frame = clip.sync_frame as f64 + sample.clip_seconds * fps.as_f64();
+            return notes_playing(clip.kept_notes(), frame, fps);
+        }
+        // Between clips of different frame rates, a note's own frame may
+        // never be shown: it is then at the comparison frame nearest to it.
+        clip.kept_notes()
+            .filter(|n| {
+                (n.frame == sample.frame && !sample.held)
+                    || self.note_master(layer, n, timing) == Some(master)
+            })
+            .collect()
+    }
 }
 
 /// A spoken comment on the comparison: the voice, and what the picture did
@@ -198,6 +296,90 @@ mod tests {
             .map(|n| (n.frame, n.text.as_str()))
             .collect();
         assert_eq!(all, [(10, "early"), (40, "too late")]);
+    }
+
+    /// A run at 25 and one at 50 pictures a second, with their sync points at
+    /// frames 10 and 20.
+    fn two_runs() -> Project {
+        let mut p = Project::new();
+        for (n, rate) in [(1, 25), (2, 50)] {
+            let source = p.add_source(crate::model::SourceVideo {
+                id: SourceId(0),
+                file_path: format!("/tmp/{n}.mp4").into(),
+                display_name: String::new(),
+                total_frames: 1000,
+                fps: FrameRate::new(rate, 1),
+                width: 640,
+                height: 360,
+                rotation: 0,
+                relative_path: None,
+            });
+            let mut c = ClipCut::new(p.new_clip_id(), source);
+            (c.in_frame, c.out_frame, c.sync_frame) = (0, 200 * n, 10 * n);
+            p.comparison.push(ComparisonLayer::new(c.id, 1.0));
+            p.clips.push(c);
+        }
+        p
+    }
+
+    #[test]
+    fn notes_come_in_the_order_of_the_comparison() {
+        let mut p = two_runs();
+        p.clips[0].set_note(60, "late");
+        p.clips[0].set_note(900, "after the end of the clip");
+        p.clips[1].set_note(70, "early");
+        p.clips[1].set_note(121, "between two frames of the first");
+        let order = |p: &Project, timing| {
+            p.compared_notes(timing)
+                .iter()
+                .map(|(at, i, n)| (*at, *i, n.frame))
+                .collect::<Vec<_>>()
+        };
+        let plain = Timing::default();
+        assert_eq!(
+            order(&p, plain),
+            [(25, 1, 70), (50, 0, 60), (51, 1, 121)],
+            "half a comparison frame goes up"
+        );
+        // A pause before it and an offset put a note later.
+        p.clips[1].pause_frames = vec![30];
+        p.comparison[1].frame_offset = 10;
+        let at: Vec<i64> = order(&p, Timing::pauses(true))
+            .iter()
+            .map(|n| n.0)
+            .collect();
+        assert_eq!(at, [50, 80, 106]);
+    }
+
+    #[test]
+    fn a_note_shows_at_its_moment_and_a_little_longer_while_playing() {
+        let mut p = two_runs();
+        p.clips[0].set_note(200, "at the last frame");
+        p.clips[1].set_note(121, "between two frames of the first");
+        let timing = Timing::default();
+        let seen = |i: usize, master, playing| {
+            let layer = &p.comparison[i];
+            let sample = p.layer_sample(layer, master, timing).expect("sample");
+            p.layer_notes(layer, &sample, master, timing, playing).len()
+        };
+        for (_, i, note) in p.compared_notes(timing) {
+            let at = p.note_master(&p.comparison[i], note, timing).expect("at");
+            let paused = [at - 1, at, at + 1].map(|m| seen(i, m, false));
+            assert_eq!(paused, [0, 1, 0], "layer {i}");
+            // Also where the clip has ended and its last frame is held.
+            let playing = [at - 1, at, at + 74, at + 76].map(|m| seen(i, m, true));
+            assert_eq!(playing, [0, 1, 1, 0], "layer {i}");
+        }
+        // Written close together, only the latest are shown.
+        let many: Vec<MomentNote> = (0..10)
+            .map(|frame| MomentNote {
+                frame,
+                text: "x".into(),
+            })
+            .collect();
+        let shown = notes_playing(many.iter(), 8.0, FrameRate::new(25, 1));
+        let frames: Vec<u64> = shown.iter().map(|n| n.frame).collect();
+        assert_eq!(frames, [6, 7, 8]);
     }
 
     #[test]
