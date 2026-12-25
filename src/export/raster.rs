@@ -485,7 +485,7 @@ mod tests {
             return; // no fonts here
         };
         let thumb = "\u{1f44d}\u{1f3fd}";
-        if !writable(font, thumb).is_empty() {
+        if thumb.chars().any(|c| font.glyph_id(c).0 != 0) {
             return; // this one has them
         }
         let picture = |text: &str, label: &str| {

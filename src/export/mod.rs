@@ -427,7 +427,7 @@ mod tests {
                 .collect();
             RgbaFrame::new(w, h, row.repeat(h as usize))
         };
-        for (w, h) in [(400, 200), (700, 350), (1600, 800)] {
+        for (w, h) in [(400, 200), (600, 300), (700, 350), (1600, 800)] {
             let out = fitted(striped(w, h), 200, 120);
             assert_eq!(out.len(), 200 * 120 * 4);
             let at = |x: usize, y: usize| out[(y * 200 + x) * 4];
