@@ -2,7 +2,7 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## 0.1.2 (not released yet)
+## 0.1.2 (25 December 2026)
 
 Send a whole project to somebody else, see what your best run could have been,
 and smoother playback on computers with little to spare.
