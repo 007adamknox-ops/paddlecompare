@@ -14,6 +14,7 @@ use anyhow::{Context, Result};
 
 use crate::dirs;
 use crate::export::target::PartFile;
+use crate::model::Project;
 
 /// The folder in the app's data, and the end of the name of one beside a
 /// project.
@@ -62,23 +63,71 @@ pub fn new_file() -> Result<PathBuf> {
         .context("no name for the recording")
 }
 
+/// Points the voice-overs of a project just read from `file` at their sound
+/// where the project says nothing right any more: in the folder of this
+/// project file, or that of another one beside it, as when files were renamed.
+/// Returns the names of those whose sound is nowhere.
+pub fn find(project: &mut Project, file: &Path) -> Vec<String> {
+    let own = beside(file);
+    let others = || {
+        let there = fs::read_dir(file.parent()?).ok()?;
+        let mut folders: Vec<PathBuf> = there
+            .flatten()
+            .map(|f| f.path())
+            .filter(|p| p.to_string_lossy().ends_with(FOLDER) && p.is_dir())
+            .collect();
+        folders.sort();
+        Some(folders)
+    };
+    let mut folders: Option<Vec<PathBuf>> = None;
+    let mut silent = Vec::new();
+    for v in &mut project.voice_overs {
+        let name = v.sound.file_name().unwrap_or_default().to_owned();
+        // Not a file of the app's: a project from somebody else must not get
+        // hold of others, to be copied beside it and shared.
+        if !name.to_str().is_some_and(is_name) {
+            v.sound = own.join("voice-0.m4a");
+        } else if !v.sound.is_file() {
+            let folders = folders.get_or_insert_with(|| others().unwrap_or_default());
+            let found = std::iter::once(&own)
+                .chain(folders.iter())
+                .map(|f| f.join(&name))
+                .find(|p| p.is_file());
+            // Where it belongs, should it come later.
+            v.sound = found.unwrap_or_else(|| own.join(&name));
+        }
+        if !v.sound.is_file() {
+            silent.push(v.name.clone());
+        }
+    }
+    silent
+}
+
 /// Copies those of `sounds` that are not there yet into the folder of the
 /// project file `project`. Returns each old place with its new one.
 pub fn bring(sounds: &[PathBuf], project: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
     let folder = beside(project);
     let mut brought = Vec::new();
     for from in sounds {
-        // One that is missing must not keep the rest from being saved.
-        let (Some(name), true) = (from.file_name(), from.is_file()) else {
+        let Some(name) = from.file_name() else {
             continue;
         };
-        if *from == folder.join(name) {
+        let here = folder.join(name);
+        if *from == here {
+            continue;
+        }
+        // One that is missing must not keep the rest from being saved. It may
+        // be here from before, as when the project was on a stick meanwhile.
+        if !from.is_file() {
+            if here.is_file() {
+                brought.push((from.clone(), here));
+            }
             continue;
         }
         let size = |p: &Path| fs::metadata(p).map(|m| m.len()).ok();
         // Another recording that has this name by chance stays as it is.
         let stem = from.file_stem().unwrap_or_default().to_string_lossy();
-        let mut to = folder.join(name);
+        let mut to = here;
         for n in 2.. {
             if size(&to).is_none_or(|there| Some(there) == size(from)) {
                 break;
@@ -89,8 +138,12 @@ pub fn bring(sounds: &[PathBuf], project: &Path) -> Result<Vec<(PathBuf, PathBuf
             fs::create_dir_all(&folder)
                 .with_context(|| format!("creating {}", folder.display()))?;
             let part = PartFile::new(&to, "m4a", &[])?;
-            fs::copy(from, part.path()).with_context(|| format!("writing {}", to.display()))?;
-            part.commit()?;
+            fs::copy(from, part.path())
+                .and_then(|_| crate::sys::wait_for_disk(part.path()))
+                .with_context(|| format!("writing {}", to.display()))?;
+            // Windows may refuse the name.
+            to = part.commit()?.path;
+            crate::sys::folder_to_disk(&to);
         }
         brought.push((from.clone(), to));
     }
@@ -217,10 +270,52 @@ mod tests {
         let there = bring(&[other], &day).expect("brought");
         assert_eq!(there[0].1, dir.join("day voice-overs/voice-1-2.m4a"));
         assert_eq!(fs::read_to_string(to(1)).expect("read"), "first");
+        // Back from a stick that is not plugged in any more.
+        let stick = dir.join("stick").join("voice-1.m4a");
+        assert_eq!(
+            bring(std::slice::from_ref(&stick), &day).expect("brought"),
+            [(stick, to(1))]
+        );
         // No folder where there is nothing to put into it.
         let none = dir.join("none.vcproj.json");
         assert!(bring(&[gone], &none).expect("brought").is_empty());
         assert!(!beside(&none).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sound_is_found_after_files_were_renamed() {
+        let dir = folder("find-voice");
+        let talk = |name: &str, sound: PathBuf| {
+            let mut v = crate::model::coaching::tests::empty();
+            (v.name, v.sound) = (name.to_owned(), sound);
+            v
+        };
+        let gone = dir.join("day voice-overs");
+        let (race, old) = (dir.join("race voice-overs"), dir.join("old voice-overs"));
+        for f in [&race, &old] {
+            fs::create_dir_all(f).expect("dir");
+        }
+        fs::write(race.join("voice-1.m4a"), "one").expect("write");
+        fs::write(old.join("voice-2.m4a"), "two").expect("write");
+        fs::write(dir.join("secret"), "nobody's business").expect("write");
+        let mut p = Project::new();
+        p.voice_overs = vec![
+            talk("One", gone.join("voice-1.m4a")),
+            talk("Two", gone.join("voice-2.m4a")),
+            talk("Three", gone.join("voice-3.m4a")),
+            talk("Four", dir.join("secret")),
+        ];
+        let silent = find(&mut p, &dir.join("race.vcproj.json"));
+        assert_eq!(silent, ["Three", "Four"]);
+        let at: Vec<_> = p.voice_overs.iter().map(|v| v.sound.clone()).collect();
+        let want = [
+            race.join("voice-1.m4a"),
+            old.join("voice-2.m4a"),
+            race.join("voice-3.m4a"),
+            race.join("voice-0.m4a"),
+        ];
+        assert_eq!(at, want);
         let _ = fs::remove_dir_all(&dir);
     }
 

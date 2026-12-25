@@ -70,7 +70,7 @@ Banners appear under the toolbar when something needs your attention.
 
 Making the file runs in the background, with its progress and a **Cancel** button in the status bar. Your own project and videos stay as they are.
 
-Whoever gets the file double-clicks it, drops it on the window or uses **File ▾ → Open…**. The app unpacks it into a folder with the same name beside it, and opens the project there. Opening the same file again opens that copy, with whatever was changed in it since. It needs PaddleCompare 0.1.2 or newer.
+Whoever gets the file double-clicks it, drops it on the window or uses **File ▾ → Open…**. The app unpacks it into a folder with the same name beside it, and opens the project there. Opening the same file again opens that copy, with whatever was changed in it since. It needs PaddleCompare 0.1.2 or newer, or 0.2.0 if there are notes, voice-overs or official times in it.
 
 Paddlers' names and your notes are in the file. Your folders are not.
 

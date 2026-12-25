@@ -223,7 +223,14 @@ impl Controller {
                     .filter(|c| c.source_video_id == s.id)
                     .map(|c| c.name.as_str())
                     .collect();
-                (s.id, s.display_name.clone(), clips.len(), clips.join(", "))
+                let mut without = st.project.clone();
+                without.remove_source(s.id);
+                let talks = st.project.voice_overs.len() - without.voice_overs.len();
+                let mut gone = clips.join(", ");
+                if talks > 0 {
+                    gone += &format!(". And {} of only them", counted(talks, "voice-over"));
+                }
+                (s.id, s.display_name.clone(), clips.len(), gone)
             })
         };
         let Some((id, name, count, clips)) = found else {
@@ -234,7 +241,7 @@ impl Controller {
             return;
         }
         let text = format!(
-            "This also removes {} cut from it, with all marks, tracking and times: {clips}.\n\nThe video file itself is kept, and Undo brings everything back.",
+            "This also removes {} cut from it, with all marks, notes, tracking and times: {clips}.\n\nThe video file itself is kept, and Undo brings everything back.",
             counted(count, "clip")
         );
         self.ask(&format!("Remove \"{name}\"?"), &text, "Remove", move |c| {

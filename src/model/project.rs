@@ -370,7 +370,13 @@ impl Project {
             for n in &mut clip.moment_notes {
                 n.frame = remap(n.frame);
             }
-            clip.moment_notes.dedup_by_key(|n| n.frame);
+            clip.moment_notes.dedup_by(|next, n| {
+                let same = next.frame == n.frame;
+                if same {
+                    n.text = format!("{}; {}", n.text, next.text);
+                }
+                same
+            });
             for k in &mut clip.hull_keys {
                 k.frame = remap(k.frame);
             }

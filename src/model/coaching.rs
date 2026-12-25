@@ -395,7 +395,7 @@ pub struct OfficialResult {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::model::{Project, Pt, SourceId, TelestratorShape};
 
@@ -610,7 +610,7 @@ mod tests {
         assert!(p.voice_overs.is_empty());
     }
 
-    fn empty() -> VoiceOver {
+    pub fn empty() -> VoiceOver {
         VoiceOver {
             layers: Vec::new(),
             picture: Vec::new(),

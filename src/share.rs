@@ -66,7 +66,9 @@ pub fn write(
         }
     }
     for v in &project.voice_overs {
-        if !v.sound.is_file() {
+        // Never another file, whatever a project from somebody else says.
+        let ours = v.sound.file_name().and_then(|n| n.to_str());
+        if !ours.is_some_and(files::is_name) || !v.sound.is_file() {
             bail!(
                 "the sound of {} was not found. Remove it on the Coach page first",
                 v.name
@@ -423,6 +425,10 @@ pub fn unpack_from(
 ) -> Result<Option<Unpacked>> {
     const NOT_ONE: &str = "this is not a shared project, or it did not arrive complete";
     let mut zip = ZipArchive::new(reader).context(NOT_ONE)?;
+    // Many videos made of the same bytes could fill the disk.
+    if zip.has_overlapping_files().context(NOT_ONE)? {
+        bail!(NOT_ONE);
+    }
     let mut json = Vec::new();
     zip.by_name(PROJECT)
         .context(NOT_ONE)?
@@ -736,7 +742,7 @@ mod tests {
         let [a, b] = [p.clips[0].id.0, p.clips[1].id.0];
         for (name, file, clips) in [
             ("One", "voice-1.m4a", &[a][..]),
-            ("Both", "my own words.m4a", &[a, b]),
+            ("Both", "voice-5.m4a", &[a, b]),
             ("Again", "elsewhere/voice-1.m4a", &[a, b]),
         ] {
             let sound = dir.0.join(file);
@@ -758,8 +764,8 @@ mod tests {
             sounds,
             [
                 (folder.join("voice-1.m4a"), "One".to_owned()),
-                (folder.join("voice-2.m4a"), "Both".to_owned()),
-                (folder.join("voice-3.m4a"), "Again".to_owned())
+                (folder.join("voice-5.m4a"), "Both".to_owned()),
+                (folder.join("voice-2.m4a"), "Again".to_owned())
             ]
         );
         // They are where saving puts them.
@@ -769,6 +775,12 @@ mod tests {
                 .expect("bring")
                 .is_empty()
         );
+
+        // Another file is never taken for a recording.
+        let mut other = p.clone();
+        other.voice_overs[0].sound = video.clone();
+        let refused = write(other, true, &to, &[], &GO, &|_| {}).expect_err("a video");
+        assert!(refused.to_string().contains("sound of One"), "{refused}");
 
         // Only one run: what is said about both stays here.
         p.keep_clips(&[ClipId(a)]);

@@ -369,12 +369,9 @@ impl Controller {
         });
         self.spawn(move |c| async move {
             let (tx, rx) = futures_channel::oneshot::channel();
-            let folder = path
-                .as_deref()
-                .and_then(Path::parent)
-                .map(Path::to_path_buf);
+            let file = path.clone();
             thread::spawn(move || {
-                let _ = tx.send(check_project(project, folder.as_deref()));
+                let _ = tx.send(check_project(project, file.as_deref()));
             });
             let loaded = rx.await;
             if c.opening.get() != ticket {
@@ -398,7 +395,7 @@ impl Controller {
     }
 
     /// Notices and background work after a project is shown.
-    fn after_opening(&self, (fixed, missing): (Vec<String>, Vec<String>), status: String) {
+    fn after_opening(&self, (fixed, missing, silent): Summary, status: String) {
         self.tidy_proxies();
         self.auto_build_proxies();
         self.set_status(status);
@@ -407,7 +404,7 @@ impl Controller {
             self.mark_dirty();
             self.set_status("Project updated on opening");
         }
-        self.show_project_notice(fixed, &missing);
+        self.show_project_notice(fixed, &missing, &silent);
     }
 
     /// Saves the project (asking for a file if needed); `true` once saved.
@@ -527,13 +524,19 @@ impl Controller {
 
     /// Banner about what was corrected in the project, with *Save now*, and
     /// about moved videos, with *Locate…*. None of either = no banner.
-    fn show_project_notice(&self, fixed: Option<String>, missing: &[String]) {
+    fn show_project_notice(&self, fixed: Option<String>, missing: &[String], silent: &[String]) {
         let mut text = Vec::new();
         if !missing.is_empty() {
             text.push(format!(
                 "{} not found (moved or renamed?): {}.",
                 counted(missing.len(), "video"),
                 missing.join(", ")
+            ));
+        }
+        if !silent.is_empty() {
+            text.push(format!(
+                "The sound of {} was not found. It belongs into the folder \"… voice-overs\" beside the project.",
+                silent.join(", ")
             ));
         }
         if let Some(fixed) = &fixed {
@@ -655,7 +658,7 @@ impl Controller {
                 true,
             );
         } else {
-            self.show_project_notice(cut, &left);
+            self.show_project_notice(cut, &left, &[]);
             self.set_status(format!("Found {found}; {} still missing", left.len()));
         }
     }
@@ -714,11 +717,16 @@ struct Loaded {
     shortened: usize,
     /// Names of the videos that are not where the project says.
     missing: Vec<String>,
+    /// And of the voice-overs without their sound.
+    silent: Vec<String>,
 }
 
+/// What was corrected, in words; the missing videos; the voice-overs without
+/// their sound.
+type Summary = (Vec<String>, Vec<String>, Vec<String>);
+
 impl Loaded {
-    /// What was corrected, in words, and the missing videos.
-    fn summary(&self) -> (Vec<String>, Vec<String>) {
+    fn summary(&self) -> Summary {
         let mut fixed = Vec::new();
         if self.retimed > 0 {
             fixed.push(format!(
@@ -741,7 +749,7 @@ impl Loaded {
         if self.shortened > 0 {
             fixed.push(shortened_text(self.shortened));
         }
-        (fixed, self.missing.clone())
+        (fixed, self.missing.clone(), self.silent.clone())
     }
 }
 
@@ -757,18 +765,19 @@ fn load_project(path: &Path) -> anyhow::Result<Loaded> {
     let on_disk = Project::fingerprint(path);
     Ok(Loaded {
         on_disk,
-        ..check_project(Project::load(path)?, path.parent())
+        ..check_project(Project::load(path)?, Some(path))
     })
 }
 
-/// Finds videos that moved together with the project file in `folder`, takes
+/// Finds videos and sound that moved together with the project `file`, takes
 /// over frame rates and picture rotation that older builds got wrong, and
 /// lists the missing videos.
-fn check_project(mut project: Project, folder: Option<&Path>) -> Loaded {
+fn check_project(mut project: Project, file: Option<&Path>) -> Loaded {
     let repaired = project.repair();
-    if let Some(folder) = folder {
+    if let Some(folder) = file.and_then(Path::parent) {
         project.find_beside(folder);
     }
+    let silent = file.map_or_else(Vec::new, |f| crate::voice::files::find(&mut project, f));
     let probes = on_threads(&project.sources, |s| {
         s.file_path
             .exists()
@@ -810,6 +819,7 @@ fn check_project(mut project: Project, folder: Option<&Path>) -> Loaded {
         repaired,
         shortened,
         missing,
+        silent,
     }
 }
 
@@ -915,8 +925,9 @@ mod tests {
             shortened: 2,
             on_disk: None,
             missing: Vec::new(),
+            silent: Vec::new(),
         };
-        let (fixed, _) = loaded.summary();
+        let (fixed, ..) = loaded.summary();
         assert!(
             matches!(fixed.as_slice(), [text] if text.contains("2 clips") && text.contains("shorter")),
             "{fixed:?}"

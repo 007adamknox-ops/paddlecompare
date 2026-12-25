@@ -21,7 +21,9 @@ pub struct VideoPart {
 impl Project {
     /// Leaves only these clips, and the videos they are from.
     pub fn keep_clips(&mut self, keep: &[ClipId]) {
+        let all = self.clips.len();
         self.clips.retain(|c| keep.contains(&c.id));
+        let fewer = self.clips.len() < all;
         self.comparison.retain(|l| keep.contains(&l.clip_id));
         self.annotations
             .retain(|a| a.clip.is_none_or(|c| keep.contains(&c)));
@@ -29,9 +31,13 @@ impl Project {
             g.clips.retain(|c| keep.contains(c));
         }
         self.groups.retain(|g| !g.clips.is_empty());
-        // A voice talks about all it shows.
+        // A voice talks about all it shows, and all it did show.
         self.voice_overs
-            .retain(|v| v.shows_only(|c| keep.contains(&c)));
+            .retain(|v| v.shows_only(|c| keep.contains(&c)) && !(fewer && v.clip_gone));
+        for v in &mut self.voice_overs {
+            v.drawings
+                .retain(|d| d.drawing.clip.is_none_or(|c| keep.contains(&c)));
+        }
         let clips = &self.clips;
         self.sources
             .retain(|s| clips.iter().any(|c| c.source_video_id == s.id));
@@ -135,7 +141,7 @@ mod tests {
     use super::*;
     use crate::model::{
         Annotation, ClipGroup, ComparisonLayer, FrameRate, HullKeyFrame, Pt, SourceVideo,
-        TelestratorShape, Timing,
+        TelestratorShape, Timing, VoiceOver,
     };
 
     fn project(clips: &[(u64, u64)]) -> Project {
@@ -243,7 +249,26 @@ mod tests {
                 clips,
             });
         }
+        // Recordings of the first run: with the drawings of both, and one that
+        // a deleted run was in.
+        let mut talk = crate::model::coaching::tests::empty();
+        talk.layers = vec![ComparisonLayer::new(a, 1.0)];
+        for drawing in p.annotations.clone() {
+            talk.drew(0.0, 0.0, drawing);
+        }
+        let gone = VoiceOver {
+            clip_gone: true,
+            ..talk.clone()
+        };
+        p.voice_overs = vec![talk, gone];
+        let mut whole = p.clone();
+        whole.keep_clips(&[a, b]);
+        assert_eq!(whole.voice_overs, p.voice_overs);
         p.keep_clips(&[a]);
+        assert_eq!(p.voice_overs.len(), 1);
+        let about = |d: &crate::model::coaching::SpokenDrawing| d.drawing.clip;
+        let drawn: Vec<_> = p.voice_overs[0].drawings.iter().map(about).collect();
+        assert_eq!(drawn, [None, Some(a)]);
         assert_eq!((p.clips.len(), p.comparison.len()), (1, 1));
         assert_eq!(p.sources.len(), 1);
         assert_eq!(p.annotations.len(), 2);

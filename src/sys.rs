@@ -61,6 +61,11 @@ pub fn send_to_disk(path: PathBuf) {
     });
 }
 
+/// The same, and waits for it: for a file that something is about to rely on.
+pub fn wait_for_disk(path: &Path) -> io::Result<()> {
+    to_disk(&File::options().write(true).open(path)?)
+}
+
 fn to_disk(file: &File) -> io::Result<()> {
     /// The disk could not write it.
     const EIO: i32 = 5;
@@ -79,7 +84,7 @@ fn to_disk(file: &File) -> io::Result<()> {
 }
 
 /// The new name in the folder of `path`. Windows does this by itself.
-fn folder_to_disk(path: &Path) {
+pub fn folder_to_disk(path: &Path) {
     if let Some(folder) = path.parent().and_then(|p| File::open(p).ok()) {
         let _ = folder.sync_all();
     }

@@ -285,7 +285,7 @@ impl Controller {
     }
 
     pub(super) fn delete_clip(&self, index: i32) {
-        {
+        let silent = {
             let mut st = self.state.borrow_mut();
             let Some(id) = row(index)
                 .and_then(|i| st.project.clips.get(i))
@@ -293,10 +293,20 @@ impl Controller {
             else {
                 return;
             };
-            st.project.remove_clip(id);
+            let talks = st.project.voice_overs.len();
+            let removed = st.project.remove_clip(id);
             if st.editor.editing == Some(id) {
                 st.editor.editing = None;
             }
+            // They show nothing else.
+            let talks = talks - st.project.voice_overs.len();
+            (removed.filter(|_| talks > 0)).map(|c| (c.name, talks))
+        };
+        if let Some((name, talks)) = silent {
+            self.set_status(format!(
+                "Removed {name} and {} (Ctrl+Z brings them back)",
+                counted(talks, "voice-over")
+            ));
         }
         self.mark_dirty();
         self.refresh_clips();
