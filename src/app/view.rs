@@ -58,6 +58,9 @@ impl Controller {
         on!(self, viewer, on_shuttle, |c, k: i32| c
             .compare_shuttle_key(k));
         on!(self, viewer, on_scrub, |c, p: f32| c.compare_scrub(p));
+        // Every window has a bridge of its own.
+        let notes = viewer.global::<crate::NotesBridge>();
+        on!(self, notes, on_step, |c, d: i32| c.step_compared_note(d));
         on!(self, viewer, on_toggle_fullscreen, |c| {
             if let Some(v) = c.viewer.borrow().as_ref() {
                 let on = !v.window().is_fullscreen();

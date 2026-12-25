@@ -141,6 +141,13 @@ impl Controller {
         }
     }
 
+    /// What was done so far is a step of its own, also if something else
+    /// follows at once.
+    pub(super) fn end_undo_step(&self) {
+        self.observe_history();
+        self.history.borrow_mut().last_change = None;
+    }
+
     fn update_undo_buttons(&self) {
         let (u, r) = {
             let h = self.history.borrow();

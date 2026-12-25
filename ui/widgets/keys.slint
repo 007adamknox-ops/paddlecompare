@@ -21,7 +21,10 @@ export component ViewKeys inherits FocusScope {
     property <int> request: AppBridge.focus-request;
     init => { if active { self.focus(); } }
     changed active => { if active { self.focus(); } }
-    changed request => { if active { self.focus(); } }
+    // A question that came up at the same time keeps the keyboard.
+    changed request => {
+        if active && AppBridge.unsaved-prompt == "" && AppBridge.confirm-text == "" && AppBridge.opening == "" { self.focus(); }
+    }
 }
 
 // Makes a control of our own usable from the keyboard: Tab reaches it, Space
@@ -49,7 +52,9 @@ export component FocusRing inherits FocusScope {
 }
 
 // Playback, zoom and note keys, the same in every view that shows video.
+// Notes are written in the main window only.
 export component PlayerKeys inherits ViewKeys {
+    in property <bool> writes-notes: true;
     callback step(int);
     callback shuttle(int);
     callback toggle-play();
@@ -74,7 +79,7 @@ export component PlayerKeys inherits ViewKeys {
         if event.text == "l" || event.text == "L" { root.shuttle(1); return accept; }
         if event.text == "+" || event.text == "=" { root.zoom-by(1.25); return accept; }
         if event.text == "-" { root.zoom-by(0.8); return accept; }
-        if event.text == "a" || event.text == "A" { NotesBridge.write(); return accept; }
+        if root.writes-notes && (event.text == "a" || event.text == "A") { NotesBridge.write(); return accept; }
         if event.text == "." { NotesBridge.step(1); return accept; }
         if event.text == "," { NotesBridge.step(-1); return accept; }
         reject

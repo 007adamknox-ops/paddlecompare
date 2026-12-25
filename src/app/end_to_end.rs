@@ -286,6 +286,14 @@ fn notes_belong_to_a_moment_of_a_run() {
     });
 }
 
+#[test]
+fn a_note_being_written_is_never_lost_unasked() {
+    run_apart("typing", |dir| {
+        video(&dir.join("a.mp4"), "320x180", 25, 8, 440)
+            && video(&dir.join("b.mp4"), "320x180", 50, 6, 880)
+    });
+}
+
 /// The file dialog is a stand-in that chooses what is written in `answer`.
 #[test]
 fn official_times_come_beside_the_measured_ones() {
@@ -386,6 +394,40 @@ impl App {
         window.dispatch_event(WindowEvent::KeyReleased { text });
     }
 
+    fn type_text(&self, text: &str) {
+        text.chars().for_each(|c| self.key(c));
+    }
+
+    /// Where a control is, by what a screen reader calls it.
+    fn place(&self, label: &str) -> [f32; 4] {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&self.ui, label)
+            .next()
+            .map(|e| place(&e))
+            .unwrap_or_else(|| panic!("no control called {label}"))
+    }
+
+    /// Goes to a control with the Tab key, and presses it with Space.
+    async fn press_by_key(&self, label: &str) {
+        let to = self.place(label);
+        for _ in 0..200 {
+            self.key(slint::platform::Key::Tab);
+            wait(1).await;
+            let ring = ElementQuery::from_root(&self.ui)
+                .match_descendants()
+                .match_type_name("FocusRing")
+                .find_all()
+                .into_iter()
+                // Its frame is only there with the keyboard.
+                .find(|r| r.query_descendants().find_first().is_some());
+            if ring.is_some_and(|r| place(&r) == to) {
+                self.key(" ");
+                wait(20).await;
+                return;
+            }
+        }
+        panic!("Tab does not reach {label}");
+    }
+
     /// Opens a workspace. Without a screen Slint does not notice the change
     /// by itself, so the app is told.
     fn show_tab(&self, tab: i32) {
@@ -448,6 +490,12 @@ impl App {
         found.dedup();
         found
     }
+}
+
+/// Left, top, width and height.
+fn place(e: &i_slint_backend_testing::ElementHandle) -> [f32; 4] {
+    let (at, size) = (e.absolute_position(), e.size());
+    [at.x, at.y, size.width, size.height]
 }
 
 /// Clicks the button a screen reader calls `label`.
@@ -1016,6 +1064,263 @@ async fn notes_script(dir: &Path) {
 }
 
 #[test]
+#[ignore = "run by a_note_being_written_is_never_lost_unasked"]
+fn typing() {
+    play(|dir| async move { typing_script(&dir).await });
+}
+
+async fn typing_script(dir: &Path) {
+    use slint::platform::Key;
+    let app = start();
+    let (e, k, n, a) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+        app.ui.global::<NotesBridge>(),
+        app.ui.global::<AppBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let window = app.ui.window();
+    window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "One", [10, 30, 180]);
+    app.cut(1, "Two", [0, 50, 250]);
+    let notes = |clip: usize| -> Vec<(u64, String)> {
+        let notes = app.project().clips[clip].moment_notes.clone();
+        notes.into_iter().map(|n| (n.frame, n.text)).collect()
+    };
+    let note = |frame: u64, text: &str| (frame, text.to_owned());
+    let frame = || app.c.state.borrow().editor.frame;
+    let master = || app.c.state.borrow().compare.master;
+    // Opens the field in the Clip Editor and types.
+    let begin = async |at: i32, text: &str| {
+        e.invoke_jump_to(at);
+        app.key("a");
+        wait(20).await;
+        app.type_text(text);
+        assert_eq!((n.get_writing(), n.get_text().as_str()), (0, text));
+    };
+    // As a click on the video does.
+    let to_video = async || {
+        a.set_focus_request(a.get_focus_request() + 1);
+        wait(20).await;
+    };
+
+    // A second A goes on with the note, also somewhere else in the video.
+    e.invoke_select_clip(0);
+    begin(80, "Left").await;
+    to_video().await;
+    app.key(Key::RightArrow);
+    assert_eq!((frame(), n.get_text().as_str()), (81, "Left"));
+    app.key("a");
+    wait(20).await;
+    app.type_text(" hand");
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(0), [note(80, "Left hand")]);
+
+    // Another note is opened from the list: the first one is written.
+    begin(100, "Good").await;
+    press(&app, "Change the note: +00:02.000");
+    wait(20).await;
+    app.key("!");
+    assert_eq!((frame(), n.get_text().as_str()), (80, "Left hand!"));
+    press(&app, "Change the note: +00:02.000");
+    wait(20).await;
+    app.key("!");
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(0), [note(80, "Left hand!!"), note(100, "Good")]);
+
+    // Removed with the keyboard, the video has it again.
+    app.press_by_key("Remove the note: +00:02.800").await;
+    assert_eq!(notes(0), [note(80, "Left hand!!")]);
+    app.key(Key::RightArrow);
+    assert_eq!(frame(), 81);
+
+    // Saving the clip, starting another and opening another keep the text.
+    begin(120, "Saved").await;
+    e.invoke_save_clip();
+    assert_eq!((n.get_writing(), &notes(0)[1]), (-1, &note(120, "Saved")));
+    assert_eq!(app.status(), "Note written, and clip “One” saved");
+    begin(121, "New").await;
+    e.invoke_new_clip();
+    assert_eq!(notes(0)[2], note(121, "New"));
+    assert!(app.c.state.borrow().editor.draft.moment_notes.is_empty());
+    assert_eq!(app.status(), "Note written");
+    e.invoke_select_clip(0);
+    begin(122, "Clip").await;
+    e.invoke_select_clip(1);
+    assert_eq!(
+        (notes(0)[3].clone(), notes(1).len()),
+        (note(122, "Clip"), 0)
+    );
+    e.invoke_select_clip(0);
+    begin(123, "Video").await;
+    e.invoke_select_source(1);
+    assert_eq!(notes(0)[4], note(123, "Video"));
+
+    // Of a clip that was not saved, undo brings it back with the clip.
+    begin(40, "Draft").await;
+    e.invoke_select_clip(0);
+    assert!(app.status().contains("was not saved"), "{}", app.status());
+    a.invoke_undo();
+    let draft = || {
+        let draft = &app.c.state.borrow().editor.draft;
+        let texts = draft.moment_notes.iter().map(|n| n.text.clone());
+        texts.collect::<Vec<_>>()
+    };
+    assert_eq!(draft(), ["Draft"]);
+    e.invoke_new_clip();
+
+    // So it does with the note of a deleted clip.
+    e.invoke_select_clip(0);
+    begin(124, "Deleted").await;
+    e.invoke_delete_clip(0);
+    assert_eq!(app.project().clips.len(), 1);
+    a.invoke_undo();
+    assert_eq!(notes(0)[5], note(124, "Deleted"));
+
+    // A note after Out, when that was moved, is marked in the list.
+    e.invoke_select_clip(0);
+    let marked = "+00:02.000, outside In and Out: Left hand!!";
+    let is_marked = || {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, marked)
+            .next()
+            .is_some()
+    };
+    wait(20).await;
+    assert!(!is_marked());
+    e.invoke_jump_to(70);
+    e.invoke_set_out();
+    wait(20).await;
+    assert!(is_marked());
+    e.invoke_jump_to(180);
+    e.invoke_set_out();
+    wait(20).await;
+    assert!(!is_marked());
+
+    // Another workspace; the view there has the keyboard.
+    begin(125, "Tab").await;
+    app.show_tab(1);
+    assert_eq!((n.get_writing(), &notes(0)[6]), (-1, &note(125, "Tab")));
+    for clip in [0, 1] {
+        k.invoke_add_layer(clip);
+    }
+    wait(20).await;
+    app.c.seek_master(20);
+    app.key(Key::RightArrow);
+    assert_eq!(master(), 21);
+
+    // A run chosen with the keyboard: typing goes on.
+    app.key("a");
+    wait(20).await;
+    app.type_text("Too ");
+    app.press_by_key("Note for Two").await;
+    app.type_text("far");
+    assert_eq!((n.get_run(), n.get_text().as_str()), (1, "Too far"));
+    let run = |label: &str| {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, label)
+            .next()
+            .map(|r| (r.accessible_checkable(), r.accessible_checked()))
+    };
+    let radio = |on| Some((Some(true), Some(on)));
+    assert_eq!(
+        (run("Note for One"), run("Note for Two")),
+        (radio(false), radio(true))
+    );
+    // Its run is taken out of the comparison.
+    k.invoke_remove_layer(1);
+    until("the note", || n.get_writing() == -1).await;
+    assert_eq!(notes(1), [note(92, "Too far")]);
+    k.invoke_add_layer(1);
+
+    // Many runs are on several lines, all of them in the field.
+    app.key("a");
+    wait(20).await;
+    let name = |i: usize| format!("A paddler with a long name, run {i}");
+    let runs: Vec<_> = (0..9)
+        .map(|i| crate::NoteRun {
+            name: name(i).into(),
+            can: true,
+            ..Default::default()
+        })
+        .collect();
+    n.set_runs(slint::ModelRc::from(runs.as_slice()));
+    wait(20).await;
+    let [_, bottom, ..] = app.place("Text of the note");
+    let places: Vec<_> = (0..9)
+        .map(|i| app.place(&format!("Note for {}", name(i))))
+        .collect();
+    let [left, top, ..] = places[0];
+    for (i, [x, y, w, h]) in places.iter().enumerate() {
+        assert!(*w >= 130.0 && *x >= left && x + w <= left + 600.0 && *y >= top);
+        assert!(y + h <= bottom, "{places:?} and {bottom}");
+        let covered = |[x2, y2, w2, h2]: &[f32; 4]| {
+            x < &(x2 + w2) && x2 < &(x + w) && y < &(y2 + h2) && y2 < &(y + h)
+        };
+        assert!(!places[..i].iter().any(covered), "{places:?}");
+    }
+    app.key(Key::Escape);
+    wait(20).await;
+    assert_eq!(n.get_writing(), -1);
+
+    // The viewer goes from note to note, whatever the main window shows.
+    app.show_tab(0);
+    a.invoke_pop_out_viewer();
+    let to_viewer = |key: &str| {
+        let viewer = app.c.viewer.borrow();
+        let window = viewer.as_ref().expect("viewer").window();
+        window.dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        window.dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    };
+    if let Some(viewer) = app.c.viewer.borrow().as_ref() {
+        let event = WindowEvent::WindowActiveChanged(true);
+        viewer.window().dispatch_event(event);
+    }
+    wait(20).await;
+    app.c.seek_master(0);
+    to_viewer(".");
+    assert_eq!(master(), 21);
+    to_viewer(".");
+    assert_eq!(master(), 50);
+    to_viewer(",");
+    assert_eq!(master(), 21);
+    to_viewer("a");
+    wait(20).await;
+    assert_eq!(n.get_writing(), -1);
+    let viewer = app.c.viewer.borrow_mut().take().expect("viewer");
+    viewer.hide().expect("hide");
+
+    // Another project, or closing: the note is work, and the question has the
+    // keyboard.
+    e.invoke_select_clip(0);
+    for (at, leave) in [(126, false), (127, true)] {
+        app.c.state.borrow_mut().dirty = false;
+        begin(at, "Work").await;
+        if leave {
+            window.dispatch_event(WindowEvent::CloseRequested);
+        } else {
+            a.invoke_new_project();
+        }
+        assert!(!a.get_unsaved_prompt().is_empty());
+        wait(20).await;
+        assert_eq!(notes(0).last(), Some(&note(at as u64, "Work")));
+        app.key(Key::Escape);
+        assert!(a.get_unsaved_prompt().is_empty());
+        wait(20).await;
+        app.key(Key::RightArrow);
+        assert_eq!(frame(), at as u64 + 1);
+    }
+    // Without a word in it, it is none.
+    app.c.state.borrow_mut().dirty = false;
+    begin(130, "").await;
+    assert!(super::may_quit());
+    app.ui.hide().expect("hide");
+}
+
+#[test]
 #[ignore = "run by official_times_come_beside_the_measured_ones"]
 fn official() {
     play(|dir| async move { official_script(&dir).await });
@@ -1157,6 +1462,29 @@ async fn official_script(dir: &Path) {
     assert_eq!(cells(0)[6..8], ["3.00", "59.22 (+56.22)"]);
     l.invoke_sort_by(7, false);
     assert_eq!(cells(0)[7], "60.69 (+57.69)");
+    // Its column fits too in the smallest window: the table ends 8 px before
+    // the edge.
+    let window = app.ui.window();
+    let size = window.size();
+    window.set_size(slint::LogicalSize::new(1200.0, 700.0));
+    wait(20).await;
+    let mut headings: Vec<_> = ElementQuery::from_root(&app.ui)
+        .match_descendants()
+        .match_type_name("TableViewColumn")
+        .find_all()
+        .iter()
+        .map(place)
+        .collect();
+    // Each is found several times.
+    headings.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    headings.dedup();
+    assert_eq!(headings.len(), 13, "{headings:?}");
+    let end = headings
+        .iter()
+        .map(|[x, _, w, _]| x + w)
+        .fold(0.0, f32::max);
+    assert!(end <= 1192.0, "the headings end at {end}");
+    window.set_size(size);
 
     // It can be undone, and taken away again.
     wait(1000).await;
@@ -1373,6 +1701,20 @@ async fn speaking_script(dir: &Path) {
     k.invoke_toggle_play();
     assert!(v.get_playing() < 0 && !k.get_playing());
     assert_eq!(app.c.state.borrow().compare.master, 60);
+    // A note being written is written first, not lost.
+    app.c.seek_master(61);
+    app.key("a");
+    wait(20).await;
+    app.type_text("Before");
+    press(&app, "Play Voice-over 1");
+    assert!(v.get_playing() >= 0);
+    let written = |p: Project| {
+        let mut notes = p.clips.into_iter().flat_map(|c| c.moment_notes);
+        notes.any(|n| n.text == "Before")
+    };
+    assert!(written(app.project()));
+    k.invoke_toggle_play();
+    app.c.seek_master(60);
     // So does going to a note.
     press(&app, "Play Voice-over 1");
     wait(200).await;
@@ -2048,6 +2390,28 @@ async fn jobs_script(dir: &Path) {
         )
     };
     assert!(cutting().0.is_none() && cutting().1 > 1, "{:?}", cutting());
+    // It waits with the next clip for a note being written.
+    let shown = || app.c.state.borrow().editor.draft.name.clone();
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    track_both();
+    let first = shown();
+    app.key("a");
+    wait(20).await;
+    app.type_text("Is");
+    until("the first clip", || !e.get_tracking()).await;
+    wait(200).await;
+    app.type_text(" it");
+    assert_eq!((shown(), a.get_jobs().row_count()), (first.clone(), 1));
+    app.key(slint::platform::Key::Return);
+    let notes = |name: &str| app.project().clips[row(name) as usize].moment_notes.clone();
+    assert_eq!(notes(&first)[0].text, "Is it");
+    until("the other clip", || e.get_tracking()).await;
+    assert!(shown() != first && notes(&shown()).is_empty());
+    until("tracking both", || !e.get_tracking()).await;
+    assert_eq!(a.get_jobs().row_count(), 0);
+
     track_both();
     e.invoke_new_clip();
     e.invoke_set_in();

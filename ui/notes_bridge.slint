@@ -12,6 +12,8 @@ export struct NoteItem {
     color: color,
     time: string,
     text: string,
+    // Not between In and Out of its clip any more: the comparison leaves it out.
+    outside: bool,
 }
 
 // A compared run a note can be written for. Before its start and after its
@@ -57,6 +59,8 @@ export global NotesBridge {
     in-out property <string> text;
     in property <[NoteRun]> runs;
     in property <int> run;
+    // Raised to give the open field the keyboard.
+    in property <int> focus-request;
     callback write();
     callback choose-run(int);
     callback done();

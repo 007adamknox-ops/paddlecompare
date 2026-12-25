@@ -13,14 +13,11 @@ component RunButton inherits Rectangle {
 
     accessible-role: radio-button;
     accessible-label: "Note for " + run.name;
+    accessible-checkable: true;
     accessible-checked: chosen;
     accessible-enabled: run.can;
     accessible-action-default => { if run.can { root.clicked(); } }
 
-    min-width: 0px;
-    preferred-width: 0px;
-    horizontal-stretch: 1;
-    height: 26px;
     border-radius: 5px;
     border-width: chosen ? 2px : 1px;
     border-color: chosen ? run.color : Theme.bg4b;
@@ -46,7 +43,8 @@ component RunButton inherits Rectangle {
         }
     }
     FocusRing { enabled: run.can; pressed => { root.clicked(); } }
-    if !run.can: Tooltip { text: @markdown("Not on the river at this moment"); }
+    // The whole name, which may be cut off on the button.
+    Tooltip { text: run.can ? @markdown("\{run.name}") : @markdown("\{run.name}: not on the river at this moment"); }
 }
 
 export component NoteField inherits Rectangle {
@@ -55,6 +53,14 @@ export component NoteField inherits Rectangle {
         field.focus();
         field.set-selection-offsets(1000000, 1000000);
     }
+    property <int> request: NotesBridge.focus-request;
+    changed request => { root.write(); }
+
+    // The runs to choose from, in lines of equal buttons.
+    property <int> count: NotesBridge.runs.length;
+    property <length> room: self.width - 20px;
+    property <int> per-line: max(1, min(count, floor((room + 5px) / 140px)));
+    property <length> button: (room + 5px) / per-line - 5px;
 
     height: box.preferred-height;
     background: Theme.bg1;
@@ -84,12 +90,16 @@ export component NoteField inherits Rectangle {
                 overflow: elide;
             }
         }
-        if NotesBridge.runs.length > 1: HorizontalLayout {
-            spacing: 5px;
+        if root.count > 1: Rectangle {
+            height: ceil(root.count / root.per-line) * 31px - 5px;
             for r[i] in NotesBridge.runs: RunButton {
+                x: mod(i, root.per-line) * (root.button + 5px);
+                y: floor(i / root.per-line) * 31px;
+                width: root.button;
+                height: 26px;
                 run: r;
                 chosen: i == NotesBridge.run;
-                clicked => { NotesBridge.choose-run(i); root.write(); }
+                clicked => { NotesBridge.choose-run(i); }
             }
         }
         HorizontalLayout {

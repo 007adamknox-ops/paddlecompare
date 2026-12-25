@@ -140,6 +140,7 @@ pub(super) fn watch_sign_out(ctrl: &Rc<Controller>) {
                     ending: || {
                         with_controller(|c| {
                             // First of all: Windows does not wait for long.
+                            c.keep_open_note();
                             c.autosave();
                             c.shutdown();
                         });
@@ -155,6 +156,7 @@ impl Controller {
     /// the recovery copy as it is at this moment.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(super) fn at_risk(&self) -> Option<String> {
+        self.keep_open_note();
         self.autosave();
         match (self.has_unsaved_work(), self.exporting()) {
             (true, true) => Some("Work is not saved and a video is being exported."),
@@ -166,6 +168,7 @@ impl Controller {
     }
 
     fn would_lose_work(&self) -> bool {
+        self.keep_open_note();
         self.has_unsaved_work() || self.exporting()
     }
 
@@ -188,6 +191,7 @@ impl Controller {
     /// Whether another project may take the place of this one: nothing is
     /// unsaved, or "Don't save" was the answer about just this.
     pub(super) fn may_be_replaced(&self) -> bool {
+        self.keep_open_note();
         !self.has_unsaved_work()
             || self
                 .let_go

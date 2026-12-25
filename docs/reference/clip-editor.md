@@ -62,8 +62,10 @@ Remarks that belong to one moment of the run, such as *late on the left stroke*.
 
 | # | Control | What it does |
 |---|---|---|
-| 9 | **Write note here… [A]** | Opens a small field over the video for a note at the current frame. `Enter` saves it, `Esc` leaves it. On a frame that has a note the button reads **Change note… [A]** and opens that one; saving it empty removes it. Notes must lie between In and Out. |
-| 10 | The list | The notes of this clip in order, each with its time from the sync point. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
+| 9 | **Write note here… [A]** | Opens a small field over the video for a note at the current frame. `Enter` saves it, `Esc` leaves it. On a frame that has a note the button reads **Change note… [A]** and opens that one; saving it empty removes it. Notes must lie between In and Out. While the field is open, `A` puts the keyboard back in it. |
+| 10 | The list | The notes of this clip in order, each with its time from the sync point. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. A note that is no longer in the clip because In or Out was moved says *outside In and Out*. It stays in this list, but the comparison, exports and reports leave it out until it is in the clip again. |
+
+Only `Esc` and **Cancel** throw away what you typed. If you save the clip, open another clip or video, change the tab or close the project while the field is open, the note is written first. **Track all clips** waits with the next clip until the field is closed.
 
 While the video plays, a note shows at the bottom of the picture for three seconds, starting at its frame. While it is paused, a note shows on its own frame. **Overlays** under the video hides notes too. They also show in [Overlay & Compare](overlay-compare.md#notes), in exports and in the PDF report, and go along when a project is shared.
 

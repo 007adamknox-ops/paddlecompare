@@ -10,6 +10,7 @@ export component NoteRow inherits Rectangle {
     // Gives keyboard focus back to the view after a click.
     callback refocus();
     property <string> named: (note.who != "" ? note.who + ", " : "") + note.time;
+    property <string> place: note.outside ? "outside In and Out" : note.who;
 
     background: Theme.bg1b;
     border-radius: 5px;
@@ -25,7 +26,7 @@ export component NoteRow inherits Rectangle {
             border-radius: 4px;
             background: touch.has-hover ? Theme.row-hover : transparent;
             accessible-role: button;
-            accessible-label: root.named + ": " + note.text;
+            accessible-label: root.named + (note.outside ? ", " + root.place : "") + ": " + note.text;
             accessible-description: "Go to this moment";
             accessible-action-default => { NotesBridge.go(note); }
             touch := TouchArea { mouse-cursor: pointer; clicked => { NotesBridge.go(note); root.refocus(); } }
@@ -37,8 +38,8 @@ export component NoteRow inherits Rectangle {
                     spacing: 8px;
                     Text { text: note.time; color: Theme.dim; font-family: "monospace"; font-size: 11px; vertical-alignment: center; }
                     Text {
-                        text: note.who;
-                        color: Theme.light ? note.color.darker(0.6) : note.color;
+                        text: root.place;
+                        color: note.outside ? Theme.warn : Theme.light ? note.color.darker(0.6) : note.color;
                         font-size: 11px;
                         font-weight: 700;
                         overflow: elide;

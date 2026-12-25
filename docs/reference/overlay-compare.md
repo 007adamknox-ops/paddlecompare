@@ -129,7 +129,7 @@ Remarks that belong to one moment of a run, such as *late on the left stroke*. T
 
 | Control | What it does |
 |---|---|
-| **Write note here… [A]** | Opens a small field over the video for a note at this moment. With more than one layer, first choose which run it is about; a run that has not started yet or is already over cannot be chosen. `Enter` saves it, `Esc` leaves it. If the run has a note here already, that one opens; saving it empty removes it. |
+| **Write note here… [A]** | Opens a small field over the video for a note at this moment. With more than one layer, first choose which run it is about; a run that has not started yet or is already over cannot be chosen. Hold the pointer over a name to see all of it. `Enter` saves it, `Esc` leaves it, and it is also saved if you change the tab, play a voice-over or close the project. If the run has a note here already, that one opens; saving it empty removes it. |
 | The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
 
 While the comparison plays, a note shows at the bottom of the picture for three seconds of the run, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.

@@ -63,7 +63,19 @@ impl Controller {
         changed
     }
 
+    /// Another clip or video is about to be shown: a note being written stays
+    /// with the one it is about.
+    pub(super) fn leave_note(&self) {
+        if self.keep_open_note() && self.state.borrow().editor.has_unsaved_clip() {
+            self.set_status(format!(
+                "The clip with this note was not saved ({} brings it back)",
+                crate::sys::ctrl!("Z")
+            ));
+        }
+    }
+
     pub(super) fn save_clip(&self) {
+        let noted = self.keep_open_note();
         self.run_edited();
         let result = {
             let mut st = self.state.borrow_mut();
@@ -88,7 +100,13 @@ impl Controller {
             }
         };
         match result {
-            Ok((id, name)) => self.clip_saved(id, &name),
+            Ok((id, name)) => {
+                self.clip_saved(id, &name);
+                if noted {
+                    self.set_status(format!("Note written, and clip “{name}” saved"));
+                }
+            }
+            Err(msg) if noted => self.set_status(format!("Note written. {msg}")),
             Err(msg) => self.set_status(msg),
         }
     }
@@ -221,6 +239,7 @@ impl Controller {
     }
 
     pub(super) fn new_clip(&self) {
+        self.leave_note();
         self.leave_draft();
         {
             let mut st = self.state.borrow_mut();
@@ -245,6 +264,7 @@ impl Controller {
     /// Reloads a saved clip's parent source and jumps to its sync frame for re-editing.
     pub(in crate::app) fn select_clip(&self, index: i32) {
         self.stop_editor_playback();
+        self.leave_note();
         self.leave_draft();
         {
             let mut st = self.state.borrow_mut();
@@ -285,14 +305,23 @@ impl Controller {
     }
 
     pub(super) fn delete_clip(&self, index: i32) {
-        let silent = {
-            let mut st = self.state.borrow_mut();
-            let Some(id) = row(index)
+        let id = {
+            let st = self.state.borrow();
+            row(index)
                 .and_then(|i| st.project.clips.get(i))
                 .map(|c| c.id)
-            else {
-                return;
-            };
+        };
+        let Some(id) = id else { return };
+        // A note being written for it comes back with it.
+        let noted = self.is_writing(Some(id)) && self.keep_open_note();
+        if noted {
+            self.set_status(format!(
+                "Removed the clip with its new note ({} brings both back)",
+                crate::sys::ctrl!("Z")
+            ));
+        }
+        let silent = {
+            let mut st = self.state.borrow_mut();
             let talks = st.project.voice_overs.len();
             let removed = st.project.remove_clip(id);
             if st.editor.editing == Some(id) {

@@ -42,6 +42,7 @@ export component ViewerWindow inherits Window {
 
     forward-focus: keys;
     keys := PlayerKeys {
+        writes-notes: false;
         step(d) => { root.step(d); }
         shuttle(d) => { root.shuttle(d); }
         toggle-play => { root.toggle-play(); }

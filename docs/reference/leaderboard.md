@@ -74,4 +74,6 @@ No results list of a slalom was there to try it with. If one is not read properl
 | **Peak km/h**, **Avg km/h** | Top and average boat speed between start and finish. |
 | **Strokes/min** | Average stroke rate from the strokes marked in the Clip Editor. |
 
+To make room for the official times, three headings are shorter beside them: **Splits**, **Peak** and **Avg**.
+
 A dash (—) means the value can't be worked out yet, for example a run with no gate crossings.

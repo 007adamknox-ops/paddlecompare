@@ -18,7 +18,7 @@ use crate::model::{BoatClass, ClipId, Discipline, GateKind, OfficialResult, Proj
 use crate::overlay::layer_color;
 use crate::{AppWindow, GraphSeries, LeaderboardBridge, ResultsBridge};
 
-/// Column titles, matching `ui/leaderboard.slint`.
+/// Column titles, in the order of `ui/leaderboard.slint`.
 const TITLES: [&str; COLUMNS] = [
     "Paddler",
     "Clip",

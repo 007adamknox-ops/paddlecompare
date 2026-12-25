@@ -185,6 +185,7 @@ impl Controller {
 
     pub(super) fn select_source(&self, index: i32) {
         self.stop_editor_playback();
+        self.leave_note();
         self.track_queue.borrow_mut().clear();
         self.stop_tracking();
         {
@@ -250,6 +251,7 @@ impl Controller {
     }
 
     fn remove_source(&self, id: SourceId) {
+        self.keep_open_note();
         {
             let mut st = self.state.borrow_mut();
             st.project.remove_source(id);

@@ -6,7 +6,7 @@ use slint::{ComponentHandle, Model};
 
 use super::compare::{COMPARE_TAB, CompareOpts};
 use super::convert::{color, model, rgb, same_rows, tick};
-use super::{Controller, EditorSession, format_seconds, row, to_i32};
+use super::{Controller, EditorSession, format_seconds, row, to_i32, with_controller};
 use crate::model::{ClipCut, ClipId, LayerSample, MomentNote, Project, SourceId, notes_playing};
 use crate::overlay::{VNote, VNotes};
 use crate::{
@@ -46,14 +46,20 @@ pub(super) struct Writing {
     before: String,
 }
 
+impl Writing {
+    fn is_about(&self, note: &NoteItem) -> bool {
+        to_i32(self.clip.map_or(0, |id| id.0)) == note.clip && to_i32(self.frame) == note.frame
+    }
+}
+
 /// The tick of a note on a timeline.
 pub(super) fn note_tick(pos: f64) -> Option<TimelineTick> {
     tick(pos, 11)
 }
 
-/// What layer `i` is called where notes are shown: by its paddler, or by its
-/// clip if the same paddler is there twice.
-fn run_name(p: &Project, i: usize) -> String {
+/// What layer `i` is called: by its paddler, or by its clip if the same
+/// paddler is there twice.
+fn full_name(p: &Project, i: usize) -> String {
     let clip = |i: usize| p.comparison.get(i).and_then(|l| p.clip(l.clip_id));
     let Some(this) = clip(i) else {
         return "?".to_owned();
@@ -64,12 +70,16 @@ fn run_name(p: &Project, i: usize) -> String {
         .filter(|&k| k != i)
         .filter_map(clip)
         .any(|c| paddler(c) == who);
-    let name = if who.is_empty() || twice {
+    if who.is_empty() || twice {
         this.name.clone()
     } else {
         who
-    };
-    // Room for the note itself.
+    }
+}
+
+/// The same where notes are shown, with room for the note itself.
+fn run_name(p: &Project, i: usize) -> String {
+    let name = full_name(p, i);
     if name.chars().count() > 24 {
         name.chars().take(23).chain(['…']).collect()
     } else {
@@ -127,12 +137,7 @@ pub(super) fn note_rows(notes: &[VNotes]) -> Vec<NoteArea> {
 pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     let b = ui.global::<NotesBridge>();
     on!(ctrl, b, on_go, |c, n: NoteItem| c.go_to_note(&n));
-    on!(ctrl, b, on_change, |c, n: NoteItem| {
-        if !c.end_replay() {
-            c.go_to_note(&n);
-            c.write_note(Some(&n));
-        }
-    });
+    on!(ctrl, b, on_change, |c, n: NoteItem| c.change_note(&n));
     on!(ctrl, b, on_remove, |c, n: NoteItem| {
         let clip = u64::try_from(n.clip).ok().filter(|id| *id > 0).map(ClipId);
         if c.set_note(clip, u64::try_from(n.frame).unwrap_or(0), "") {
@@ -141,19 +146,48 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
                 crate::sys::ctrl!("Z")
             ));
         }
+        // The keyboard may have been on a button of the row that is gone.
+        c.focus_view();
     });
-    on!(ctrl, b, on_step, |c, d: i32| c.step_note(d));
+    on!(ctrl, b, on_step, |c, d: i32| match c.current_tab() {
+        0 => c.step_note(d),
+        COMPARE_TAB => c.step_compared_note(d),
+        _ => {}
+    });
     on!(ctrl, b, on_write, |c| c.write_note(None));
-    on!(ctrl, b, on_choose_run, |c, i: i32| c.choose_run(i));
-    on!(ctrl, b, on_done, |c| c.note_written());
+    on!(ctrl, b, on_choose_run, |c, i: i32| {
+        c.choose_run(i);
+        c.focus_note();
+    });
+    on!(ctrl, b, on_done, |c| c.keep_open_note());
     on!(ctrl, b, on_leave, |c| c.close_note());
 }
 
 impl Controller {
+    /// Opens the field for a note of a list.
+    fn change_note(&self, note: &NoteItem) {
+        if self.end_replay() {
+            return;
+        }
+        self.go_to_note(note);
+        let open = |w: &Writing| w.is_about(note);
+        if self.writing.borrow().as_ref().is_some_and(open) {
+            self.focus_note();
+        } else {
+            self.note_written();
+            self.write_note(Some(note));
+        }
+    }
+
     /// Opens the field for a note at the frame shown, with the one that is
     /// there already. `known` is a note of a list, gone to just now.
     fn write_note(&self, known: Option<&NoteItem>) {
         if self.end_replay() {
+            return;
+        }
+        // What is being written goes on, wherever the video is by now.
+        if self.writing.borrow().is_some() {
+            self.focus_note();
             return;
         }
         match self.current_tab() {
@@ -210,7 +244,7 @@ impl Controller {
                 .iter()
                 .enumerate()
                 .map(|(i, s)| NoteRun {
-                    name: run_name(p, i).into(),
+                    name: full_name(p, i).into(),
                     color: rgb(p.layer_rgb(i)),
                     can: s.is_some_and(|s| !s.held),
                 })
@@ -277,33 +311,71 @@ impl Controller {
             b.set_writing(i32::from(writing.master.is_some()));
         });
         *self.writing.borrow_mut() = Some(writing);
+        self.focus_note();
     }
 
-    /// Puts the field away, and the keyboard back to the video.
+    /// Gives the keyboard to the open field.
+    fn focus_note(&self) {
+        self.with_ui(|ui| {
+            let b = ui.global::<NotesBridge>();
+            b.set_focus_request(b.get_focus_request().wrapping_add(1));
+        });
+    }
+
+    /// Gives the keyboard to the view on screen, for its keys.
+    fn focus_view(&self) {
+        self.with_ui(|ui| {
+            let app = ui.global::<AppBridge>();
+            app.set_focus_request(app.get_focus_request().wrapping_add(1));
+        });
+    }
+
+    /// Puts the field away with what is in it, and the keyboard back to the
+    /// video.
     pub(super) fn close_note(&self) {
         self.end_writing();
+        self.focus_view();
+    }
+
+    /// Writes the note in the open field where it belongs, as Enter does, and
+    /// puts the field away: what was typed is only thrown away by Esc or
+    /// Cancel. Call this before the clip or the view of the note goes away.
+    /// `true` if there was something to write and it is written.
+    pub(super) fn keep_open_note(&self) -> bool {
+        if self.writing.borrow().is_none() {
+            return false;
+        }
+        let written = self.note_written();
+        self.focus_view();
+        written
+    }
+
+    /// Whether a note is being written, for `clip` or for any.
+    pub(super) fn is_writing(&self, clip: Option<ClipId>) -> bool {
+        let open = self.writing.borrow();
+        (open.as_ref()).is_some_and(|w| clip.is_none() || w.clip == clip)
     }
 
     fn end_writing(&self) -> Option<Writing> {
         let writing = self.writing.borrow_mut().take()?;
-        self.with_ui(|ui| {
-            ui.global::<NotesBridge>().set_writing(-1);
-            let app = ui.global::<AppBridge>();
-            app.set_focus_request(app.get_focus_request().wrapping_add(1));
-        });
+        self.with_ui(|ui| ui.global::<NotesBridge>().set_writing(-1));
+        if !self.track_queue.borrow().is_empty() {
+            // Not now: that opens another clip.
+            let _ = slint::invoke_from_event_loop(|| with_controller(|c| c.go_on_tracking()));
+        }
         Some(writing)
     }
 
-    fn note_written(&self) {
+    fn note_written(&self) -> bool {
         let text = self
             .ui
             .upgrade()
             .map(|ui| ui.global::<NotesBridge>().get_text().trim().to_owned());
         let (Some(text), Some(w)) = (text, self.end_writing()) else {
-            return;
+            return false;
         };
         if text == w.before {
-            return;
+            return false;
         }
         let there = w.clip.is_some() || {
             let ed = &self.state.borrow().editor;
@@ -315,9 +387,16 @@ impl Controller {
                 (false, true) => "Note removed",
                 (false, false) => "Note changed",
             });
-        } else {
-            self.set_status("The clip this note was for is not there any more");
+            // What comes next can be undone without losing it.
+            self.end_undo_step();
+            return true;
         }
+        if !text.is_empty() {
+            self.set_error(format!(
+                "A note could not be written, because its clip is not there any more: “{text}”"
+            ));
+        }
+        false
     }
 
     /// Writes a note of a clip (`None`: the one being cut) and shows it
@@ -360,54 +439,61 @@ impl Controller {
         }
     }
 
-    /// Goes to the next (1) or previous (-1) note.
+    /// Goes to the next (1) or previous (-1) note in the Clip Editor.
     fn step_note(&self, direction: i32) {
         if self.end_replay() {
             return;
         }
-        let compared = match self.current_tab() {
-            0 => false,
-            COMPARE_TAB => true,
-            _ => return,
-        };
-        let timing = self.compare_opts().timing;
-        let (here, places) = {
+        let to = {
             let st = self.state.borrow();
-            if compared {
-                let notes = st.project.compared_notes(timing);
-                (st.compare.master, notes.iter().map(|n| n.0).collect())
-            } else {
-                let notes = st.editor.draft.moment_notes.iter();
-                (
-                    st.editor.frame as i64,
-                    notes.map(|n| n.frame as i64).collect::<Vec<_>>(),
-                )
-            }
+            let notes = st.editor.draft.moment_notes.iter();
+            let places: Vec<_> = notes.map(|n| n.frame as i64).collect();
+            self.note_beyond(st.editor.frame as i64, &places, direction)
         };
-        let found = if direction > 0 {
-            places.iter().find(|p| **p > here)
-        } else {
-            places.iter().rev().find(|p| **p < here)
-        };
-        let Some(&to) = found else {
-            self.set_status(match (places.is_empty(), direction > 0) {
-                (true, _) => "There are no notes yet: press A to write one",
-                (false, true) => "That was the last note",
-                (false, false) => "That was the first note",
-            });
-            return;
-        };
-        if compared {
-            self.pause_compare();
-            self.seek_master(to);
-        } else {
+        if let Some(to) = to {
             self.stop_editor_playback();
             self.seek_editor(to);
         }
     }
 
+    /// The same in the comparison, also from the pop-out viewer.
+    pub(super) fn step_compared_note(&self, direction: i32) {
+        if self.end_replay() {
+            return;
+        }
+        let timing = self.compare_opts().timing;
+        let to = {
+            let st = self.state.borrow();
+            let notes = st.project.compared_notes(timing);
+            let places: Vec<_> = notes.iter().map(|n| n.0).collect();
+            self.note_beyond(st.compare.master, &places, direction)
+        };
+        if let Some(to) = to {
+            self.pause_compare();
+            self.seek_master(to);
+        }
+    }
+
+    /// The next (1) or previous (-1) of `places` from `here`. Says so if there
+    /// is none.
+    fn note_beyond(&self, here: i64, places: &[i64], direction: i32) -> Option<i64> {
+        let found = if direction > 0 {
+            places.iter().find(|p| **p > here)
+        } else {
+            places.iter().rev().find(|p| **p < here)
+        };
+        if found.is_none() {
+            self.set_status(match (places.is_empty(), direction > 0) {
+                (true, _) => "There are no notes yet: press A to write one",
+                (false, true) => "That was the last note",
+                (false, false) => "That was the first note",
+            });
+        }
+        found.copied()
+    }
+
     /// The list of the clip in the Clip Editor. Puts the field away if that
-    /// is another clip now.
+    /// is another clip now, for example after an undo.
     pub(super) fn refresh_clip_notes(&self) {
         let (items, here, gone) = {
             let st = self.state.borrow();
@@ -418,6 +504,7 @@ impl Controller {
                 .map(|s| s.fps)
                 .unwrap_or_default();
             let sync = ed.mark_sync.or(ed.mark_in).unwrap_or(0) as i64;
+            let inside = ed.mark_in.unwrap_or(0)..=ed.mark_out.unwrap_or(u64::MAX);
             let items: Vec<NoteItem> = ed
                 .draft
                 .moment_notes
@@ -429,6 +516,7 @@ impl Controller {
                     at: -1,
                     time: format_seconds(fps.frame_to_seconds(n.frame as i64 - sync)).into(),
                     text: n.text.as_str().into(),
+                    outside: !inside.contains(&n.frame),
                     ..NoteItem::default()
                 })
                 .collect();
@@ -438,8 +526,8 @@ impl Controller {
             });
             (items, here, gone)
         };
-        if gone {
-            self.close_note();
+        if gone && self.keep_open_note() {
+            return; // the list was made again with it
         }
         self.with_ui(|ui| {
             let b = ui.global::<NotesBridge>();
@@ -470,9 +558,10 @@ impl Controller {
                     color: rgb(p.layer_rgb(i)),
                     time: format_seconds(fps.frame_to_seconds(at)).into(),
                     text: n.text.as_str().into(),
+                    outside: false,
                 })
                 .collect();
-            let names = (0..p.comparison.len()).map(|i| run_name(p, i));
+            let names = (0..p.comparison.len()).map(|i| full_name(p, i));
             (items, names.collect::<Vec<_>>())
         };
         let places = items.iter().map(|n| i64::from(n.at)).collect();
@@ -480,7 +569,11 @@ impl Controller {
         self.with_ui(|ui| {
             let b = ui.global::<NotesBridge>();
             if open == Some(true) && !b.get_runs().iter().map(|r| r.name).eq(names) {
-                self.close_note();
+                // Not now: whoever calls this is reading the project.
+                let keep = |c: &Rc<Controller>| {
+                    c.keep_open_note();
+                };
+                let _ = slint::invoke_from_event_loop(move || with_controller(keep));
             }
             if !same_rows(&b.get_compared_notes(), &items) {
                 b.set_compared_notes(model(items));

@@ -596,6 +596,7 @@ mod ffmpeg {
         // ── Replaying ──────────────────────────────────────────────────────
 
         fn replay(self: &Rc<Self>, id: i32) {
+            self.keep_open_note();
             if self.voice_recording() {
                 return;
             }

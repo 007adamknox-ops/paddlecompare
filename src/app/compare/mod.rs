@@ -197,6 +197,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         ui.global::<crate::AppBridge>(),
         on_tab_changed,
         |c, tab| {
+            c.keep_open_note();
             if tab != COMPARE_TAB {
                 // Nobody would see that it is still listening.
                 c.end_voice();
