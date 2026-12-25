@@ -449,7 +449,10 @@ pub fn build(
         page.text(MARGIN + run_x, y, 8.5, false, INK, &secs(s.run_time));
         if let Some(result) = &r.clip.run.official {
             let text = super::results_ui::official_text(result, s.run_time);
-            page.text_fit(MARGIN + official_x, y, (8.5, false, INK), &text, 72.0);
+            let room = total_x - official_x - 3.0;
+            // A little smaller rather than without its end: "102.30 +50 s (+0.12)".
+            let size = (8.5 * room / text_width(&text, 8.5)).clamp(6.5, 8.5);
+            page.text_fit(MARGIN + official_x, y, (size, false, INK), &text, room);
         }
         let total = match (s.total_time, best) {
             (Some(t), Some(b)) if t > b => format!("{t:.2} (+{:.2})", t - b),
@@ -830,6 +833,12 @@ mod tests {
         });
         let pages = build(&p, "Demo", None, "2026-12-08");
         assert!(has(&pages, "(Official s)") && has(&pages, "(80.25 \\(+0.25\\))"));
+        // A long one is written smaller, and not cut off.
+        if let Some(official) = &mut p.clips[0].run.official {
+            (official.seconds, official.penalty_seconds) = (Some(102.3), Some(50.0));
+        }
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        assert!(has(&pages, "(102.30 +50 s \\(+22.30\\))"));
         // Notes at moments go on pages of their own, as many as they need.
         for (i, clip) in p.clips.iter_mut().enumerate() {
             clip.sync_frame = 100;
