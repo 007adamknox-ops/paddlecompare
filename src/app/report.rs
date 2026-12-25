@@ -620,10 +620,12 @@ fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
         for note in r.clip.kept_notes() {
             let text = |s: &str| text_width(s, 9.5);
             let lines = crate::export::raster::wrap(&note.text, pw - 2.0 * MARGIN - 80.0, text);
+            // A note stays on one page, unless it is very long.
+            let rest = |n: usize| (12.0 * (lines.len() - 1 - n) as f32).min(120.0);
             if !named {
                 named = true;
                 // Never a name alone at the end of a page.
-                let y = down(&mut pages, 24.0, 28.0);
+                let y = down(&mut pages, 24.0, 28.0 + rest(0));
                 let page = pages.last_mut().expect("page");
                 page.rect(MARGIN, y, 6.0, 8.0, r.color);
                 let name = if who(r.clip) == r.clip.name {
@@ -636,7 +638,7 @@ fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
                 down(&mut pages, 4.0, 0.0);
             }
             for (n, line) in lines.iter().enumerate() {
-                let y = down(&mut pages, if n == 0 { 15.0 } else { 12.0 }, 0.0);
+                let y = down(&mut pages, if n == 0 { 15.0 } else { 12.0 }, rest(n));
                 let page = pages.last_mut().expect("page");
                 if n == 0 {
                     let at = format_seconds(r.clip.note_seconds(note, fps));

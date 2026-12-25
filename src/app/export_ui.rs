@@ -494,11 +494,49 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::app::notes_ui::NotesShown;
     use crate::model::{
         Annotation, ClipCut, ComparisonLayer, FrameRate, HullKeyFrame, SourceId, SourceVideo,
         TelestratorShape,
     };
     use crate::render::Wipe;
+
+    #[test]
+    fn a_video_keeps_a_note_for_a_while_and_a_picture_shows_what_is_there() {
+        let mut p = Project::new();
+        let source = p.add_source(SourceVideo {
+            id: SourceId(0),
+            file_path: "/tmp/a.mp4".into(),
+            display_name: "a".into(),
+            total_frames: 200,
+            fps: FrameRate::new(25, 1),
+            width: 320,
+            height: 180,
+            rotation: 0,
+            relative_path: None,
+        });
+        let mut clip = ClipCut::new(p.new_clip_id(), source);
+        clip.out_frame = 199;
+        clip.set_note(20, "Late");
+        p.comparison.push(ComparisonLayer::new(clip.id, 1.0));
+        p.upsert_clip(clip);
+        let noted = |kind: fn(PathBuf) -> ExportKind, notes| -> Vec<usize> {
+            let opts = CompareOpts {
+                notes,
+                ..CompareOpts::default()
+            };
+            let job = export_job(kind("/tmp/x".into()), p.clone(), (0, 199), opts, 1);
+            (0..job.count)
+                .filter(|i| !(job.frame)(*i).scene.notes.is_empty())
+                .collect()
+        };
+        let here = NotesShown::Here;
+        assert_eq!(noted(ExportKind::Png, here), [20]);
+        for kind in [ExportKind::Mp4, ExportKind::PhoneMp4, ExportKind::Gif] {
+            assert_eq!(noted(kind, here), (20..95).collect::<Vec<_>>());
+            assert!(noted(kind, NotesShown::Off).is_empty());
+        }
+    }
 
     /// Full export path: two layers (one with a simulated 2 s slalom pause),
     /// hull trails, telestrator, HUD and wipe → PNG still and H.264 MP4.

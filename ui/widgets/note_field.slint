@@ -50,6 +50,12 @@ component RunButton inherits Rectangle {
 }
 
 export component NoteField inherits Rectangle {
+    // To go on writing after what is there. The field stops at the end of its text.
+    function write() {
+        field.focus();
+        field.set-selection-offsets(1000000, 1000000);
+    }
+
     height: box.preferred-height;
     background: Theme.bg1;
     border-radius: 8px;
@@ -83,7 +89,7 @@ export component NoteField inherits Rectangle {
             for r[i] in NotesBridge.runs: RunButton {
                 run: r;
                 chosen: i == NotesBridge.run;
-                clicked => { NotesBridge.choose-run(i); field.focus(); }
+                clicked => { NotesBridge.choose-run(i); root.write(); }
             }
         }
         HorizontalLayout {
@@ -97,7 +103,7 @@ export component NoteField inherits Rectangle {
                     if event.text == Key.Escape { NotesBridge.leave(); return accept; }
                     reject
                 }
-                init => { self.focus(); }
+                init => { root.write(); }
             }
             Button { text: "Cancel"; clicked => { NotesBridge.leave(); } }
             Button { text: "Save note"; primary: true; clicked => { NotesBridge.done(); } }

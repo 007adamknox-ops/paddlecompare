@@ -789,6 +789,10 @@ async fn notes_script(dir: &Path) {
     app.key("a");
     assert!(n.get_changing());
     assert_eq!(n.get_text(), "Late, as before.");
+    // Writing goes on at the end.
+    wait(20).await;
+    app.key("!");
+    assert_eq!(n.get_text(), "Late, as before.!");
     n.set_text("Late".into());
     wait(20).await;
     app.key(Key::Return);
