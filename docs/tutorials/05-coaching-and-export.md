@@ -36,17 +36,19 @@ Drawings are kept with the project and appear in every export.
 
 A drawing stays on the picture. A **note** belongs to one moment of one run and shows for a few seconds when the run gets there.
 
+![Writing a note about one of three runs](../images/note-writing.jpg)
+
 1. Go to the moment, for example a late stroke before gate 3, and press `A`.
 2. With more than one run on screen, click the paddler the note is about.
 3. Type what you see, such as *late on the left stroke*, and press `Enter`.
 
 All notes are listed on the **Coach** page. Click one to go there, or step through them with `,` and `.`. They also show in videos you export, in the PDF report, and in a project you share.
 
-![Notes and voice-overs on the Coach page](../images/panel-coach.png)
-
 ## 3. Talk a paddler through it
 
 A **voice-over** keeps your voice together with everything the picture does while you speak.
+
+![Notes and voice-overs on the Coach page](../images/panel-coach.png)
 
 1. On the **Coach** page, click **Record**. Wait until the time starts to run.
 2. Speak, and use the comparison as you would with the paddler beside you: play, pause, go back, play slowly, draw a line. The bar beside the time shows how loud you are.

@@ -248,7 +248,7 @@ What is drawn over the video, here and in exports.
 | 5 | **┃ Sync markers** | The purple sync and alignment lines. Hiding them keeps the runs synced. |
 | 6 | **‖ Split gates** | The start, split and finish gates drawn in the Clip Editor. |
 | 7 | **⏱ Split-time HUD** | The race clock box. In side by side, top/bottom, grid and pairs it is each clip's time line. |
-| | **✎ Notes** | The [notes](#notes) written at moments of the runs. |
+| 8 | **✎ Notes** | The [notes](#notes) written at moments of the runs. |
 
 The defaults for most of these toggles are set in [Settings](settings.md).
 

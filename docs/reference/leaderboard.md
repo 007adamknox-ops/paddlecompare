@@ -39,6 +39,8 @@ A gate without a time in one of the runs is passed over, so that all runs are me
 
 After a race the organisers publish a results list. The app can read it and put the official time of each of your runs beside the one you measured. Cut your runs into clips and fill in the paddler and boat class first: that is how the app finds them in the list.
 
+![Official times: your runs on the left, the results list on the right](../images/official-times.png)
+
 1. Choose **File ▾ → Official times…** and click **Choose a results list…**, or drop the list on the window. It can be a PDF or a CSV file.
 2. On the right is everything the app read. Check a few lines against the list itself.
 3. On the left are your runs. The app has already chosen a time for the runs whose paddler it found in a class that fits the boat class (*MK1* and *WK1* fit K1). It tells first and second runs apart by the time you measured, if that is close. Otherwise it takes your clips in their order. A first name is enough if nobody else in that class has it.

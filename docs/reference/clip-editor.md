@@ -60,10 +60,10 @@ While a tool is in hand, a blue hint at the top of the **Course** and **Boat** p
 
 Remarks that belong to one moment of the run, such as *late on the left stroke*.
 
-| Control | What it does |
-|---|---|
-| **Write note here… [A]** | Opens a small field over the video for a note at the current frame. `Enter` saves it, `Esc` leaves it. On a frame that has a note the button reads **Change note… [A]** and opens that one; saving it empty removes it. Notes must lie between In and Out. |
-| The list | The notes of this clip in order, each with its time from the sync point. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
+| # | Control | What it does |
+|---|---|---|
+| 9 | **Write note here… [A]** | Opens a small field over the video for a note at the current frame. `Enter` saves it, `Esc` leaves it. On a frame that has a note the button reads **Change note… [A]** and opens that one; saving it empty removes it. Notes must lie between In and Out. |
+| 10 | The list | The notes of this clip in order, each with its time from the sync point. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
 
 While the video plays, a note shows at the bottom of the picture for three seconds, starting at its frame. While it is paused, a note shows on its own frame. **Overlays** under the video hides notes too. They also show in [Overlay & Compare](overlay-compare.md#notes), in exports and in the PDF report, and go along when a project is shared.
 
@@ -71,11 +71,11 @@ While the video plays, a note shows at the bottom of the picture for three secon
 
 | # | Control | What it does |
 |---|---|---|
-| 9 | **Paddler** | The athlete's name. Used by the leaderboard, HUD and filters. |
-| 10 | **Discipline** | *Slalom*, *Wildwater Sprint* or *Wildwater Classic*. |
-| 11 | **Boat class** | *K1*, *C1*, *Kayak Cross* or *Other*. The boat length used by speed calibration comes from this (K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m). |
-| 12 | **Gate** · **+2 touch** · **+50 miss** | Per-gate judging. Pick the gate number and click **+2 touch** or **+50 miss**; the number moves on to the next gate. Each penalty appears as a chip (for example **G2 +2 ✕**); click a chip to remove it. The total is shown beside the chips. With no per-gate penalties, a single **Run penalty** box (Clean / +2s / +50s) is shown instead. |
-| 13 | **Notes** | Free text about the whole run, for example water level or wind. |
+| 11 | **Paddler** | The athlete's name. Used by the leaderboard, HUD and filters. |
+| 12 | **Discipline** | *Slalom*, *Wildwater Sprint* or *Wildwater Classic*. |
+| 13 | **Boat class** | *K1*, *C1*, *Kayak Cross* or *Other*. The boat length used by speed calibration comes from this (K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m). |
+| 14 | **Gate** · **+2 touch** · **+50 miss** | Per-gate judging. Pick the gate number and click **+2 touch** or **+50 miss**; the number moves on to the next gate. Each penalty appears as a chip (for example **G2 +2 ✕**); click a chip to remove it. The total is shown beside the chips. With no per-gate penalties, a single **Run penalty** box (Clean / +2s / +50s) is shown instead. |
+| 15 | **Notes** | Free text about the whole run, for example water level or wind. |
 
 #### Copying to other clips
 
