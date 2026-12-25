@@ -5,7 +5,7 @@
 //! own on screen (see [`Replayed`]): the user's is not touched, and is back as
 //! soon as the replay ends.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use slint::ComponentHandle;
@@ -40,31 +40,36 @@ impl Controller {
     /// Puts the sound of the voice-overs beside the project file about to be
     /// saved at `path`. The project and every step of undo know it there.
     pub(super) async fn bring_voices(&self, path: &Path) -> anyhow::Result<()> {
-        let sounds: Vec<_> = {
+        let sounds = || -> Vec<PathBuf> {
             let st = self.state.borrow();
-            st.project
-                .voice_overs
-                .iter()
-                .map(|v| v.sound.clone())
-                .collect()
+            let all = &st.project.voice_overs;
+            all.iter().map(|v| v.sound.clone()).collect()
         };
-        if sounds.is_empty() {
-            return Ok(());
-        }
         let project_no = self.project_no.get();
-        let path = path.to_path_buf();
-        let (tx, rx) = futures_channel::oneshot::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(files::bring(&sounds, &path));
-        });
-        let brought = rx.await??;
-        if self.project_no.get() == project_no {
+        loop {
+            let here = sounds();
+            if here.is_empty() {
+                return Ok(());
+            }
+            let (from, to) = (here.clone(), path.to_path_buf());
+            let (tx, rx) = futures_channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(files::bring(&from, &to));
+            });
+            let brought = rx.await??;
+            if self.project_no.get() != project_no {
+                return Ok(());
+            }
+            // Once more if a recording was finished meanwhile: left where it
+            // is, it would be tidied away some day.
+            if brought.is_empty() && sounds() == here {
+                return Ok(());
+            }
             for v in &mut self.state.borrow_mut().project.voice_overs {
                 files::follow(&brought, &mut v.sound);
             }
             self.history.borrow_mut().voices_moved(&brought);
         }
-        Ok(())
     }
 }
 
