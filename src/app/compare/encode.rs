@@ -113,7 +113,7 @@ impl Controller {
             return Vec::new();
         };
         let b = ui.global::<CompareBridge>();
-        let n = self.state.borrow().project.comparison.len();
+        let n = self.state.borrow().shown().comparison.len();
         let mut v: Vec<usize> = [b.get_metric_a(), b.get_metric_b()]
             .into_iter()
             .filter_map(row)
@@ -127,7 +127,7 @@ impl Controller {
     pub(super) fn scan_encode_info(&self) {
         let paths: Vec<PathBuf> = {
             let st = self.state.borrow();
-            let p = &st.project;
+            let p = st.shown();
             self.metric_layers()
                 .into_iter()
                 .filter_map(|i| {
@@ -168,7 +168,7 @@ impl Controller {
         let timing = self.compare_opts().timing;
         let strips: Vec<FrameStrip> = {
             let st = self.state.borrow();
-            let p = &st.project;
+            let p = st.shown();
             let (lo, hi) = p.comparison_range(timing);
             let span = (hi - lo).max(1) as usize + 1;
             let fps = p.master_fps().as_f64();
@@ -248,7 +248,7 @@ impl Controller {
     pub(super) fn refresh_frame_here(&self) {
         let text = {
             let st = self.state.borrow();
-            let p = &st.project;
+            let p = st.shown();
             let master = st.compare.master;
             let timing = self.compare_opts().timing;
             self.metric_layers()
@@ -327,6 +327,8 @@ impl Controller {
     /// Runs VMAF (A = reference, B = the encode being judged) over the
     /// comparison range with the `ffmpeg` program and its libvmaf filter.
     pub(super) fn run_vmaf(&self) {
+        // It is about the user's own layers and sync.
+        self.end_replay();
         let job = {
             let st = self.state.borrow();
             let p = &st.project;

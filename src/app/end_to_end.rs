@@ -1381,6 +1381,17 @@ async fn speaking_script(dir: &Path) {
     app.ui.global::<NotesBridge>().invoke_step(-1);
     assert!(v.get_playing() < 0 && !noted());
     assert_eq!(app.c.state.borrow().compare.master, 60);
+    // And quality numbers, which are about the comparison as it is now.
+    for vmaf in [false, true] {
+        press(&app, "Play Voice-over 1");
+        wait(50).await;
+        if vmaf {
+            k.invoke_run_vmaf();
+        } else {
+            k.invoke_compute_metrics();
+        }
+        assert!(v.get_playing() < 0);
+    }
     assert_eq!(a.get_error(), "");
 
     // What goes on in the background does not end it: tracking, and videos
