@@ -228,6 +228,7 @@ impl Controller {
         jobs.reverse();
         let Some(first) = jobs.pop() else { return };
         *self.export_queue.borrow_mut() = (jobs, total);
+        self.renamed_exports.borrow_mut().clear();
         self.start_export(first);
     }
 
@@ -431,6 +432,7 @@ impl Controller {
             .as_ref()
             .is_some_and(|h| !h.is_finished())
             || !self.export_queue.borrow().0.is_empty()
+            || self.share_job.borrow().is_some()
     }
 
     pub(super) fn cancel_export(&self) {
@@ -447,7 +449,11 @@ impl Controller {
         };
         match event {
             ExportEvent::Progress(p) => self.job_progress(Job::Export, p),
-            ExportEvent::Done(path) => {
+            ExportEvent::Done(written) => {
+                if let Some(note) = written.note() {
+                    self.renamed_exports.borrow_mut().push(note);
+                }
+                let path = &written.path;
                 let next = self.export_queue.borrow_mut().0.pop();
                 match next {
                     Some(job) => self.start_export(job),
@@ -460,6 +466,10 @@ impl Controller {
                             finished(format!("Exported {total} videos to {dir}"));
                         } else {
                             finished(format!("Exported {}", path.display()));
+                        }
+                        let renamed = self.renamed_exports.take();
+                        if !renamed.is_empty() {
+                            self.set_error(renamed.join(". "));
                         }
                     }
                 }

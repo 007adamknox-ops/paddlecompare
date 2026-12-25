@@ -1,6 +1,7 @@
 //! Conversions from model/overlay types to Slint bridge structs.
 
 use std::fmt::Write;
+use std::path::Path;
 
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -8,9 +9,26 @@ use crate::model::{BoatClass, Discipline, PenaltyStatus, Pt, WaterFeatureKind};
 use crate::overlay::{Rgba, Scene};
 use crate::{AppWindow, EditorBridge, OverlayLabel, OverlayPath, TimelineTick};
 
+/// What the project saved at `path` is called: the file's name without its
+/// ending. `None` for one that is not saved yet.
+pub fn project_name(path: Option<&Path>) -> Option<String> {
+    let name = path?.file_stem()?.to_string_lossy();
+    Some(name.trim_end_matches(".vcproj").to_owned())
+}
+
 /// "1 clip", "3 clips".
 pub fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// A file size as people write it: "850 MB", "8.3 GB".
+pub fn size_text(bytes: u64) -> String {
+    let b = bytes as f64;
+    if b >= 1e9 {
+        format!("{:.1} GB", b / 1e9)
+    } else {
+        format!("{:.0} MB", (b / 1e6).max(1.0))
+    }
 }
 
 pub fn color(c: Rgba) -> Color {
@@ -115,4 +133,16 @@ pub fn init_static_models(ui: &AppWindow) {
     ed.set_boat_classes(strings(BoatClass::labels()));
     ed.set_penalties(strings(PenaltyStatus::labels()));
     ed.set_water_kinds(strings(WaterFeatureKind::ALL.iter().map(|k| k.label())));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_told_in_words_people_know() {
+        assert_eq!(size_text(300), "1 MB");
+        assert_eq!(size_text(850_400_000), "850 MB");
+        assert_eq!(size_text(8_260_000_000), "8.3 GB");
+    }
 }

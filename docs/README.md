@@ -50,6 +50,8 @@ Step-by-step guides. Each one builds on the one before, but they can also be rea
 5. Press **Space** to play. The runs are lined up at their sync point (`t = 0`).
 6. Press **Ctrl+S** (on a Mac **⌘S**) or click **Save** on the toolbar to keep the project.
 
+Nothing filmed yet? **File ▾ → Open the example project** has three runs that are already cut, tracked and timed.
+
 ## Where things are stored
 
 | What | Where |
@@ -60,6 +62,8 @@ Step-by-step guides. Each one builds on the one before, but they can also be rea
 | Crash-recovery copy of unsaved work | `~/.local/share/paddlecompare/recovery.json` (`recovered-….json` while it waits for *Restore* or *Discard*). A second copy of the app running at the same time uses `recovery-2.json`, and so on. |
 | Saved camera setups | `~/.local/share/paddlecompare/setups/` |
 | Where you were in each project (tab, clip, frame) | `~/.local/share/paddlecompare/positions.json` |
+| Video of the example project | `~/.local/share/paddlecompare/example/` |
+| What went wrong at the last crash, for *Report a problem* | `~/.local/share/paddlecompare/last-crash.txt` |
 | Proxy (preview) files | `~/.cache/paddlecompare/proxies/` |
 
 The folders above are those on Linux. On Windows, look in `%APPDATA%\paddlecompare`, and for the proxy files in `%LOCALAPPDATA%\paddlecompare-cache`. On a Mac, look in `~/Library/Application Support/paddlecompare`, and for the proxy files in `~/Library/Caches/paddlecompare`.
@@ -68,7 +72,7 @@ The folders above are those on Linux. On Windows, look in `%APPDATA%\paddlecompa
 
 Until December 2026 the app was called rust_video_comp. The first start under the new name renames its old folders, so settings, camera setups and unsaved work carry over.
 
-A project that sits beside its videos, or in a folder above them, can be moved or copied together with them, for example to a USB stick: it also remembers where the videos are relative to itself.
+A project that sits beside its videos, or in a folder above them, can be moved or copied together with them, for example to a USB stick: it also remembers where the videos are relative to itself. To send one to somebody, use **File ▾ → Share**, which puts it into [one file](reference/main-window.md#sharing-a-project).
 
 If you move only the videos, opening the project shows a banner with **Locate…**. Find one moved file and the others in the same new folder are found for you.
 

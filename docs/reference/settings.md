@@ -61,7 +61,7 @@ Starting values for new zoom paths (each clip's own values are set in the Clip E
 | 22 | **Preview quality** | Same as the toolbar's **Preview ▾** menu: 540p, 720p, 1080p or full resolution while you work. Exports always use full quality. |
 | 23 | **GPU decoding** | Same as **GPU decode** in the toolbar's **Preview ▾** menu. Files the card can't decode still use the processor. If the card can't decode video at all, a note says so when you first open a video, and everything keeps working on the processor. NVIDIA cards need the package `xorg-x11-drv-nvidia-cuda-libs` (part of the NVIDIA driver from RPM Fusion): install it, then turn this setting off and on again. |
 | 24 | **Draw the window with** | *Automatic* uses the graphics card when there is one, and the processor otherwise. Choose one yourself if the window draws slowly or wrongly. Takes effect the next time the app starts. |
-| 25 | **Build proxies after importing** | Make the small preview files in the background as soon as videos are imported, for smooth scrubbing. |
+| 25 | **Build proxies after importing** | Make the small preview files in the background as soon as videos are imported, for smooth scrubbing. The graphics card helps when it can, whether or not **GPU decoding** is on. |
 | 26 | **Space for proxy files** · **Clear** | The most disk space the small preview files may take (20 GB by default). Over the limit, the ones unused for longest are deleted. Those of the open project always stay. The line underneath shows what they take now. **Clear** deletes them all; your videos are not touched. |
 
 ### General
@@ -75,6 +75,16 @@ Starting values for new zoom paths (each clip's own values are set in the Clip E
 ### About
 
 The app's logo, name, version and author, and the toolkit its window is drawn with, at the bottom of the page.
+
+### Report a problem
+
+**Report a problem…** under *About*, or **Report…** on an error message, puts together a text to send: the version of the app, your system, processor, memory and graphics card, a few settings, the sizes of the videos, the last error messages and the last crash, if there was one in the past two weeks. Write above it what you did and what went wrong.
+
+![The Report a problem window](../images/report-problem.png)
+
+Names of paddlers, clips, videos and folders are left out before you see it. Read it all the same, and change or delete what you like. The app sends nothing by itself.
+
+**Copy text** copies it, for a message or an email. **Open GitHub page** opens the page for problems in your browser with the text filled in. You need a free GitHub account, and everyone can read what you post there.
 
 ### If the settings cannot be read
 

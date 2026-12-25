@@ -12,6 +12,7 @@ use ffmpeg_next as ff;
 pub const RATE: u32 = 48_000;
 
 /// Planar stereo samples; index 0 is `t0` seconds into the source.
+#[derive(Default)]
 pub struct Track {
     pub left: Vec<f32>,
     pub right: Vec<f32>,

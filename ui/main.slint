@@ -12,6 +12,8 @@ import { Dialog } from "widgets/dialog.slint";
 import { CopyDialog } from "editor/copy_dialog.slint";
 import { AppKeys } from "widgets/keys.slint";
 import { Toolbar } from "toolbar.slint";
+import { ProblemDialog } from "problem_dialog.slint";
+import { ShareDialog } from "share_dialog.slint";
 export { ViewerWindow } from "viewer_window.slint";
 
 export {
@@ -42,7 +44,7 @@ export component AppWindow inherits Window {
     // Hands the keyboard to the view on screen: after a dialog, a menu or a
     // change of workspace.
     function focus-view() { AppBridge.focus-request += 1; }
-    property <bool> dialog-open: AppBridge.opening != "" || AppBridge.confirm-text != "" || AppBridge.unsaved-prompt != "" || AppBridge.show-shortcuts || EditorBridge.copy-open;
+    property <bool> dialog-open: AppBridge.opening != "" || AppBridge.confirm-text != "" || AppBridge.unsaved-prompt != "" || AppBridge.show-shortcuts || EditorBridge.copy-open || AppBridge.share-open || AppBridge.problem-open;
     changed dialog-open => { if !dialog-open { root.focus-view(); } }
     changed current-tab => { AppBridge.tab-changed(root.current-tab); }
 
@@ -136,6 +138,10 @@ export component AppWindow inherits Window {
     if AppBridge.theatre && AppBridge.error != "": ErrorBar { y: 0; width: 100%; }
 
     if EditorBridge.copy-open: CopyDialog { }
+
+    if AppBridge.share-open: ShareDialog { }
+
+    if AppBridge.problem-open: ProblemDialog { }
 
     if AppBridge.opening != "": Dialog {
         cancelled => { AppBridge.cancel-open(); }

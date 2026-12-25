@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::app::clock::{PlayClock, advance};
+use crate::app::clock::{PlayClock, Strain, advance};
 use crate::app::sound_ui::Owner;
 
 impl Controller {
@@ -127,6 +127,7 @@ impl Controller {
         let interval = Duration::from_secs_f64(1.0 / fps.as_f64().max(1.0));
         let weak = Rc::downgrade(self);
         let mut clock = PlayClock::new(Instant::now(), interval);
+        let mut strain = Strain::default();
         self.editor_timer
             .start(TimerMode::Repeated, interval, move || {
                 let Some(c) = weak.upgrade() else { return };
@@ -135,6 +136,14 @@ impl Controller {
                 c.editor_timer.set_interval(clock.wait(now));
                 if due == 0 {
                     return;
+                }
+                if strain.tick(now, due, c.engine.is_behind()) {
+                    let video = {
+                        let st = c.state.borrow();
+                        let source = st.editor.active.and_then(|id| st.project.source(id));
+                        source.map(|s| s.file_path.clone())
+                    };
+                    c.ease_playback(video.as_slice());
                 }
                 let (frame, last, step) = {
                     let st = c.state.borrow();

@@ -3521,6 +3521,7 @@ dependencies = [
  "velopack",
  "windows",
  "winresource",
+ "zip",
 ]
 
 [[package]]

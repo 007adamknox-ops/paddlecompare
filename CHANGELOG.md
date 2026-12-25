@@ -2,6 +2,39 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.1.2 (not released yet)
+
+Send a whole project to somebody else, see what your best run could have been,
+and smoother playback on computers with little to spare.
+
+### New
+
+- **Share a project as one file.** *File → Share* puts the project and its
+  videos into one `.paddlecompare` file: only the runs, cut out and made smaller,
+  or the whole original videos. Whoever gets it opens it with a double-click.
+- **Perfect run.** The leaderboard adds up the best time on every part of the
+  course from all of a paddler's runs, and shows where there is time to gain.
+- **An example project** to try things out on: three drawn runs, already cut,
+  tracked and timed. *File → Open the example project*.
+- **Report a problem.** *Settings → About* and every error message put together a
+  text about the app and your computer that you can read, change and send. Names
+  of people, videos and folders are left out, and nothing is sent by itself.
+
+### Fixed on Windows
+
+- Signing out or shutting down with unsaved work now stops and asks.
+- An export over a file that is open in a player is no longer lost: it is saved
+  beside it under a free name, and the app says so.
+
+### Smoother playback
+
+- When playback cannot keep up at the 1080p preview, the app goes over to the
+  small copies of the videos (720p) by itself and says so. They were made all
+  along, but only used if you chose 720p or 540p. *Preview ▾* goes back to the
+  larger picture and has a switch for it.
+- The small copies are made with the help of the graphics card where it can
+  decode the video.
+
 ## 0.1.1 (24 December 2026)
 
 Better tracking and speed, measured on real runs; what a second review of the app

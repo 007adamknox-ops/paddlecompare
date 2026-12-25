@@ -23,10 +23,11 @@ pub(super) enum Job {
     Sound,
     River,
     Update,
+    Share,
 }
 
 impl Job {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Import,
         Self::Export,
         Self::Report,
@@ -38,6 +39,7 @@ impl Job {
         Self::Sound,
         Self::River,
         Self::Update,
+        Self::Share,
     ];
 
     fn can_cancel(self) -> bool {
@@ -117,6 +119,7 @@ impl Controller {
             Job::Sound => self.cancel_sound_sync(),
             Job::River => self.cancel_solid_boats(),
             Job::Update => self.cancel_update_download(),
+            Job::Share => self.cancel_share(),
             Job::Import | Job::Report => {}
         }
     }
@@ -124,7 +127,17 @@ impl Controller {
     /// Something went wrong: stays on screen until dismissed.
     pub(super) fn set_error(&self, message: impl Into<SharedString>) {
         let message = message.into();
+        self.remember_error(&message);
         self.with_ui(|ui| ui.global::<AppBridge>().set_error(message));
+    }
+
+    /// Says where a finished file is, and why if it is not where it was meant
+    /// to be.
+    pub(super) fn written(&self, what: &str, file: &crate::export::target::Written) {
+        self.set_status(format!("{what} {}", file.path.display()));
+        if let Some(note) = file.note() {
+            self.set_error(note);
+        }
     }
 
     /// [`set_error`](Self::set_error) for a project that could not be saved or

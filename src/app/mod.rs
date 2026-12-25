@@ -31,6 +31,7 @@ mod handles;
 mod history;
 mod jobs;
 mod leaderboard;
+pub mod problem;
 mod project_io;
 mod proxies_ui;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod report;
 pub mod session;
 pub mod settings;
 mod setups;
+mod share_ui;
 mod solid_ui;
 mod sound_ui;
 mod soundsync_ui;
@@ -59,6 +61,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::Result;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel};
 
+use self::convert::project_name;
 use crate::engine::{RenderEngine, RenderEvent, RenderTarget};
 use crate::export::ExportHandle;
 use crate::metrics::{MetricsEngine, QualitySample};
@@ -90,11 +93,21 @@ pub fn with_controller(f: impl FnOnce(&Rc<Controller>)) {
 /// Preview sizes offered on the toolbar (`None` = full resolution).
 pub const PROXY_WIDTHS: [Option<u32>; 4] = [Some(960), Some(1280), Some(1920), None];
 
+/// Where 720p (which reads the saved proxy files) and 1080p are in the list.
+const SMALL: i32 = 1;
+const LARGE: i32 = 2;
+
 /// Index of the preview size a new installation starts with: 1080p, or 720p
 /// (which can use the saved proxy files) on a computer with little to spare.
 pub fn default_proxy() -> i32 {
     static INDEX: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
-    *INDEX.get_or_init(|| if crate::sys::is_modest() { 1 } else { 2 })
+    *INDEX.get_or_init(|| {
+        if crate::sys::is_modest() {
+            SMALL
+        } else {
+            LARGE
+        }
+    })
 }
 
 pub fn proxy_options(index: i32) -> DecodeOptions {
@@ -242,6 +255,13 @@ pub struct Controller {
     /// Batch export: jobs still to run after the current one, and how many
     /// the batch had in total.
     export_queue: RefCell<(Vec<crate::export::ExportJob>, usize)>,
+    /// The last error messages, for a report.
+    recent_errors: RefCell<std::collections::VecDeque<String>>,
+    share_job: RefCell<Option<share_ui::ShareJob>>,
+    /// Stops the shared project being unpacked.
+    unpacking: RefCell<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Exports of the running batch that got another name than asked for.
+    renamed_exports: RefCell<Vec<String>>,
     /// Where this copy of the app keeps its unsaved work.
     recovery: RefCell<Option<session::RecoverySlot>>,
     /// What to do after the "Save changes?" question is answered.
@@ -263,6 +283,10 @@ pub struct Controller {
     /// Running auto-split, with its [`run`](Self::next_run).
     splitter: RefCell<Option<(u64, crate::autosplit::SplitHandle)>>,
     proxy_job: RefCell<Option<proxies_ui::ProxyJob>>,
+    /// Playback fell behind and uses the small copies for now.
+    eased: Cell<bool>,
+    /// The user went back to the bigger preview after that: it stays.
+    keep_preview: Cell<bool>,
     state: RefCell<AppState>,
     layers: Rc<VecModel<LayerItem>>,
     hud: Rc<VecModel<HudLine>>,
@@ -310,6 +334,10 @@ impl Controller {
             metrics,
             export: RefCell::new(None),
             export_queue: RefCell::default(),
+            recent_errors: RefCell::default(),
+            share_job: RefCell::default(),
+            unpacking: RefCell::default(),
+            renamed_exports: RefCell::default(),
             recovery: RefCell::new(None),
             pending: RefCell::new(None),
             let_go: RefCell::new(None),
@@ -323,6 +351,8 @@ impl Controller {
             thumbs: RefCell::new(thumbs::Thumbs::spawn()),
             splitter: RefCell::new(None),
             proxy_job: RefCell::new(None),
+            eased: Cell::new(false),
+            keep_preview: Cell::new(false),
             state: RefCell::new(AppState {
                 project: Project::new(),
                 path: None,
@@ -370,6 +400,8 @@ impl Controller {
         editor::bind(&this, ui);
         compare::bind(&this, ui);
         export_ui::bind(&this, ui);
+        share_ui::bind(&this, ui);
+        problem::bind(&this, ui);
         view::bind(&this, ui);
         tracking_ui::bind(&this, ui);
         history::bind(&this, ui);
@@ -383,6 +415,8 @@ impl Controller {
         sound_ui::bind(&this, ui);
         soundsync_ui::bind(&this, ui);
         unsaved::bind(&this, ui);
+        #[cfg(windows)]
+        unsaved::watch_sign_out(&this);
         telemetry_ui::bind(&this, ui);
         updates_ui::bind(&this, ui);
         this.refresh_all();
@@ -419,7 +453,11 @@ impl Controller {
     /// Says once that the graphics card cannot decode video, after any notice
     /// about the project itself.
     fn note_gpu(&self) {
-        if self.gpu_note_shown.get() || !crate::video::hardware_failed() {
+        // Building proxies tries the card too, but says nothing if it fails.
+        if self.gpu_note_shown.get()
+            || !crate::video::hardware_decoding()
+            || !crate::video::hardware_failed()
+        {
             return;
         }
         self.with_ui(|ui| {
@@ -439,10 +477,7 @@ impl Controller {
 
     fn refresh_title(&self) {
         let state = self.state.borrow();
-        let name = state.path.as_ref().and_then(|p| p.file_stem()).map_or_else(
-            || "Untitled".to_owned(),
-            |s| s.to_string_lossy().into_owned(),
-        );
+        let name = project_name(state.path.as_deref()).unwrap_or_else(|| "Untitled".to_owned());
         let title = if state.dirty {
             format!("{name} •")
         } else {

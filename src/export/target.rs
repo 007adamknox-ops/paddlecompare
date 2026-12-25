@@ -19,8 +19,13 @@ impl PartFile {
     /// is one of `protected`.
     pub fn new(dest: &Path, extension: &str, protected: &[PathBuf]) -> Result<Self> {
         refuse_sources(dest, protected)?;
-        // Through a link, the file it points to is the one replaced.
-        let dest = dest.canonicalize().unwrap_or_else(|_| dest.to_path_buf());
+        // Through a link, the file it points to is the one replaced. Any other
+        // path stays as it was chosen: the user is told it, and Windows would
+        // resolve it to `\\?\C:\…`.
+        let dest = match dest.canonicalize() {
+            Ok(file) if dest.is_symlink() => file,
+            _ => dest.to_path_buf(),
+        };
         let Some(name) = dest.file_name() else {
             bail!("{} is not a file name", dest.display())
         };
@@ -39,11 +44,72 @@ impl PartFile {
         &self.part
     }
 
-    /// The file is complete: gives it its real name.
-    pub fn commit(self) -> Result<()> {
-        std::fs::rename(&self.part, &self.dest)
-            .with_context(|| format!("creating {}", self.dest.display()))
+    /// The file is complete: gives it its real name. Windows refuses that
+    /// while another program has the old file open; the new one then gets a
+    /// name of its own beside it, so that nothing is lost.
+    pub fn commit(self) -> Result<Written> {
+        let Err(e) = rename_patiently(&self.part, &self.dest) else {
+            return Ok(Written {
+                path: self.dest.clone(),
+                asked: None,
+            });
+        };
+        let other = free_name(&self.dest);
+        if std::fs::rename(&self.part, &other).is_ok() {
+            return Ok(Written {
+                path: other,
+                asked: Some(self.dest.clone()),
+            });
+        }
+        Err(e).with_context(|| format!("creating {}", self.dest.display()))
     }
+}
+
+/// Where a finished file is.
+#[derive(Debug)]
+pub struct Written {
+    pub path: PathBuf,
+    /// The file asked for, where it could not be replaced.
+    pub asked: Option<PathBuf>,
+}
+
+impl Written {
+    /// What to tell the user if the file has another name than asked for.
+    pub fn note(&self) -> Option<String> {
+        let name = |p: &Path| p.file_name().unwrap_or_default().display().to_string();
+        let asked = name(self.asked.as_deref()?);
+        Some(format!(
+            "\"{asked}\" could not be replaced; another program probably has it open. The new file is beside it: \"{}\"",
+            name(&self.path)
+        ))
+    }
+}
+
+/// Virus scanners on Windows look into a new file for a moment, and it cannot
+/// be renamed meanwhile.
+fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    let tries = if cfg!(windows) { 8 } else { 1 };
+    let mut result = std::fs::rename(from, to);
+    for _ in 1..tries {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        result = std::fs::rename(from, to);
+    }
+    result
+}
+
+/// `run (2).mp4` beside `run.mp4`, or the next number not taken.
+pub fn free_name(taken: &Path) -> PathBuf {
+    let stem = taken.file_stem().unwrap_or_default().to_string_lossy();
+    let end = taken
+        .extension()
+        .map_or_else(String::new, |e| format!(".{}", e.to_string_lossy()));
+    (2u32..)
+        .map(|n| taken.with_file_name(format!("{stem} ({n}){end}")))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| taken.to_path_buf())
 }
 
 impl Drop for PartFile {
@@ -54,7 +120,7 @@ impl Drop for PartFile {
 }
 
 /// Writes a small file in one go, the same careful way.
-pub fn write_file(dest: &Path, protected: &[PathBuf], bytes: impl AsRef<[u8]>) -> Result<()> {
+pub fn write_file(dest: &Path, protected: &[PathBuf], bytes: impl AsRef<[u8]>) -> Result<Written> {
     let part = PartFile::new(dest, "tmp", protected)?;
     std::fs::write(part.path(), bytes).with_context(|| format!("writing {}", dest.display()))?;
     part.commit()
@@ -93,6 +159,43 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_replaced_gets_a_neighbour() {
+        let dir = std::env::temp_dir().join(format!("rvc-in-use-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let dest = dir.join("day.1.mp4");
+        // Windows: open in a player. Elsewhere nothing but a folder is in the way.
+        #[cfg(windows)]
+        let _player = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1;
+            fs::write(&dest, "old").expect("write");
+            fs::File::options()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&dest)
+                .expect("open")
+        };
+        #[cfg(not(windows))]
+        fs::create_dir(&dest).expect("dir");
+        for (n, text) in [(2, "new"), (3, "newer")] {
+            let done = write_file(&dest, &[], text).expect("kept");
+            assert_eq!(done.path, dir.join(format!("day.1 ({n}).mp4")));
+            assert_eq!(fs::read_to_string(&done.path).expect("read"), text);
+            let note = done.note().expect("said");
+            assert!(note.contains("day.1.mp4") && note.contains(&format!("day.1 ({n}).mp4")));
+        }
+        assert_eq!(fs::read_dir(&dir).expect("dir").count(), 3, "no part left");
+        let done = write_file(&dir.join("other.csv"), &[], "x").expect("written");
+        assert!(done.note().is_none());
+        // Nowhere to put it at all: that is an error as before.
+        assert!(write_file(&dir.join("gone/x.csv"), &[], "x").is_err());
+        #[cfg(windows)]
+        drop(_player);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_old_file_stays_until_the_new_one_is_complete() {

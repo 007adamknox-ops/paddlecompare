@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use slint::ComponentHandle;
 
-use super::convert::counted;
+use super::convert::{counted, size_text};
 use super::jobs::Job;
 use super::{Controller, with_controller};
 use crate::video::proxy_cache;
@@ -41,6 +41,14 @@ impl Drop for ProxyJob {
 pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, ui.global::<AppBridge>(), on_build_proxies, |c| c
         .toggle_proxy_build());
+    on!(ctrl, ui.global::<AppBridge>(), on_set_ease_playback, |c| {
+        c.with_ui(super::settings::save);
+        c.keep_preview.set(false);
+        if c.eased.get() {
+            c.set_eased(false);
+            c.use_current_proxies();
+        }
+    });
     let s = ui.global::<crate::SettingsBridge>();
     on!(ctrl, s, on_proxy_limit_changed, |c| {
         c.with_ui(super::settings::save);
@@ -118,6 +126,7 @@ impl Controller {
             self.proxies_ended();
         }
         let freed = proxy_cache::clear();
+        self.set_eased(false);
         self.use_current_proxies();
         self.show_proxy_usage(proxy_cache::usage());
         self.set_status(format!("Proxy files cleared: {} freed", size_text(freed)));
@@ -125,11 +134,58 @@ impl Controller {
 
     /// Reopens the videos on the proxies there are now.
     fn use_current_proxies(&self) {
-        let index = self.ui.upgrade().map_or_else(super::default_proxy, |ui| {
+        self.engine
+            .set_options(super::proxy_options(self.preview_index()));
+        self.rerender();
+    }
+
+    /// The preview size in use: the chosen one, or the small copies while
+    /// playback needs them.
+    pub(super) fn preview_index(&self) -> i32 {
+        let chosen = self.ui.upgrade().map_or_else(super::default_proxy, |ui| {
             ui.global::<AppBridge>().get_proxy_index()
         });
-        self.engine.set_options(super::proxy_options(index));
-        self.rerender();
+        if self.eased.get() {
+            chosen.min(super::SMALL)
+        } else {
+            chosen
+        }
+    }
+
+    /// Playback of these videos fell behind: from now on it uses their small
+    /// copies, if there are any. Someone who asked for full resolution, or
+    /// who went back to the bigger picture before, keeps it.
+    pub(super) fn ease_playback(&self, shown: &[PathBuf]) {
+        let wanted = self.ui.upgrade().is_some_and(|ui| {
+            let app = ui.global::<AppBridge>();
+            app.get_ease_playback() && app.get_proxy_index() == super::LARGE
+        });
+        if !wanted
+            || self.eased.get()
+            || self.keep_preview.get()
+            || shown.iter().all(|v| proxy_cache::lookup(v).is_none())
+        {
+            return;
+        }
+        self.set_eased(true);
+        self.engine
+            .set_options(super::proxy_options(self.preview_index()));
+        self.set_status(
+            "Playback could not keep up, so it uses the small copies (720p) now. Preview ▾ goes back",
+        );
+    }
+
+    /// The user picked a preview size: that is what they get.
+    pub(super) fn preview_chosen(&self) {
+        if self.eased.get() {
+            self.keep_preview.set(true);
+        }
+        self.set_eased(false);
+    }
+
+    fn set_eased(&self, on: bool) {
+        self.eased.set(on);
+        self.with_ui(|ui| ui.global::<AppBridge>().set_eased(on));
     }
 
     fn start_proxy_build(&self, quiet: bool) {
@@ -236,15 +292,5 @@ impl Controller {
                 }
             }
         }
-    }
-}
-
-/// A file size as people write it.
-fn size_text(bytes: u64) -> String {
-    let b = bytes as f64;
-    if b >= 1e9 {
-        format!("{:.1} GB", b / 1e9)
-    } else {
-        format!("{:.0} MB", (b / 1e6).max(1.0))
     }
 }

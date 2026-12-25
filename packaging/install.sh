@@ -25,7 +25,7 @@ else
     mkdir -p "$share/applications"
     # Only projects, not videos: an entry in the home folder comes before the
     # system's, and would take videos over from the usual player.
-    sed -e "s|^Exec=paddlecompare|Exec=\"$bin\"|" -e 's|^MimeType=.*|MimeType=application/x-paddlecompare-project;|' \
+    sed -e "s|^Exec=paddlecompare|Exec=\"$bin\"|" -e 's|^MimeType=.*|MimeType=application/x-paddlecompare-project;application/x-paddlecompare-shared;|' \
         "$here/paddlecompare.desktop" >"$entry"
 fi
 # Tell the desktop, where these tools exist.

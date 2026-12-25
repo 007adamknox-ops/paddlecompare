@@ -173,8 +173,29 @@ export global AppBridge {
     callback discard-recovery();
 
     in property <string> project-name: "Untitled";
-    in property <string> status;
+    in-out property <string> status;
     in-out property <int> proxy-index: 2;
+    // "Report a problem": the dialog, its text and the web page for it.
+    callback report-problem();
+    pure callback problem-address(string) -> string;
+    in-out property <bool> problem-open;
+    in-out property <string> problem-text;
+    // The project that comes with the app, to try things out on.
+    callback open-example();
+    // "Share project": the dialog and what is ticked in it.
+    callback share-project();
+    callback share-start();
+    in-out property <bool> share-open;
+    in property <string> share-text;
+    in property <string> share-compared-label;
+    in-out property <bool> share-only-compared;
+    in property <string> share-whole-label;
+    in-out property <bool> share-whole;
+    in property <bool> share-can-cut: true;
+    // Playback fell behind and uses the small copies for now.
+    in property <bool> eased;
+    in-out property <bool> ease-playback: true;
+    callback set-ease-playback();
     in property <[string]> proxy-options: ["Proxy 540p", "Proxy 720p", "Proxy 1080p", "Full resolution"];
     callback open-project();
     callback save-project();
@@ -655,4 +676,8 @@ export global LeaderboardBridge {
     in property <[string]> gap-gates;
     in property <string> gap-max-label;
     in property <string> gap-note;
+    // What is under the table: the chart (0) or the perfect runs (1).
+    in-out property <int> page;
+    // One row per paddler with two or more timed runs on a course.
+    in property <[[StandardListViewItem]]> perfect-rows;
 }

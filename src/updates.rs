@@ -266,6 +266,25 @@ pub fn page() -> String {
     format!("{REPO}/releases/latest")
 }
 
+/// How this copy came to the computer, in words.
+pub fn how_installed() -> &'static str {
+    let app = std::env::current_exe().unwrap_or_default();
+    let beside = |file: &str| app.parent().is_some_and(|f| f.join(file).exists());
+    if cfg!(target_os = "linux") {
+        if std::env::var_os("APPIMAGE").is_some() && beside("sq.version") {
+            "AppImage"
+        } else if app.starts_with("/usr/bin") {
+            "from the package"
+        } else {
+            "from the archive or built here"
+        }
+    } else if beside("sq.version") || beside("../Resources/sq.version") {
+        "from the installer"
+    } else {
+        "built here"
+    }
+}
+
 /// To be called first thing: does what the installer starts the app for, then
 /// installs an update that was fetched earlier. Either may end the process.
 /// `others_running` tells whether another copy of the app is open.
@@ -284,8 +303,14 @@ pub fn at_start(others_running: impl FnOnce() -> bool) {
         .on_restarted(|_| just_installed = true);
     #[cfg(windows)]
     {
-        // Gigabytes nobody would find. Settings and recovered work stay.
-        app = app.on_before_uninstall_fast_callback(|_| crate::video::proxy_cache::remove_all());
+        app = app
+            .on_after_install_fast_callback(|_| crate::sys::claim_shared_projects())
+            .on_after_update_fast_callback(|_| crate::sys::claim_shared_projects())
+            .on_before_uninstall_fast_callback(|_| {
+                crate::sys::release_shared_projects();
+                // Gigabytes nobody would find. Settings and recovered work stay.
+                crate::video::proxy_cache::remove_all();
+            });
     }
     if let Some(place) = place.clone() {
         app = app.set_locator(place);

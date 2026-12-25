@@ -67,6 +67,8 @@ png = "0.18"
 velopack = { version = "1", features = ["public-utils"] }
 ureq = "3"
 semver = "1"
+# Shared projects are zip files. The same version as velopack uses.
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
@@ -89,8 +91,12 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_System_Shutdown",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

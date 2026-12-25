@@ -72,6 +72,8 @@ pub struct Settings {
     /// How the window is drawn: 0 automatic, 1 graphics card, 2 processor.
     /// Used from the next start.
     pub renderer: i32,
+    /// Use the proxy files when playback cannot keep up.
+    pub ease_playback: bool,
     /// Build proxy files in the background after importing videos.
     pub auto_proxies: bool,
     /// Most space proxy files may take, in GB; 0 = no limit.
@@ -110,6 +112,7 @@ impl Default for Settings {
             line_scale: 1.0,
             light_theme: false,
             renderer: 0,
+            ease_playback: true,
             auto_proxies: true,
             proxy_limit_gb: 20,
             play_sound: true,
@@ -253,6 +256,7 @@ pub fn read(ui: &AppWindow) -> Settings {
         line_scale: s.get_line_scale(),
         light_theme: s.get_light_theme(),
         renderer: s.get_renderer(),
+        ease_playback: a.get_ease_playback(),
         auto_proxies: s.get_auto_proxies(),
         proxy_limit_gb: s.get_proxy_limit_gb(),
         play_sound: a.get_sound_on(),
@@ -291,6 +295,7 @@ fn push(ui: &AppWindow, v: &Settings) {
     s.set_line_scale(v.line_scale);
     s.set_light_theme(v.light_theme);
     s.set_renderer(v.renderer);
+    a.set_ease_playback(v.ease_playback);
     s.set_auto_proxies(v.auto_proxies);
     s.set_proxy_limit_gb(v.proxy_limit_gb);
     a.set_sound_on(v.play_sound);

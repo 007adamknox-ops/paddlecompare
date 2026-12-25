@@ -48,6 +48,18 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>Shared PaddleCompare project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>io.github.007adamknox-ops.paddlecompare.shared</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>Video</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
@@ -57,6 +69,26 @@
 			<array>
 				<string>public.movie</string>
 			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.007adamknox-ops.paddlecompare.shared</string>
+			<key>UTTypeDescription</key>
+			<string>Shared PaddleCompare project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>paddlecompare</string>
+				</array>
+			</dict>
 		</dict>
 	</array>
 	<!-- Shown when macOS asks whether the app may look into these folders. -->

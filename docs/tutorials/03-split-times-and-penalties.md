@@ -73,6 +73,7 @@ Open **Leaderboard / Summary**.
 
 - Each timed run shows its splits, run time, total with penalties and gap to the fastest. The table starts sorted by **Total**; click any header to sort by it.
 - The chart at the bottom shows the **time lost at each gate**: a line that climbs steeply between two gates is where that paddler lost time.
+- **Perfect run**, beside it, adds up a paddler's best time on every part of the course from all of their runs, and shows where there is time to gain. See [Perfect run](../reference/leaderboard.md#perfect-run).
 - Use the filters to show one group, discipline or class, or search for a name.
 - **Ctrl+click** a row to open that clip in the Clip Editor.
 - **Export CSV…** saves the table for a spreadsheet, with one column per split gate.

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use super::target::Written;
+
 pub const A4: (f32, f32) = (595.0, 842.0);
 
 pub struct Image {
@@ -158,7 +160,7 @@ impl Page {
 
 /// Saves several pages as one PDF.
 /// `sources` are the project's videos, which are never written over.
-pub fn save_document(pages: &[Page], path: &Path, sources: &[PathBuf]) -> Result<()> {
+pub fn save_document(pages: &[Page], path: &Path, sources: &[PathBuf]) -> Result<Written> {
     super::target::write_file(path, sources, document_bytes(pages))
 }
 

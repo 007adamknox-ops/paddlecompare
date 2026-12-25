@@ -37,6 +37,18 @@ grep -q try.vcproj.json "$data/recent.json" || fail "the project was not opened"
 screencapture -x "$picture" || true
 echo "The app runs and opened the project"
 
+# A double-click on a shared project unpacks and opens it.
+shared="$HOME/Applications/shared-try"
+cp "$project" "$HOME/Applications/project.json"
+(cd "$HOME/Applications" && zip -q "$shared.paddlecompare" project.json)
+open "$shared.paddlecompare"
+sleep 5
+[ -f "$shared/shared-try.vcproj.json" ] || fail "a shared project does not open with it"
+[ "$(running)" = 1 ] || fail "a shared project opened another copy"
+echo "Shared projects open with it"
+open -a "$app" "$project"
+sleep 3
+
 # Quit with Command+Q, or as from the Dock. The app notes where the user was.
 ask() { perl -e 'alarm shift; exec @ARGV' 20 osascript -e "$1"; }
 rm -f "$data/positions.json"

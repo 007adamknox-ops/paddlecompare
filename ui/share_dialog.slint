@@ -1,0 +1,55 @@
+// "Share project": what goes into the one file.
+
+import { Button, CheckBox } from "std-widgets.slint";
+import { AppBridge } from "bridge.slint";
+import { Theme } from "theme.slint";
+import { Modal } from "widgets/dialog.slint";
+
+component Hint inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: 28px;
+    Text { text: root.text; color: Theme.dim2; font-size: 11px; wrap: word-wrap; }
+}
+
+export component ShareDialog inherits Modal {
+    accepted => { AppBridge.share-start(); }
+    cancelled => { AppBridge.share-open = false; }
+
+    Rectangle {
+        width: 520px;
+        height: box.preferred-height;
+        background: Theme.bg1;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        box := VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text { text: "Share project"; color: Theme.text-strong; font-size: 16px; font-weight: 700; }
+            Text { text: AppBridge.share-text; color: Theme.soft; wrap: word-wrap; }
+            if AppBridge.share-compared-label != "": CheckBox {
+                text: AppBridge.share-compared-label;
+                checked <=> AppBridge.share-only-compared;
+            }
+            VerticalLayout {
+                spacing: 2px;
+                CheckBox {
+                    text: AppBridge.share-whole-label;
+                    enabled: AppBridge.share-can-cut;
+                    checked <=> AppBridge.share-whole;
+                }
+                Hint {
+                    text: AppBridge.share-whole
+                        ? "Everything you filmed goes along, also what is not in a run."
+                        : "Only the runs go along, up to 1920 pixels wide with their sound: small enough to send. Choose the originals to compare video quality, or to keep the speed from a GoPro's GPS.";
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Cancel"; clicked => { AppBridge.share-open = false; } }
+                Button { text: "Choose where…"; primary: true; clicked => { AppBridge.share-start(); } }
+            }
+        }
+    }
+}

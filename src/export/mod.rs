@@ -24,7 +24,7 @@ use crate::model::FrameRate;
 use crate::overlay::Scene;
 use crate::render::{CompositeSpec, Renderer};
 use crate::video::DecodeOptions;
-use target::PartFile;
+use target::{PartFile, Written};
 
 #[derive(Debug, Clone)]
 pub enum ExportKind {
@@ -71,7 +71,7 @@ pub struct ExportJob {
 
 pub enum ExportEvent {
     Progress(f32),
-    Done(PathBuf),
+    Done(Written),
     Failed(String),
     Cancelled,
 }
@@ -107,8 +107,8 @@ pub fn spawn(job: ExportJob, sink: impl Fn(ExportEvent) + Send + 'static) -> Res
         .name("export".into())
         .spawn(move || {
             let event = match run(&job, &flag, &sink) {
-                Ok(true) => ExportEvent::Done(job.kind.path().to_path_buf()),
-                Ok(false) => ExportEvent::Cancelled,
+                Ok(Some(written)) => ExportEvent::Done(written),
+                Ok(None) => ExportEvent::Cancelled,
                 Err(e) => ExportEvent::Failed(format!("{e:#}")),
             };
             sink(event);
@@ -132,9 +132,13 @@ fn render(renderer: &mut Renderer, frame: &ExportFrame) -> Result<(u32, u32, Vec
     Ok((out.width, out.height, out.pixels))
 }
 
-/// Writes the job's file; `false` if cancelled. Only a complete file takes the
+/// Writes the job's file; `None` if cancelled. Only a complete file takes the
 /// name asked for, so cancelling or failing leaves what was there before.
-fn run(job: &ExportJob, cancel: &AtomicBool, sink: &impl Fn(ExportEvent)) -> Result<bool> {
+fn run(
+    job: &ExportJob,
+    cancel: &AtomicBool,
+    sink: &impl Fn(ExportEvent),
+) -> Result<Option<Written>> {
     let part = |extension| PartFile::new(job.kind.path(), extension, &job.sources);
     let mut renderer = Renderer::new(DecodeOptions::export_with_history(job.ghost_reach));
     let (out, done) = match &job.kind {
@@ -167,10 +171,7 @@ fn run(job: &ExportJob, cancel: &AtomicBool, sink: &impl Fn(ExportEvent)) -> Res
             (out, done)
         }
     };
-    if done {
-        out.commit()?;
-    }
-    Ok(done)
+    done.then(|| out.commit()).transpose()
 }
 
 /// Long side of phone exports (720p) and GIFs.

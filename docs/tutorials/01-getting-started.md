@@ -8,13 +8,15 @@
 
 ![The Clip Editor](../images/clip-editor.jpg)
 
+> **Just looking?** Choose **File ▾ → Open the example project**. It has three drawn runs that are already cut, tracked and timed, so you can try every tab before you import anything of your own.
+
 ## 1. Import the videos
 
 1. Open the **Clip Editor** tab.
 2. Click **Import videos…** (top left) and choose your files. You can also drag them from the file manager onto the window.
 3. Each video appears in **Source Videos** with a thumbnail, its size, frame rate and length.
 
-> **Tip: smooth scrubbing.** Large 4K or high-bitrate files can be slow to step through. Choose a smaller size in the toolbar's **Preview ▾** menu (for example *Proxy 720p*), or pick **Build proxies** there once to make small preview copies of every video. Exports still use the full-quality originals.
+> **Tip: smooth scrubbing.** Large 4K or high-bitrate files can be slow to step through. Choose a smaller size in the toolbar's **Preview ▾** menu (for example *Proxy 720p*), or pick **Build proxies** there once to make small preview copies of every video. If playback can't keep up, the app goes over to those copies by itself. Exports still use the full-quality originals.
 
 ## 2. Find the run
 
@@ -58,6 +60,8 @@ To change a clip later, click it in **Extracted Clips**. The panel title becomes
 Press `Ctrl+S` or click **Save** on the toolbar and choose a name, for example `training-2026-12-16.json`. The project stores the paths to your videos and every mark, not copies of the video, so it stays small.
 
 Next time, use **File ▾ → Open recent** to reopen it. The app reopens at the tab, clip and frame you were on.
+
+> **For somebody else?** **File ▾ → Share** puts the project and its videos into one file to send. See [Sharing a project](../reference/main-window.md#sharing-a-project).
 
 > If the app ever closes without saving, the next start shows an amber banner with **Restore** to bring the unsaved work back.
 

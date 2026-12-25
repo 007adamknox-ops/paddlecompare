@@ -29,6 +29,7 @@
   <provides>
     <binary>paddlecompare</binary>
     <mediatype>application/x-paddlecompare-project</mediatype>
+    <mediatype>application/x-paddlecompare-shared</mediatype>
   </provides>
   <content_rating type="oars-1.1"/>
 </component>

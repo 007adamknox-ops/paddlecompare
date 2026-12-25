@@ -86,6 +86,38 @@ fn available_memory() -> Option<usize> {
     (r == libc::KERN_SUCCESS).then_some(count * page)
 }
 
+/// The system, for a report: "macOS 15.2".
+pub fn name() -> String {
+    let version = Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    format!("macOS {version}")
+}
+
+/// The chip, which holds the graphics on newer Macs, for a report.
+pub fn graphics() -> Vec<String> {
+    let mut text = [0_u8; 128];
+    let mut size = text.len();
+    // SAFETY: a valid name, and room for as many bytes as it is told.
+    let r = unsafe {
+        libc::sysctlbyname(
+            c"machdep.cpu.brand_string".as_ptr(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let name = String::from_utf8_lossy(&text[..size.min(text.len())]);
+    let name = name.trim_end_matches('\0').trim();
+    (r == 0 && !name.is_empty())
+        .then(|| name.to_owned())
+        .into_iter()
+        .collect()
+}
+
 /// Every Mac has one.
 pub fn has_gpu() -> bool {
     true

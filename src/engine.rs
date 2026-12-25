@@ -69,6 +69,18 @@ impl Pending {
     }
 }
 
+/// Milliseconds a test lets every picture wider than a small copy take.
+#[cfg(test)]
+pub static LARGE_PICTURE_TAKES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+fn act_slow(width: u32) {
+    if width > crate::video::proxy_cache::PROXY_WIDTH {
+        let ms = LARGE_PICTURE_TAKES.load(std::sync::atomic::Ordering::Relaxed);
+        thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
 pub struct RenderEngine {
     pending: Arc<Mutex<Pending>>,
     wake: Sender<()>,
@@ -102,6 +114,13 @@ impl RenderEngine {
 
     pub fn request_compare(&self, spec: CompositeSpec) {
         self.update(|p| p.compare = Some(spec));
+    }
+
+    /// Whether the picture asked for last has not even been started: drawing
+    /// cannot keep up with playback.
+    pub fn is_behind(&self) -> bool {
+        let p = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        p.editor.is_some() || p.compare.is_some()
     }
 
     pub fn set_options(&self, options: DecodeOptions) {
@@ -193,7 +212,10 @@ impl<S: Fn(RenderEvent)> Worker<S> {
         self.prefetch_keys.retain(|k| k.lane != Lane::Editor);
         self.prefetch_keys.insert(0, key);
 
-        let event = match self.renderer.editor_frame(job.source, &job.path, job.frame) {
+        let made = self.renderer.editor_frame(job.source, &job.path, job.frame);
+        #[cfg(test)]
+        act_slow(made.as_ref().map_or(0, |f| f.width));
+        let event = match made {
             Ok(frame) => RenderEvent::Frame {
                 target: RenderTarget::Editor,
                 buffer: SharedPixelBuffer::clone_from_slice(
@@ -239,6 +261,8 @@ impl<S: Fn(RenderEvent)> Worker<S> {
             (self.sink)(RenderEvent::Cleared(RenderTarget::Compare));
             return;
         };
+        #[cfg(test)]
+        act_slow(out.pixels.width());
         // After an error, asking again should try again.
         self.shown = out.errors.is_empty().then_some(spec);
         for message in out.errors {
