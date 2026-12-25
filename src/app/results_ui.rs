@@ -109,10 +109,10 @@ pub(super) fn official_text(r: &OfficialResult, measured: Option<f64>) -> String
 /// What to look at in a time that was only proposed.
 fn check_text(doubt: Doubt) -> &'static str {
     match doubt {
-        Doubt::Name => "Check the name: in the list it is not quite the same",
-        Doubt::Class => "Check the class: the list does not make it clear",
+        Doubt::Name => "Check the name: it is not quite the same",
+        Doubt::Class => "Check the class: the list is not clear",
         Doubt::Run => "Check which run this is",
-        Doubt::Penalties => "Check the penalties: the list has none for this run",
+        Doubt::Penalties => "Check the penalties: the list has none",
     }
 }
 
@@ -184,7 +184,7 @@ impl Clip {
             },
             source: source.into(),
             check: if self.not_theirs {
-                format!("Check: this list has no such time for {}", self.paddler).into()
+                format!("Check: the list has no such time for {}", self.paddler).into()
             } else {
                 self.doubt.map_or("", check_text).into()
             },

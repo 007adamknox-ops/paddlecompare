@@ -25,7 +25,7 @@ component ClipRow inherits Rectangle {
     accessible-item-selected: selected;
     accessible-action-default => { root.activate(); }
 
-    height: 62px;
+    height: mine.check == "" ? 62px : 78px;
     background: selected ? Theme.selected : touch.has-hover ? Theme.row-hover : transparent;
     border-radius: 4px;
 
@@ -50,10 +50,8 @@ component ClipRow inherits Rectangle {
                 Small { text: mine.who; color: root.selected ? Theme.soft : Theme.dim; horizontal-stretch: 1; }
                 Small { text: mine.measured; color: root.selected ? Theme.soft : Theme.dim; }
             }
-            Small {
-                text: mine.official == "" ? "No official time" : mine.check != "" ? mine.check + " · " + mine.source : mine.source;
-                color: mine.check != "" && !root.selected ? Theme.warn : root.selected ? Theme.soft : Theme.dim;
-            }
+            Small { text: mine.official == "" ? "No official time" : mine.source; color: root.selected ? Theme.soft : Theme.dim; }
+            if mine.check != "": Small { text: mine.check; color: root.selected ? Theme.text-strong : Theme.warn; }
         }
         VerticalLayout {
             alignment: center;
@@ -78,7 +76,7 @@ component BoatRow inherits Rectangle {
         padding-right: 12px;
         spacing: 8px;
         Text { text: boat.place; width: 30px; color: Theme.subtle; horizontal-alignment: right; vertical-alignment: center; }
-        Text { text: boat.class; width: 56px; color: Theme.subtle; vertical-alignment: center; overflow: elide; }
+        Text { text: boat.class; width: 104px; color: Theme.subtle; vertical-alignment: center; overflow: elide; }
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
