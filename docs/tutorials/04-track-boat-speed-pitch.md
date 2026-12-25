@@ -104,4 +104,4 @@ With a track in place:
 
 ---
 
-Next: [Coach with drawings, then export →](05-coaching-and-export.md)
+Next: [Coach with drawings, notes and your voice →](05-coaching-and-export.md)

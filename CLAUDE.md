@@ -45,7 +45,7 @@ paddlecompare/
 │   ├── main.slint                # Root window: toolbar, banners, the three workspaces, status bar, dialogs
 │   ├── toolbar.slint             # File / View / Preview menus, save, undo/redo, workspace tabs, theatre, settings, ?
 │   ├── settings_page.slint       # Settings page: appearance (light theme, pop-out text size), bow/stern point display, overlay & compare display, zoom defaults, video (incl. renderer), autosave, new versions, about (logo, version, author, Slint)
-│   ├── bridge.slint              # Shared structs, EditorTool/TeleTool enums + AppBridge/EditorBridge/CompareBridge/LeaderboardBridge/SettingsBridge globals
+│   ├── bridge.slint              # Shared structs, EditorTool/TeleTool enums + AppBridge/EditorBridge/CompareBridge/LeaderboardBridge/SettingsBridge globals; notes_bridge, voice_bridge and results_bridge have those of their parts
 │   ├── clip_editor.slint         # Source/clip bins (thumbnails, auto-split), viewport, filmstrip + timeline, transport
 │   ├── editor/                   # side_panel (page tabs), clip_tab (marks, strokes, run form), course_tab (gates, markers, river, ROI, saved setups),
 │   │                             #   boat_tab (tracking incl. track all, calibration, waterline), zoom_tab, calibration_wizard, copy_dialog (copy marks and details to other clips), rows (bin/marker/gate rows, Accent, ToolHelp)
@@ -56,10 +56,11 @@ paddlecompare/
 │   ├── viewer_window.slint       # Pop-out comparison viewer window (second screen / TV)
 │   ├── leaderboard.slint         # Leaderboard tab: filters (group, discipline, class, name), sortable run metadata, split times, speeds, stroke rate, CSV export, per-gate time-lost chart, perfect run
 │   ├── share_dialog.slint        # "Share project": what goes into the one file
+│   ├── results_dialog.slint      # "Official times": what was read from a results list, beside the runs
 │   ├── problem_dialog.slint      # "Report a problem": the text to send, for reading and changing first
 │   ├── fonts/                    # symbols.ttf: every special character the app shows, for systems whose interface font lacks them (Windows, macOS); made by make.py from the Noto fonts (OFL.txt), `cargo test` fails when one is missing
 │   └── widgets/                  # keys (Shortcut: how labels write Ctrl or ⌘; PlayerKeys: playback/zoom keys of every view; AppKeys: window-wide keys; FocusRing: Tab/Space/Enter for our own controls), dialog (Modal: Tab stays inside, Enter, Esc), tab_strip, status_bar (jobs, MessageBar, ErrorBar),
-│                                 #   transport (sound button, loop buttons), video_canvas (zoom/pan, wipe, loupe), vector_overlay, timeline_bar, speed_graph, layer_row, mark_field, tool_bar (hover tooltips), hud_panel, shortcuts_help
+│                                 #   transport (sound button, loop buttons), video_canvas (zoom/pan, wipe, loupe), vector_overlay, timeline_bar, speed_graph, layer_row, mark_field, tool_bar (hover tooltips), hud_panel, note_field / note_row / note_captions (writing, listing and showing notes), voice_pill (a voice-over is recorded or played), shortcuts_help
 └── src/
     ├── main.rs                   # App bootstrap: allocator and worker threads, backend init, saved settings, render engine, controller install/shutdown
     ├── dirs.rs                   # The app's settings, data and cache folders on each system (renamed once from rust_video_comp)
@@ -70,7 +71,7 @@ paddlecompare/
     │                             #   history (undo/redo incl. settings), session (autosave, recovery per running copy, recent, per-project position), settings (saved preferences),
     │                             #   setups (saved camera setups), unsaved ("Save changes?", also about a clip being cut), updates_ui (new version banner, "Check now"; installing asks what closing asks), telemetry_ui (GoPro GPS speed, find strokes), thumbs (+ filmstrip), sound_ui (sound during playback),
     │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui, fonts (adds ui/fonts/symbols.ttf),
-    │                             #   leaderboard (filters, perfect runs), project_io (+ locate moved videos, "Open with" files, the example), share_ui (share a project, open a shared one),
+    │                             #   leaderboard (filters, perfect runs), project_io (+ locate moved videos, "Open with" files, the example), notes_ui (notes at moments of a run), voice_ui (recording and replaying voice-overs; a replay is a project of its own on screen: use AppState::shown), results_ui (official times), share_ui (share a project, open a shared one),
     │                             #   problem (report text without names or folders, note of the last crash),
     │                             #   end_to_end (tests: the real window without a screen, import to crash recovery, background jobs), by_keyboard (test: shared controls by keyboard), readable (test: contrast of small text)
     ├── updates.rs                # New versions: Velopack for copies from the installer and AppImages (installing closes every running copy, so never with a second one open; an AppImage's updates wait in the user's cache folder, not in /var/tmp), the newest GitHub release for the rest
@@ -80,15 +81,17 @@ paddlecompare/
     ├── example/                  # The example project in the app: example.paddlecompare and draw.rs (test code), which draws its video (`cargo test make_the_example -- --ignored`)
     ├── solid.rs                  # "Solid boats": learns a clip's river (median of 25 frames + how restless each spot is), finds the boat in a frame as a mask
     ├── tracking.rs               # Background whole-boat tracker (forwards/backwards, scored keys; bow may leave the frame; uses solid.rs's river when the camera stands still) → hull keyframes, zoom-follow
-    ├── sound.rs                  # Sound during playback: decoded ahead, kept in step with the picture; sent to pw-cat on Linux (sound/pipewire.rs), to the sound device through cpal elsewhere (sound/device.rs)
+    ├── sound.rs                  # Sound during playback: decoded ahead, kept in step with the picture; sent to pw-cat on Linux (sound/pipewire.rs), to the sound device through cpal elsewhere (sound/device.rs); sound/spoken.rs plays a voice-over, where the picture follows the voice
+    ├── voice.rs                  # Recording a voice-over: voice/recorder.rs writes what a Source hears (voice/pipewire.rs: pw-record on Linux, voice/device.rs: cpal elsewhere, made-up sound in tests), voice/files.rs says where the sound files lie and which may go
+    ├── results/                  # Official results: reads a race's results list (pdf.rs and font.rs: a small PDF reader that trusts nothing; page.rs finds the rows and headings on its pages; csv.rs; table.rs: what headings and rows mean; classes.rs: names of classes) and pairs it with the runs (pair.rs: offers nothing, or says what to check, where it is not sure); other people's names are never kept
     ├── audiosync.rs              # Sync by sound: onset curves + best-lag match between two soundtracks
     ├── autosplit.rs              # Motion-activity scan that splits long footage into runs
     ├── model/                    # Non-destructive project data model, timing (pauses, gate-lock, sync 1–3), penalties, calibration, kinematics (smoothed speed), strokes (auto detection), zoom-follow crop path,
-    │                             #   perfect (best parts of several runs added up), cut (a copy with only some clips and the parts of videos they show)
+    │                             #   perfect (best parts of several runs added up), cut (a copy with only some clips and the parts of videos they show), coaching (notes at moments, voice-overs, official results)
     ├── overlay/                  # Renderer-agnostic overlay scene (gates, water, trails, telestrator, HUD) for Slint and export
     ├── video/                    # ffmpeg-next decoders (NVDEC on NVIDIA; other cards VAAPI on Linux, Direct3D 11 on Windows, VideoToolbox on macOS; CPU fallback; never NVIDIA through VAAPI: wrong frames after seeks), decoder pool, saved proxy cache, ±60 frame ring buffer,
     │                             #   gpmf (GoPro GPS / accelerometer), frameinfo (I/P/B type and size per frame)
     ├── compositor/               # rayon RGBA alpha-blending, solid boats over the blend, wipe and tile regions, bilinear zoom crops, 2D template-matching stabilization
     ├── metrics/                  # Background PSNR/SSIM worker
-    └── export/                   # Offscreen export loop, target (written beside the chosen file, renamed when complete, never over a source video), tiny-skia overlay rasteriser, PNG, H.264+AAC MP4 (slow motion with pitch-kept sound, phone size), GIF, multi-page PDF
+    └── export/                   # Offscreen export loop, target (written beside the chosen file, renamed when complete, never over a source video), tiny-skia overlay rasteriser, PNG, H.264+AAC MP4 (slow motion with pitch-kept sound, phone size), spoken (a voice-over's sound with the videos under it), GIF, multi-page PDF
 ```

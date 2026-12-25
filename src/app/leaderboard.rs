@@ -10,14 +10,15 @@ use slint::{ComponentHandle, ModelRc, StandardListViewItem, VecModel};
 use rfd::AsyncFileDialog;
 
 use super::convert::{counted, path_commands, rgb};
+use super::results_ui::{official_seconds, official_text};
 use super::{Controller, row};
 use crate::model::kinematics::{SplitTime, summarize_with};
 use crate::model::perfect::{PerfectRun, perfect_run};
-use crate::model::{BoatClass, ClipId, Discipline, GateKind, Project, Pt};
+use crate::model::{BoatClass, ClipId, Discipline, GateKind, OfficialResult, Project, Pt};
 use crate::overlay::layer_color;
-use crate::{AppWindow, GraphSeries, LeaderboardBridge};
+use crate::{AppWindow, GraphSeries, LeaderboardBridge, ResultsBridge};
 
-/// Column titles, matching `ui/leaderboard.slint`.
+/// Column titles, in the order of `ui/leaderboard.slint`.
 const TITLES: [&str; COLUMNS] = [
     "Paddler",
     "Clip",
@@ -31,9 +32,27 @@ const TITLES: [&str; COLUMNS] = [
     "Peak km/h",
     "Avg km/h",
     "Strokes/min",
+    "Official (s)",
 ];
 
-const COLUMNS: usize = 12;
+const COLUMNS: usize = 13;
+const RUN: usize = 6;
+/// Only shown when a run has an official time, and then beside the measured
+/// one.
+const OFFICIAL: usize = 12;
+
+/// The columns to show, in order.
+fn shown_columns(official: bool) -> Vec<usize> {
+    let mut columns: Vec<usize> = (0..OFFICIAL).collect();
+    if official {
+        columns.insert(RUN + 1, OFFICIAL);
+    }
+    columns
+}
+
+fn any_official(p: &Project) -> bool {
+    p.clips.iter().any(|c| c.run.official.is_some())
+}
 
 #[derive(Clone, Debug)]
 enum Cell {
@@ -68,10 +87,19 @@ fn num(v: Option<f64>, fmt: impl Fn(f64) -> String) -> Cell {
     Cell::Num(v, v.map_or_else(|| "—".to_owned(), fmt))
 }
 
+fn official_cell(official: Option<&OfficialResult>, measured: Option<f64>) -> Cell {
+    match official {
+        Some(r) => Cell::Num(official_seconds(r), official_text(r, measured)),
+        None => num(None, |_| String::new()),
+    }
+}
+
 pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     let b = ui.global::<LeaderboardBridge>();
     on!(ctrl, b, on_sort_by, |c, col, ascending| {
-        c.state.borrow_mut().leaderboard_sort = (row(col).unwrap_or(0).min(COLUMNS - 1), ascending);
+        let columns = shown_columns(any_official(&c.state.borrow().project));
+        let column = row(col).and_then(|i| columns.get(i).copied());
+        c.state.borrow_mut().leaderboard_sort = (column.unwrap_or(0), ascending);
         c.refresh_leaderboard();
     });
     on!(ctrl, b, on_filters_changed, |c| c.refresh_leaderboard());
@@ -143,7 +171,9 @@ fn csv_name(s: &str) -> String {
 
 /// The table as CSV: the fixed columns (with the combined splits column
 /// replaced by one numeric column per gate, in course order).
-fn leaderboard_csv(rows: &[Row]) -> String {
+fn leaderboard_csv(rows: &[Row], official: bool) -> String {
+    let mut columns = shown_columns(official);
+    columns.retain(|i| *i != 5);
     let mut gates: Vec<String> = Vec::new();
     for (_, _, splits) in rows {
         for sp in splits {
@@ -152,12 +182,13 @@ fn leaderboard_csv(rows: &[Row]) -> String {
             }
         }
     }
-    let mut header: Vec<String> = TITLES
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != 5)
-        .map(|(_, t)| (*t).to_owned())
-        .collect();
+    let mut header: Vec<String> = Vec::new();
+    for &i in &columns {
+        header.push(TITLES[i].to_owned());
+        if i == OFFICIAL {
+            header.push("Official - run (s)".to_owned());
+        }
+    }
     header.extend(gates.iter().map(|g| format!("{} (s)", csv_name(g))));
     let mut out = header
         .iter()
@@ -166,18 +197,22 @@ fn leaderboard_csv(rows: &[Row]) -> String {
         .join(",")
         + "\r\n";
     for (_, cells, splits) in rows {
-        let mut fields: Vec<String> = cells
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != 5)
-            .map(|(i, c)| match c {
+        let mut fields: Vec<String> = Vec::new();
+        for &i in &columns {
+            fields.push(match &cells[i] {
                 // Paddler and clip.
                 Cell::Text(name) if i < 2 => csv_name(name),
                 Cell::Num(Some(v), _) => format!("{v:.3}"),
                 Cell::Num(None, s) if s == "—" => String::new(),
                 c => c.display().to_owned(),
-            })
-            .collect();
+            });
+            if i == OFFICIAL {
+                fields.push(match (&cells[OFFICIAL], &cells[RUN]) {
+                    (Cell::Num(Some(o), _), Cell::Num(Some(run), _)) => format!("{:.3}", o - run),
+                    _ => String::new(),
+                });
+            }
+        }
         for g in &gates {
             fields.push(
                 splits
@@ -402,8 +437,11 @@ impl Controller {
             }
         }
         // A byte-order mark lets Excel read names with accents as UTF-8.
-        let text = format!("\u{feff}{}", leaderboard_csv(&rows));
-        let sources = self.state.borrow().project.source_paths();
+        let (sources, official) = {
+            let p = &self.state.borrow().project;
+            (p.source_paths(), any_official(p))
+        };
+        let text = format!("\u{feff}{}", leaderboard_csv(&rows, official));
         match crate::export::target::write_file(&path, &sources, text) {
             Ok(written) => self.written("Leaderboard saved to", &written),
             Err(e) => self.set_error(format!("Could not save the leaderboard: {e:#}")),
@@ -485,6 +523,7 @@ impl Controller {
                     num(s.peak_mps.map(|v| v * 3.6), |v| format!("{v:.1}")),
                     num(s.avg_mps.map(|v| v * 3.6), |v| format!("{v:.1}")),
                     num(clip.mean_stroke_rate(src.fps), |v| format!("{v:.0}")),
+                    official_cell(clip.run.official.as_ref(), s.run_time),
                 ],
                 split_list,
             ));
@@ -506,6 +545,8 @@ impl Controller {
         }
         self.refresh_leaderboard_choices();
         let rows = self.leaderboard_rows();
+        let official = any_official(&self.state.borrow().project);
+        let columns = shown_columns(official);
         let (rows, order, summary, gaps) = {
             let timed = rows
                 .iter()
@@ -531,7 +572,9 @@ impl Controller {
             let gaps = gate_gap_curves(&named);
             let rows: Vec<ModelRc<StandardListViewItem>> = rows
                 .into_iter()
-                .map(|(_, cells, _)| list_row(cells.iter().map(|c| c.display().to_owned())))
+                .map(|(_, cells, _)| {
+                    list_row(columns.iter().map(|i| cells[*i].display().to_owned()))
+                })
                 .collect();
             (rows, order, summary, gaps)
         };
@@ -562,6 +605,7 @@ impl Controller {
             ""
         };
         self.with_ui(|ui| {
+            ui.global::<ResultsBridge>().set_any_official(official);
             let b = ui.global::<LeaderboardBridge>();
             b.set_rows(ModelRc::new(VecModel::from(rows)));
             b.set_summary(summary.into());
@@ -645,10 +689,11 @@ mod tests {
                 num(None, |v| format!("{v:.1}")),
                 num(None, |v| format!("{v:.1}")),
                 num(Some(88.0), |v| format!("{v:.0}")),
+                num(None, |v| format!("{v:.2}")),
             ],
             vec![split("S1", 4.2), split("Finish", 9.5)],
         )];
-        let csv = leaderboard_csv(&rows);
+        let csv = leaderboard_csv(&rows, false);
         let mut lines = csv.lines();
         assert_eq!(
             lines.next(),
@@ -660,6 +705,43 @@ mod tests {
             lines.next(),
             Some("\"Smith, Jo\",run 1,Slalom,K1,Clean,9.500,9.500,0.000,,,88.000,4.200,9.500")
         );
+    }
+
+    #[test]
+    fn official_times_stand_beside_the_measured_ones() {
+        use crate::model::{OfficialResult, OfficialStatus};
+        assert_eq!(shown_columns(false).len(), COLUMNS - 1);
+        assert_eq!(shown_columns(true)[RUN..RUN + 3], [RUN, OFFICIAL, 7]);
+        let row = |official: Option<OfficialResult>| -> Row {
+            let mut cells = vec![Cell::Text("x".into()); COLUMNS];
+            cells[RUN] = num(Some(59.5), |t| format!("{t:.2}"));
+            cells[OFFICIAL] = official_cell(official.as_ref(), Some(59.5));
+            (ClipId(1), cells, Vec::new())
+        };
+        let result = |status, seconds| {
+            Some(OfficialResult {
+                status,
+                seconds,
+                ..OfficialResult::default()
+            })
+        };
+        let rows = [
+            row(result(OfficialStatus::Finished, Some(59.22))),
+            row(result(OfficialStatus::DidNotFinish, None)),
+            row(None),
+        ];
+        let shown: Vec<&str> = rows.iter().map(|r| r.1[OFFICIAL].display()).collect();
+        assert_eq!(shown, ["59.22 (-0.28)", "DNF", "—"]);
+        let csv = leaderboard_csv(&rows, true);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert!(lines[0].contains(",Run (s),Official (s),Official - run (s),Total (s),"));
+        for (line, cells) in [
+            (lines[1], ",59.500,59.220,-0.280,x,"),
+            (lines[2], ",59.500,DNF,,x,"),
+            (lines[3], ",59.500,,,x,"),
+        ] {
+            assert!(line.contains(cells), "{line}");
+        }
     }
 
     #[test]
@@ -676,7 +758,7 @@ mod tests {
                 Vec::new(),
             ),
         ];
-        let csv = leaderboard_csv(&rows);
+        let csv = leaderboard_csv(&rows, false);
         let lines: Vec<&str> = csv.lines().collect();
         assert!(lines[0].ends_with(",'+1 (s),S-2 (s)"), "{}", lines[0]);
         assert!(

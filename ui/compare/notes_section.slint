@@ -1,0 +1,34 @@
+// Notes at moments of the compared runs, on the Coach page.
+
+import { GroupBox } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+import { NotesBridge } from "../notes_bridge.slint";
+import { EvenButton } from "../widgets/tool_bar.slint";
+import { NoteRow } from "../widgets/note_row.slint";
+import { Theme } from "../theme.slint";
+
+export component NotesSection inherits VerticalLayout {
+    // Gives keyboard focus back to the comparison after a click.
+    callback refocus();
+    GroupBox {
+        title: "Notes";
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                EvenButton {
+                    Tooltip { text: @markdown("Write a remark about one of the runs at this moment, e.g. *late on the left stroke*. It shows over the video when the run gets here (A). Next and previous note: . and ,"); }
+                    text: "Write note here… [A]";
+                    enabled: CompareBridge.layers.length > 0;
+                    clicked => { NotesBridge.write(); }
+                }
+            }
+            if NotesBridge.compared-notes.length == 0: Text {
+                text: "No notes yet. Go to a moment that matters, press A and write what you see.";
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            for note in NotesBridge.compared-notes: NoteRow { note: note; refocus => { root.refocus(); } }
+        }
+    }
+}

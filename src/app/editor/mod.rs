@@ -185,6 +185,7 @@ impl Controller {
 
     pub(super) fn select_source(&self, index: i32) {
         self.stop_editor_playback();
+        self.leave_note();
         self.track_queue.borrow_mut().clear();
         self.stop_tracking();
         {
@@ -223,7 +224,14 @@ impl Controller {
                     .filter(|c| c.source_video_id == s.id)
                     .map(|c| c.name.as_str())
                     .collect();
-                (s.id, s.display_name.clone(), clips.len(), clips.join(", "))
+                let mut without = st.project.clone();
+                without.remove_source(s.id);
+                let talks = st.project.voice_overs.len() - without.voice_overs.len();
+                let mut gone = clips.join(", ");
+                if talks > 0 {
+                    gone += &format!(". And {} of only them", counted(talks, "voice-over"));
+                }
+                (s.id, s.display_name.clone(), clips.len(), gone)
             })
         };
         let Some((id, name, count, clips)) = found else {
@@ -234,7 +242,7 @@ impl Controller {
             return;
         }
         let text = format!(
-            "This also removes {} cut from it, with all marks, tracking and times: {clips}.\n\nThe video file itself is kept, and Undo brings everything back.",
+            "This also removes {} cut from it, with all marks, notes, tracking and times: {clips}.\n\nThe video file itself is kept, and Undo brings everything back.",
             counted(count, "clip")
         );
         self.ask(&format!("Remove \"{name}\"?"), &text, "Remove", move |c| {
@@ -243,6 +251,7 @@ impl Controller {
     }
 
     fn remove_source(&self, id: SourceId) {
+        self.keep_open_note();
         {
             let mut st = self.state.borrow_mut();
             st.project.remove_source(id);
@@ -433,13 +442,14 @@ impl Controller {
     fn run_edited(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let b = ui.global::<EditorBridge>();
+        let old = self.state.borrow().editor.draft.run.clone();
         let run = RunMetadata {
             paddler_name: b.get_paddler().to_string(),
             discipline: Discipline::from_index(b.get_discipline()),
             boat_class: BoatClass::from_index(b.get_boat_class()),
             penalty_status: PenaltyStatus::from_index(b.get_penalty()),
-            gate_penalties: self.state.borrow().editor.draft.run.gate_penalties.clone(),
             notes: b.get_notes().to_string(),
+            ..old
         };
         let name = b.get_clip_name().trim().to_owned();
         {

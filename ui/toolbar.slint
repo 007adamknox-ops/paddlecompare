@@ -3,6 +3,7 @@
 
 import { Button } from "std-widgets.slint";
 import { AppBridge, SettingsBridge } from "bridge.slint";
+import { ResultsBridge } from "results_bridge.slint";
 import { Shortcut } from "widgets/keys.slint";
 import { TabStrip } from "widgets/tab_strip.slint";
 import { Theme } from "theme.slint";
@@ -47,6 +48,7 @@ export component Toolbar inherits Rectangle {
                     MenuItem { title: "Save as…    " + Shortcut.ctrl-shift("S"); activated => { AppBridge.save-project-as(); } }
                     MenuSeparator { }
                     MenuItem { title: "Share: project and videos in one file…"; activated => { AppBridge.share-project(); } }
+                    MenuItem { title: "Official times…"; activated => { ResultsBridge.start(); } }
                 }
             }
         }

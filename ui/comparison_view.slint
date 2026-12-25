@@ -4,9 +4,13 @@
 
 import { Button, ComboBox } from "std-widgets.slint";
 import { AppBridge, CompareBridge, TeleTool } from "bridge.slint";
+import { NotesBridge } from "notes_bridge.slint";
+import { VoiceBridge } from "voice_bridge.slint";
 import { EvenTool, ToolButton } from "widgets/tool_bar.slint";
 import { PlayerKeys } from "widgets/keys.slint";
 import { HudPanel } from "widgets/hud_panel.slint";
+import { VoicePill } from "widgets/voice_pill.slint";
+import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
 import { TimelineBar } from "widgets/timeline_bar.slint";
 import { CompareLoopButton, SoundButton } from "widgets/transport.slint";
@@ -65,11 +69,12 @@ export component ComparisonView inherits Rectangle {
                             frame: CompareBridge.frame;
                             overlay-paths: CompareBridge.overlay-paths;
                             overlay-labels: CompareBridge.overlay-labels;
+                            notes: NotesBridge.compared-shown;
                             crosshair: CompareBridge.active-tele-tool != TeleTool.none;
                             placeholder: CompareBridge.layers.length > 0 ? "Loading the picture…" : "Add two or more extracted clips as layers";
                             loupe-enabled: CompareBridge.loupe-enabled;
                             loupe-zoom: zooms[CompareBridge.loupe-zoom-index];
-                            wipe-enabled: CompareBridge.wipe-enabled && CompareBridge.layout == 0;
+                            wipe-enabled: CompareBridge.wipe-enabled && CompareBridge.layout == 0 && VoiceBridge.playing < 0;
                             wipe-vertical: CompareBridge.wipe-vertical;
                             wipe-pos: CompareBridge.wipe-pos;
                             pressed(x, y) => { keys.focus(); CompareBridge.canvas-pressed(x, y); }
@@ -77,8 +82,8 @@ export component ComparisonView inherits Rectangle {
                             released(x, y) => { CompareBridge.canvas-released(x, y); }
                             wipe-moved(p) => { CompareBridge.wipe-pos = p; CompareBridge.toggles-changed(); }
                         }
-                        // Live chronometer / split-time HUD.
-                        if CompareBridge.show-hud && CompareBridge.layout == 0 && CompareBridge.hud-lines.length > 0: HudPanel {
+                        // Live chronometer / split-time HUD: no lines if it is off.
+                        if CompareBridge.hud-lines.length > 0: HudPanel {
                             x: 10px;
                             y: 10px;
                             lines: CompareBridge.hud-lines;
@@ -92,8 +97,18 @@ export component ComparisonView inherits Rectangle {
                             border-radius: 6px;
                             hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
                         }
+                        if NotesBridge.writing == 1: NoteField {
+                            y: parent.height - self.height - 10px;
+                            width: min(620px, parent.width - 20px);
+                        }
                     }
 
+                    // Not over the video: the times are at its top and notes at
+                    // its bottom.
+                    if VoiceBridge.recording || VoiceBridge.playing >= 0: HorizontalLayout {
+                        alignment: center;
+                        VoicePill { refocus => { keys.focus(); } }
+                    }
                     TimelineBar {
                         position: CompareBridge.position;
                         ticks: CompareBridge.ticks;

@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::model::{CameraSetup, NormRect};
+use crate::model::{CameraSetup, NormRect, TalkView};
 use crate::render::BoatFinder;
 use crate::solid::RiverKey;
 
@@ -43,6 +43,8 @@ pub struct CompareOpts {
     pub line_gap: bool,
     pub hull: bool,
     pub hud: bool,
+    /// Notes written at moments of the runs.
+    pub notes: NotesShown,
     pub annotations: bool,
     /// Tiled layouts: show every drawing in every tile, not only in the tile
     /// it was drawn on.
@@ -53,6 +55,88 @@ pub struct CompareOpts {
     pub solid: Option<SolidOpts>,
     /// Canvas width cap for the live preview; `None` (exports) = full resolution.
     pub max_width: Option<u32>,
+}
+
+/// What a voice-over keeps of them, and brings back.
+impl CompareOpts {
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub fn view(&self) -> TalkView {
+        TalkView {
+            layout: self.layout.index(),
+            sync: self.timing.sync,
+            pauses: self.timing.pauses,
+            gate_lock: self.timing.gate_lock,
+            wipe: self.wipe.map(|w| w.position),
+            wipe_vertical: self.wipe.is_some_and(|w| w.vertical),
+            zoom_inset: self.zoom_inset,
+            stabilize: self.stabilize,
+            ghosts: self.ghosts.map(|g| (g.count, g.spacing)),
+            solid: self.solid.map(|s| s.sensitivity),
+            trails: self.trails,
+            line_gap: self.line_gap,
+            hull: self.hull,
+            hud: self.hud,
+            markers: self.markers,
+            gates: self.gates,
+            water: self.water,
+            notes: self.notes != NotesShown::Off,
+            drawings: self.annotations,
+            mirror_drawings: self.mirror_drawings,
+        }
+    }
+
+    pub fn with_view(self, v: &TalkView) -> Self {
+        Self {
+            timing: v.timing(),
+            layout: Layout::from_index(v.layout),
+            water: v.water,
+            gates: v.gates,
+            markers: v.markers,
+            zoom_inset: v.zoom_inset,
+            trails: v.trails,
+            line_gap: v.line_gap,
+            hull: v.hull,
+            hud: v.hud,
+            // A recording goes on like a video, also where the picture is held.
+            notes: if v.notes {
+                NotesShown::Playing
+            } else {
+                NotesShown::Off
+            },
+            annotations: v.drawings,
+            mirror_drawings: v.mirror_drawings,
+            stabilize: v.stabilize,
+            wipe: v.wipe.map(|position| Wipe {
+                vertical: v.wipe_vertical,
+                position: position.clamp(0.0, 1.0),
+            }),
+            // Within what the window offers, whatever a project file says.
+            ghosts: v.ghosts.map(|(count, spacing)| GhostOpts {
+                count: count.clamp(1, 12),
+                spacing: spacing.clamp(1, 30),
+            }),
+            solid: v.solid.map(|sensitivity| SolidOpts {
+                sensitivity: sensitivity.clamp(0.0, 1.0),
+                wait: self.solid.is_some_and(|s| s.wait),
+            }),
+            // Belong to this window.
+            line_scale: self.line_scale,
+            max_width: self.max_width,
+        }
+    }
+}
+
+/// Draws the split-screen line into `scene`.
+pub fn wipe_line(scene: &mut Scene, opts: &CompareOpts) {
+    let Some(w) = opts.wipe.filter(|_| !opts.layout.is_tiled()) else {
+        return;
+    };
+    let (a, b) = if w.vertical {
+        (Pt::new(w.position, 0.0), Pt::new(w.position, 1.0))
+    } else {
+        (Pt::new(0.0, w.position), Pt::new(1.0, w.position))
+    };
+    scene.line(a, b, [255, 255, 255, 230], 2.0);
 }
 
 /// Everything needed to show (or export) one master-clock position.
@@ -86,7 +170,7 @@ pub(super) fn solid_blocked(project: &Project, opts: &CompareOpts) -> Option<&'s
 /// Deterministic, UI-independent frame description: shared by the live view,
 /// pop-out viewer, PNG stills, MP4 export and the PDF report so they always agree.
 pub fn build_compare_frame(project: &Project, master: i64, opts: &CompareOpts) -> FrameBundle {
-    build_compare_frame_with(project, master, opts, None)
+    build_compare_frame_with(project, master, opts, project.annotations.iter().collect())
 }
 
 /// Tile slot of each layer: visible layers that have something to show get
@@ -127,12 +211,12 @@ fn pair_opacity(opacity: f32, below: usize) -> f32 {
     }
 }
 
-/// Like [`build_compare_frame`], plus a drawing still in progress.
+/// Like [`build_compare_frame`], with these drawings instead of the project's.
 pub(super) fn build_compare_frame_with(
     project: &Project,
     master: i64,
     opts: &CompareOpts,
-    draft: Option<&Annotation>,
+    drawings: Vec<&Annotation>,
 ) -> FrameBundle {
     let mut samples = project.layer_samples(master, opts.timing);
     // Picture-in-picture: the zoom goes in a corner window and the layers
@@ -158,7 +242,6 @@ pub(super) fn build_compare_frame_with(
     let paired = (0..slots.len()).find(|&i| {
         pairs && slots[i].is_none() && project.comparison[i].visible && samples[i].is_some()
     });
-    let drawings: Vec<&Annotation> = project.annotations.iter().chain(draft).collect();
 
     let solid = opts
         .solid
@@ -280,6 +363,8 @@ pub(super) fn build_compare_frame_with(
     });
 
     let mut scene = Scene::default();
+    // Notes of the stacked overlay: of all runs together.
+    let mut noted = Vec::new();
     // Over the stacked overlay, canvas coordinates are the base layer's view.
     let base_crop = samples.first().copied().flatten().and_then(|s| s.crop);
     if !tiled && let Some(base) = base {
@@ -294,6 +379,7 @@ pub(super) fn build_compare_frame_with(
         if !layer.visible {
             continue;
         }
+        let notes = drawn_notes(project, i, s, master, opts);
         let setup = project.setup_for(clip);
         let style = hull_style(i, setup, s);
         // Racing-line comparison with the run in `to` that lies under this one.
@@ -357,10 +443,16 @@ pub(super) fn build_compare_frame_with(
                 }
                 let (x, y, tw, th) = opts.layout.tile_rect(slot, tiles);
                 scene.extend(tile.map_into(x, y, tw, th));
+                let mut shown = under.map_or_else(Vec::new, |(k, _, s)| {
+                    drawn_notes(project, k, s, master, opts)
+                });
+                shown.extend(notes);
+                scene.add_notes(NormRect { x, y, w: tw, h: th }, shown);
             }
             // Under every pair: already drawn in each tile.
             _ if tiled => {}
             _ => {
+                noted.extend(notes);
                 scene.extend(hull_scene(clip, style, w, h).through_crop(s.crop));
                 if i > 0
                     && let Some(gap) = base.and_then(|base| gap_to(base, base_crop))
@@ -382,11 +474,25 @@ pub(super) fn build_compare_frame_with(
                 .through_crop(base_crop),
         );
     }
+    scene.add_notes(
+        NormRect {
+            w: 1.0,
+            h: 1.0,
+            ..NormRect::default()
+        },
+        noted,
+    );
     if let Some(inset) = spec.inset {
         // Outline the picture-in-picture window (drawn over the video by the renderer).
         let (cols, rows) = opts.layout.grid(tiles);
         let r = inset_rect(w * cols as f64, h * rows as f64, w, h);
         let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
+        // Notes stay beside it where there is room.
+        for n in scene.notes.iter_mut().map(|n| &mut n.area) {
+            if n.y + n.h > y0 && n.x + n.w > x0 && x0 - n.x > 0.4 * n.w {
+                n.w = x0 - n.x;
+            }
+        }
         let c = opaque(project.layer_rgb(inset.lane));
         let corners = [
             Pt { x: x0, y: y0 },
@@ -832,6 +938,71 @@ mod tests {
         );
         p.comparison[1].visible = false;
         assert_eq!(show(&p).spec.layers[2].tile, Some(0));
+    }
+
+    #[test]
+    fn notes_show_on_the_picture_of_their_run() {
+        let (mut p, a, b) = two_clip_project();
+        let c = p.new_clip_id();
+        let mut clip = p.clip(b).expect("clip").clone();
+        clip.id = c;
+        p.upsert_clip(clip);
+        p.comparison.push(ComparisonLayer::new(c, 1.0));
+        for (id, who) in [(a, "Ann"), (b, "Bea"), (c, "Cal")] {
+            let clip = p.clip_mut(id).expect("clip");
+            clip.run.paddler_name = who.into();
+            clip.set_note(20, &format!("{who} late"));
+        }
+        // Where notes start, and whose they are.
+        let show = |p: &Project, layout, notes, master| -> Vec<(f32, f32, Vec<String>)> {
+            let opts = CompareOpts {
+                layout,
+                notes,
+                ..CompareOpts::default()
+            };
+            let scene = build_compare_frame(p, master, &opts).scene;
+            let who = |n: &crate::overlay::VNotes| n.notes.iter().map(|n| n.who.clone()).collect();
+            scene
+                .notes
+                .iter()
+                .map(|n| (n.area.x, n.area.w, who(n)))
+                .collect()
+        };
+        let here = NotesShown::Here;
+        let names = |n: &[&str]| n.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            show(&p, Layout::Overlay, here, 10),
+            [(0.0, 1.0, names(&["Ann", "Bea", "Cal"]))]
+        );
+        assert_eq!(
+            show(&p, Layout::Pairs, here, 10),
+            [
+                (0.0, 0.5, names(&["Ann", "Bea"])),
+                (0.5, 0.5, names(&["Ann", "Cal"]))
+            ]
+        );
+        // Those of a hidden layer are hidden with it.
+        p.comparison[0].visible = false;
+        assert_eq!(
+            show(&p, Layout::SideBySide, here, 10),
+            [(0.0, 0.5, names(&["Bea"])), (0.5, 0.5, names(&["Cal"]))]
+        );
+        // Off, or paused elsewhere, there are none; while playing they stay.
+        let overlay = |notes, master| show(&p, Layout::Overlay, notes, master).len();
+        assert_eq!(overlay(NotesShown::Off, 10), 0);
+        assert_eq!((overlay(here, 9), overlay(here, 11)), (0, 0));
+        assert_eq!(overlay(NotesShown::Playing, 9), 0);
+        assert_eq!(overlay(NotesShown::Playing, 80), 1);
+        // The same paddler twice: by the names of the clips.
+        for (id, name) in [(b, "Run 1"), (c, "Run 2")] {
+            let clip = p.clip_mut(id).expect("clip");
+            clip.name = name.into();
+            clip.run.paddler_name = "Bea".into();
+        }
+        assert_eq!(
+            show(&p, Layout::Overlay, here, 10),
+            [(0.0, 1.0, names(&["Run 1", "Run 2"]))]
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, ScrollView, Slider, SpinBox } from "std-widgets.slint";
 import { AppBridge, CompareBridge, EditorBridge, SettingsBridge } from "bridge.slint";
+import { NotesBridge } from "notes_bridge.slint";
 import { Theme } from "theme.slint";
 
 // One setting: name and explanation on the left, its control on the right.
@@ -240,6 +241,11 @@ export component SettingsPage inherits Rectangle {
                                 label: "Split-time HUD";
                                 hint: "The clock and split times in the corner of the video";
                                 CompareCheck { accessible-label: "Split-time HUD"; text: "Show"; checked <=> CompareBridge.show-hud; }
+                            }
+                            Row {
+                                label: "Notes";
+                                hint: "The notes written at moments of the runs, when a run gets there";
+                                CompareCheck { accessible-label: "Notes"; text: "Show"; checked <=> NotesBridge.show; }
                             }
                             Row {
                                 label: "Copy drawings to every clip";

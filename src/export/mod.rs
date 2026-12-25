@@ -6,7 +6,9 @@ pub mod audio;
 #[cfg(feature = "ffmpeg")]
 mod mp4;
 #[cfg(feature = "ffmpeg")]
-pub use mp4::Mp4Writer;
+mod spoken;
+#[cfg(feature = "ffmpeg")]
+pub use mp4::{Mp4Writer, VoiceWriter};
 pub mod pdf;
 pub mod raster;
 pub mod target;
@@ -48,6 +50,11 @@ pub struct ExportFrame {
     pub spec: CompositeSpec,
     /// Overlays and HUD for this frame, in normalised coordinates.
     pub scene: Scene,
+    /// What of a video is heard under a voice-over: the file, and how many
+    /// seconds into it. `None` while the picture is held or runs at another
+    /// speed than its own.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub heard: Option<(PathBuf, f64)>,
 }
 
 pub struct ExportJob {
@@ -67,6 +74,10 @@ pub struct ExportJob {
     /// Slow-motion factor for MP4: each frame is written this many times
     /// (1 = real time, 2 = half speed, 4 = quarter speed).
     pub slow: u32,
+    /// The sound file of a voice-over, for an MP4 of one: heard from the first
+    /// frame on, with what the frames say under it.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub voice: Option<PathBuf>,
 }
 
 pub enum ExportEvent {
@@ -120,16 +131,29 @@ pub fn spawn(job: ExportJob, sink: impl Fn(ExportEvent) + Send + 'static) -> Res
     })
 }
 
-/// Composites one frame at full resolution and burns in its overlays.
-fn render(renderer: &mut Renderer, frame: &ExportFrame) -> Result<(u32, u32, Vec<u8>)> {
+/// The smallest letters of a note that can be read on a phone, in a file
+/// `long` pixels on its long side, for a picture that is drawn first and then
+/// made `scale` times as large to fit in it.
+fn readable(long: f32, scale: f32) -> f32 {
+    (long / 64.0).max(13.0) / scale
+}
+
+/// Composites one frame at full resolution and burns in its overlays. `least`
+/// gives the size of the smallest letters of notes on a picture of that size.
+fn render(
+    renderer: &mut Renderer,
+    frame: &ExportFrame,
+    least: impl Fn(u32, u32) -> f32,
+) -> Result<(u32, u32, Vec<u8>)> {
     let mut out = renderer
         .composite::<Vec<u8>>(&frame.spec)
         .ok_or_else(|| anyhow!("no visible layers to export"))?;
     if let Some(err) = out.errors.first() {
         bail!("{err}");
     }
-    raster::draw_scene(&mut out.pixels, out.width, out.height, &frame.scene);
-    Ok((out.width, out.height, out.pixels))
+    let (w, h) = (out.width, out.height);
+    raster::draw_scene(&mut out.pixels, w, h, &frame.scene, least(w, h));
+    Ok((w, h, out.pixels))
 }
 
 /// Writes the job's file; `None` if cancelled. Only a complete file takes the
@@ -144,7 +168,8 @@ fn run(
     let (out, done) = match &job.kind {
         ExportKind::Png(_) => {
             let out = part("png")?;
-            let (w, h, pixels) = render(&mut renderer, &(job.frame)(0))?;
+            let least = |w: u32, h: u32| readable(w.max(h) as f32, 1.0);
+            let (w, h, pixels) = render(&mut renderer, &(job.frame)(0), least)?;
             write_png(out.path(), w, h, &pixels)?;
             sink(ExportEvent::Progress(1.0));
             (out, true)
@@ -173,6 +198,10 @@ fn run(
     };
     done.then(|| out.commit()).transpose()
 }
+
+/// The size of a voice-over that begins with no picture at all.
+#[cfg(feature = "ffmpeg")]
+const NO_PICTURE: (u32, u32) = (1280, 720);
 
 /// Long side of phone exports (720p) and GIFs.
 const PHONE_SIDE: u32 = 1280;
@@ -212,8 +241,14 @@ fn write_mp4(
 ) -> Result<bool> {
     let total = job.count.max(1);
     let slow = job.slow.max(1);
+    let mut spoken = job.voice.as_deref().map(spoken::Mixer::new);
     // Slow motion keeps the sound, stretched to match at the same pitch.
-    let audio = base_audio(job).map(|(t, t0)| (if slow > 1 { t.stretched(slow) } else { t }, t0));
+    let own = if spoken.is_some() {
+        None
+    } else {
+        base_audio(job)
+    };
+    let audio = own.map(|(t, t0)| (if slow > 1 { t.stretched(slow) } else { t }, t0));
     let fps = job.fps.as_f64().max(1.0);
     // Audio is laid out at the rate the video is actually encoded at.
     let out_fps = job.fps.standardize().as_f64().max(1.0);
@@ -229,26 +264,39 @@ fn write_mp4(
             return Ok(false);
         }
         let frame = (job.frame)(i);
-        let (w, h, pixels) = render(renderer, &frame)?;
+        let size = writer.as_ref().map(|(_, w, h)| (*w, *h));
+        let least = |w: u32, h: u32| {
+            let (fw, fh) = size.unwrap_or((w, h));
+            let long = fw.max(fh) as f32;
+            let small = max_side.map_or(1.0, |side| (side as f32 / long).min(1.0));
+            let fit = (fw as f32 / w as f32).min(fh as f32 / h as f32);
+            readable(long * small, fit * small)
+        };
+        // The coach goes on speaking when every layer is hidden or gone.
+        let empty = spoken.is_some() && !frame.spec.layers.iter().any(|l| l.visible);
+        let (w, h, pixels) = if empty {
+            let (w, h) = size.unwrap_or(NO_PICTURE);
+            let mut black = [0, 0, 0, 255].repeat(w as usize * h as usize);
+            raster::draw_scene(&mut black, w, h, &frame.scene, least(w, h));
+            (w, h, black)
+        } else {
+            render(renderer, &frame, least)?
+        };
         if writer.is_none() {
+            let sound = audio.is_some() || spoken.is_some();
             let wr = match max_side {
-                Some(side) => {
-                    mp4::Mp4Writer::create_small(path, w, h, job.fps, audio.is_some(), side)?
-                }
-                None => mp4::Mp4Writer::create(path, w, h, job.fps, audio.is_some())?,
+                Some(side) => mp4::Mp4Writer::create_small(path, w, h, job.fps, sound, side)?,
+                None => mp4::Mp4Writer::create(path, w, h, job.fps, sound)?,
             };
             writer = Some((wr, w, h));
         }
         if let Some((wr, ww, wh)) = writer.as_mut() {
-            // The canvas follows the base layer; keep the first frame's size.
+            // The canvas follows the base layer and the layout, which can change
+            // in a voice-over; the video keeps the size of its first frame.
             let pixels = if (w, h) == (*ww, *wh) {
                 pixels
             } else {
-                crate::compositor::resample_nearest(
-                    &crate::video::RgbaFrame::new(w, h, pixels),
-                    *ww,
-                    *wh,
-                )
+                fitted(crate::video::RgbaFrame::new(w, h, pixels), *ww, *wh)
             };
             for _ in 0..job.slow.max(1) {
                 wr.write(&pixels)?;
@@ -278,6 +326,13 @@ fn write_mp4(
                 wr.write_audio(&left, &right)?;
                 prev_source = source;
             }
+            if let Some(mixer) = &mut spoken {
+                left.clear();
+                right.clear();
+                let heard = frame.heard.as_ref().map(|(p, t)| (p.as_path(), *t));
+                mixer.add(per_frame(i), heard, &mut left, &mut right)?;
+                wr.write_audio(&left, &right)?;
+            }
         }
         if i % 5 == 0 {
             sink(ExportEvent::Progress(i as f32 / total as f32));
@@ -287,6 +342,38 @@ fn write_mp4(
     wr.finish()?;
     sink(ExportEvent::Progress(1.0));
     Ok(true)
+}
+
+/// The picture as large as it fits into `w` × `h`, with black around it.
+#[cfg(feature = "ffmpeg")]
+fn fitted(mut picture: crate::video::RgbaFrame, w: u32, h: u32) -> Vec<u8> {
+    use crate::compositor::resample_crop;
+    let whole = crate::model::NormRect {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    };
+    let scale =
+        (f64::from(w) / f64::from(picture.width)).min(f64::from(h) / f64::from(picture.height));
+    let side = |n: u32, most: u32| ((f64::from(n) * scale).round() as u32).clamp(1, most);
+    let (iw, ih) = (side(picture.width, w), side(picture.height, h));
+    // Each pixel is mixed from its neighbours, two by two: a picture that gets
+    // much smaller goes there in halves, or thin lines and letters would break.
+    while picture.width >= 2 * iw && picture.height >= 2 * ih {
+        picture = resample_crop(&picture, whole, picture.width / 2, picture.height / 2);
+    }
+    if (picture.width, picture.height) != (iw, ih) {
+        picture = resample_crop(&picture, whole, iw, ih);
+    }
+    let mut out = [0, 0, 0, 255].repeat(w as usize * h as usize);
+    let (x, y) = ((w - iw) as usize / 2, (h - ih) as usize / 2);
+    let (row, stride) = (iw as usize * 4, w as usize * 4);
+    for (k, line) in picture.pixels().chunks_exact(row).enumerate() {
+        let at = (y + k) * stride + x * 4;
+        out[at..at + row].copy_from_slice(line);
+    }
+    out
 }
 
 /// The base layer's audio over the exported range, with its start time.
@@ -324,4 +411,47 @@ pub fn write_png(path: &Path, w: u32, h: u32, pixels: &[u8]) -> Result<()> {
     writer.write_image_data(pixels)?;
     writer.finish()?;
     Ok(())
+}
+
+#[cfg(all(test, feature = "ffmpeg"))]
+mod tests {
+    use super::*;
+    use crate::video::RgbaFrame;
+
+    #[test]
+    fn thin_lines_stay_when_a_picture_is_made_smaller() {
+        // Every second column is white.
+        let striped = |w: u32, h: u32| {
+            let row: Vec<u8> = (0..w)
+                .flat_map(|x| [[0, 0, 0, 255], [255; 4]][x as usize % 2])
+                .collect();
+            RgbaFrame::new(w, h, row.repeat(h as usize))
+        };
+        for (w, h) in [(400, 200), (600, 300), (700, 350), (1600, 800)] {
+            let out = fitted(striped(w, h), 200, 120);
+            assert_eq!(out.len(), 200 * 120 * 4);
+            let at = |x: usize, y: usize| out[(y * 200 + x) * 4];
+            // Black above and below.
+            assert_eq!((at(100, 5), at(100, 115)), (0, 0));
+            // Grey in between, not some of the columns left out.
+            let middle: Vec<u8> = (2..198).map(|x| at(x, 60)).collect();
+            assert!(
+                middle.iter().all(|v| (64..192).contains(v)),
+                "{w}: {middle:?}"
+            );
+        }
+        // The same size is the same picture.
+        let same = striped(200, 100);
+        assert_eq!(fitted(same.clone(), 200, 100), same.pixels());
+    }
+
+    #[test]
+    fn letters_have_a_size_that_can_be_read_in_the_file() {
+        // A phone file of three videos beside each other: 5760 pixels → 1280.
+        let scale = 1280.0 / 5760.0;
+        assert!((readable(1280.0, scale) * scale - 20.0).abs() < 0.01);
+        // A small GIF.
+        let scale = 640.0 / 3840.0;
+        assert!((readable(640.0, scale) * scale - 13.0).abs() < 0.01);
+    }
 }

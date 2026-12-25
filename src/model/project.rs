@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 use super::timeline::{clip_to_master, master_to_clip};
 use super::{
     Annotation, CameraSetup, ClipCut, ClipId, FrameRate, GateKind, LineSeg, NormRect, Pt, SourceId,
-    SourceVideo, TriggerGate, TriggerMarker, zoom_rect,
+    SourceVideo, TriggerGate, TriggerMarker, VoiceOver, zoom_rect,
 };
 
 /// v2: camera setups, run metadata, pauses. v3: point/line trigger markers,
 /// gate distances, line/point telestrator shapes (older builds can't read them).
-pub const PROJECT_FORMAT_VERSION: u32 = 3;
+pub const PROJECT_FORMAT_VERSION: u32 = 4;
+/// The newest one that versions before 0.2.0 open.
+const BEFORE_COACHING: u32 = 3;
 
 /// How the master clock maps onto each layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -101,6 +103,25 @@ pub fn video_file_name(path: &Path) -> Option<PathBuf> {
         .unwrap_or_else(|| path.to_path_buf())
         .file_name()
         .map(PathBuf::from)
+}
+
+/// Points `file`, if it is not there, at its copy in or around `folder`.
+/// `true` if there is one.
+fn look_beside(file: &mut PathBuf, relative: Option<PathBuf>, folder: &Path) -> bool {
+    if file.exists() {
+        return false;
+    }
+    let other = relative.as_deref().and_then(from_windows);
+    let here = [relative, other, video_file_name(file)]
+        .into_iter()
+        .flatten()
+        .map(|p| tidy(&folder.join(p)))
+        .find(|p| p.exists());
+    let found = here.is_some();
+    if let Some(path) = here {
+        *file = path;
+    }
+    found
 }
 
 /// `path` with its `..` parts worked out.
@@ -261,6 +282,13 @@ pub struct Project {
     /// Named sets of clips for quickly swapping the comparison layers.
     #[serde(default)]
     pub groups: Vec<ClipGroup>,
+    /// Spoken comments on the comparison.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voice_overs: Vec<VoiceOver>,
+    /// The gates gate-lock goes by, in a copy that shows a voice-over. Else
+    /// they are those of the course.
+    #[serde(skip)]
+    pub(super) locked_gates: Option<Vec<u64>>,
     next_id: u64,
     #[serde(default, skip_serializing)]
     global_trigger: Option<LegacyTrigger>,
@@ -318,8 +346,7 @@ impl Project {
                 f.min(last)
             }
         };
-        let mut retimed = Vec::new();
-        for clip in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
+        let retime = |clip: &mut ClipCut| {
             clip.in_frame = remap(clip.in_frame);
             // An out point on the old last frame meant "to the end of the video".
             let to_end = clip.out_frame >= old_last;
@@ -343,16 +370,33 @@ impl Project {
                 *f = remap(*f);
             }
             clip.strokes.dedup();
+            for n in &mut clip.moment_notes {
+                n.frame = remap(n.frame);
+            }
+            clip.moment_notes.dedup_by(|next, n| {
+                let same = next.frame == n.frame;
+                if same {
+                    n.text = format!("{}; {}", n.text, next.text);
+                }
+                same
+            });
             for k in &mut clip.hull_keys {
                 k.frame = remap(k.frame);
             }
             clip.hull_keys.dedup_by_key(|k| k.frame);
+        };
+        let mut retimed = Vec::new();
+        for clip in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
+            retime(clip);
             retimed.push(clip.id);
         }
+        self.change_spoken(&retimed, retime);
         let ratio = fps.as_f64() / old.as_f64();
+        let spoken = self.voice_overs.iter_mut().flat_map(VoiceOver::layers_mut);
         for layer in self
             .comparison
             .iter_mut()
+            .chain(spoken)
             .filter(|l| retimed.contains(&l.clip_id))
         {
             layer.frame_offset = (layer.frame_offset as f64 * ratio).round() as i64;
@@ -365,11 +409,15 @@ impl Project {
 
     /// Keeps the clips of a video before its end. Returns how many changed.
     fn fit_clips(&mut self, id: SourceId, last: u64) -> usize {
-        self.clips
-            .iter_mut()
-            .filter(|c| c.source_video_id == id)
-            .map(|c| usize::from(c.fit(last)))
-            .sum()
+        let (mut fitted, mut changed) = (Vec::new(), 0);
+        for c in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
+            changed += usize::from(c.fit(last));
+            fitted.push(c.id);
+        }
+        self.change_spoken(&fitted, |c| {
+            c.fit(last);
+        });
+        changed
     }
 
     /// Takes over how pictures are turned and sized when shown, given as
@@ -425,7 +473,12 @@ impl Project {
                 clip.setup_override = Some(shared.clone().turned(by));
             }
         }
-        for a in &mut self.annotations {
+        let spoken = self.voice_overs.iter_mut().flat_map(|v| &mut v.drawings);
+        for a in self
+            .annotations
+            .iter_mut()
+            .chain(spoken.map(|d| &mut d.drawing))
+        {
             let by = match a.clip {
                 Some(id) => clips.iter().find(|c| c.0 == id).map(|c| c.1),
                 None => together,
@@ -477,6 +530,7 @@ impl Project {
             .chain(self.clips.iter().map(|c| c.id.0))
             .chain(self.all_setups().flat_map(CameraSetup::trigger_ids))
             .chain(self.groups.iter().map(|g| g.id))
+            .chain(self.voice_overs.iter().map(|v| v.id))
             .max()
             .unwrap_or(0);
         self.next_id = self.next_id.max(max_id + 1);
@@ -500,6 +554,11 @@ impl Project {
 
     /// Puts right clips whose marks contradict each other. Returns how many.
     pub fn repair(&mut self) -> usize {
+        for c in self.voice_overs.iter_mut().flat_map(|v| &mut v.clips) {
+            c.change(|c| {
+                c.repair();
+            });
+        }
         self.clips.iter_mut().map(|c| usize::from(c.repair())).sum()
     }
 
@@ -533,19 +592,11 @@ impl Project {
         let mut found = 0;
         for s in &mut self.sources {
             let relative = s.relative_path.take();
-            if s.file_path.exists() {
-                continue;
-            }
-            let other = relative.as_deref().and_then(from_windows);
-            let here = [relative, other, video_file_name(&s.file_path)]
-                .into_iter()
-                .flatten()
-                .map(|p| tidy(&folder.join(p)))
-                .find(|p| p.exists());
-            if let Some(path) = here {
-                s.file_path = path;
-                found += 1;
-            }
+            found += usize::from(look_beside(&mut s.file_path, relative, folder));
+        }
+        for v in &mut self.voice_overs {
+            let relative = v.relative_path.take();
+            look_beside(&mut v.sound, relative, folder);
         }
         found
     }
@@ -564,10 +615,33 @@ impl Project {
         for s in &mut out.sources {
             s.relative_path = relative_to(&s.file_path, &folder).map(portable);
         }
+        for v in &mut out.voice_overs {
+            v.relative_path = relative_to(&v.sound, &folder).map(portable);
+        }
+        out.version = out.version_needed();
         let text = serde_json::to_string_pretty(&out)?;
         crate::sys::write_safely(path, &path.with_extension("json.tmp"), &text)
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(fnv1a(text.as_bytes()))
+    }
+
+    /// The oldest version of the file format that knows everything in the
+    /// project: an older one would open the file and lose the rest.
+    pub fn version_needed(&self) -> u32 {
+        if self.has_coaching() {
+            PROJECT_FORMAT_VERSION
+        } else {
+            BEFORE_COACHING
+        }
+    }
+
+    /// Whether there is anything in it that came with 0.2.0.
+    pub fn has_coaching(&self) -> bool {
+        !self.voice_overs.is_empty()
+            || self
+                .clips
+                .iter()
+                .any(|c| !c.moment_notes.is_empty() || c.run.official.is_some())
     }
 
     /// Tells one content of a project file from another. The time of the last
@@ -667,6 +741,7 @@ impl Project {
             group.clips.retain(|c| *c != id);
         }
         self.annotations.retain(|a| a.clip != Some(id));
+        self.voice_overs.retain_mut(|v| v.keep_clips(|c| c != id));
         Some(self.clips.remove(index))
     }
 
@@ -908,14 +983,17 @@ impl Project {
         let Some(base_clip) = self.clip(base.clip_id) else {
             return Vec::new();
         };
-        let mut pairs: Vec<(f64, f64)> = self
-            .setup_for(base_clip)
-            .gates
-            .iter()
-            .filter_map(|g| {
+        let of_course = || {
+            let gates = &self.setup_for(base_clip).gates;
+            gates.iter().map(|g| g.id).collect()
+        };
+        let gates = self.locked_gates.clone().unwrap_or_else(of_course);
+        let mut pairs: Vec<(f64, f64)> = gates
+            .into_iter()
+            .filter_map(|id| {
                 Some((
-                    self.own_crossing(base, g.id, timing)?,
-                    self.own_crossing(layer, g.id, timing)?,
+                    self.own_crossing(base, id, timing)?,
+                    self.own_crossing(layer, id, timing)?,
                 ))
             })
             .collect();

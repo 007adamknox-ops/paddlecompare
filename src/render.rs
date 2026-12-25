@@ -79,6 +79,11 @@ impl Layout {
         Self::Pairs,
     ];
 
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub fn index(self) -> i32 {
+        Self::ALL.iter().position(|l| *l == self).unwrap_or(0) as i32
+    }
+
     pub fn from_index(i: i32) -> Self {
         usize::try_from(i)
             .ok()

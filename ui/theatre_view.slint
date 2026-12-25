@@ -4,11 +4,15 @@
 
 import { Button } from "std-widgets.slint";
 import { AppBridge, CompareBridge, EditorBridge, EditorTool, TeleTool } from "bridge.slint";
+import { NotesBridge } from "notes_bridge.slint";
+import { VoiceBridge } from "voice_bridge.slint";
+import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
 import { TimelineBar } from "widgets/timeline_bar.slint";
 import { CompareLoopButton, EditorLoopButton, SoundButton } from "widgets/transport.slint";
 import { PlayerKeys } from "widgets/keys.slint";
 import { HudPanel } from "widgets/hud_panel.slint";
+import { VoicePill } from "widgets/voice_pill.slint";
 
 export component TheatreView inherits Rectangle {
     // 0 = Clip Editor canvas, otherwise the comparison canvas.
@@ -48,12 +52,13 @@ export component TheatreView inherits Rectangle {
             frame: editor ? EditorBridge.frame : CompareBridge.frame;
             overlay-paths: editor ? EditorBridge.overlay-paths : CompareBridge.overlay-paths;
             overlay-labels: editor ? EditorBridge.overlay-labels : CompareBridge.overlay-labels;
+            notes: editor ? NotesBridge.clip-shown : NotesBridge.compared-shown;
             show-overlays: editor ? EditorBridge.show-overlays : true;
             crosshair: editor ? EditorBridge.active-tool != EditorTool.none : CompareBridge.active-tele-tool != TeleTool.none;
             placeholder: "Nothing to show yet";
             loupe-enabled: !editor && CompareBridge.loupe-enabled;
             loupe-zoom: zooms[CompareBridge.loupe-zoom-index];
-            wipe-enabled: !editor && CompareBridge.wipe-enabled && CompareBridge.layout == 0;
+            wipe-enabled: !editor && CompareBridge.wipe-enabled && CompareBridge.layout == 0 && VoiceBridge.playing < 0;
             wipe-vertical: CompareBridge.wipe-vertical;
             wipe-pos: CompareBridge.wipe-pos;
             pressed(x, y) => {
@@ -69,11 +74,18 @@ export component TheatreView inherits Rectangle {
             wipe-moved(p) => { CompareBridge.wipe-pos = p; CompareBridge.toggles-changed(); }
         }
 
-        if !editor && CompareBridge.show-hud && CompareBridge.layout == 0 && CompareBridge.hud-lines.length > 0: HudPanel {
+        if !editor && CompareBridge.hud-lines.length > 0: HudPanel {
             x: 16px;
             y: 16px;
             lines: CompareBridge.hud-lines;
             font-size: 16px;
+        }
+        if !editor && (VoiceBridge.recording || VoiceBridge.playing >= 0): VoicePill { x: (parent.width - self.width) / 2; y: 10px; refocus => { keys.focus(); } }
+
+        if NotesBridge.writing == (editor ? 0 : 1): NoteField {
+            // Above the controls.
+            y: root.height - self.height - 110px;
+            width: min(620px, root.width - 20px);
         }
 
         // Thin hot zone along the bottom edge that reveals the controls.

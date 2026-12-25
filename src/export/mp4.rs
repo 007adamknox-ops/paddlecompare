@@ -12,9 +12,11 @@ use ffmpeg_next as ff;
 use crate::model::FrameRate;
 use crate::video::ffmpeg::{default_matrix, set_colours};
 
-/// AAC track fed from planar stereo f32 at [`super::audio::RATE`].
+/// AAC track fed from planar f32 at [`super::audio::RATE`]: stereo, or the
+/// left channel alone.
 struct AudioOut {
     encoder: ff::encoder::Audio,
+    layout: ff::ChannelLayout,
     stream_index: usize,
     enc_tb: Rational,
     ost_tb: Rational,
@@ -190,7 +192,11 @@ impl Mp4Writer {
             ost.index()
         };
         let audio = if with_audio {
-            Some(add_audio(&mut octx, global_header)?)
+            Some(add_audio(
+                &mut octx,
+                global_header,
+                ff::ChannelLayout::STEREO,
+            )?)
         } else {
             None
         };
@@ -293,19 +299,60 @@ impl Mp4Writer {
         self.encoder.send_eof()?;
         self.drain()?;
         if let Some(a) = self.audio.as_mut() {
-            if !a.left.is_empty() {
-                let n = a.left.len();
-                encode_audio_chunk(a, &mut self.octx, n)?;
-            }
-            a.encoder.send_eof()?;
-            drain_audio(a, &mut self.octx)?;
+            end_audio(a, &mut self.octx)?;
         }
         self.octx.write_trailer().context("finalising MP4")?;
         Ok(())
     }
 }
 
-fn add_audio(octx: &mut ff::format::context::Output, global_header: bool) -> Result<AudioOut> {
+/// A voice on its own: one channel of AAC in an `.m4a` file.
+pub struct VoiceWriter {
+    audio: AudioOut,
+    octx: ff::format::context::Output,
+}
+
+impl VoiceWriter {
+    pub fn create(path: &Path) -> Result<Self> {
+        let mut octx =
+            ff::format::output(path).with_context(|| format!("creating {}", path.display()))?;
+        let mut audio = add_audio(&mut octx, true, ff::ChannelLayout::MONO)?;
+        let mut mux = Dictionary::new();
+        // On the disk second by second, so that a crash leaves what was said
+        // up to then. Made an ordinary file at the end. The late `moov` knows
+        // where the sound begins: without it everything is heard 21 ms late.
+        mux.set("movflags", "+hybrid_fragmented+delay_moov");
+        mux.set("frag_duration", "1000000");
+        mux.set("flush_packets", "1");
+        octx.write_header_with(mux)
+            .with_context(|| format!("writing {}", path.display()))?;
+        audio.ost_tb = octx
+            .stream(audio.stream_index)
+            .map_or(audio.enc_tb, |s| s.time_base());
+        Ok(Self { audio, octx })
+    }
+
+    pub fn write(&mut self, sound: &[f32]) -> Result<()> {
+        let a = &mut self.audio;
+        a.left.extend_from_slice(sound);
+        while a.left.len() >= a.frame_size {
+            encode_audio_chunk(a, &mut self.octx, a.frame_size)?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<()> {
+        end_audio(&mut self.audio, &mut self.octx)?;
+        self.octx.write_trailer().context("finalising the sound")?;
+        Ok(())
+    }
+}
+
+fn add_audio(
+    octx: &mut ff::format::context::Output,
+    global_header: bool,
+    layout: ff::ChannelLayout,
+) -> Result<AudioOut> {
     use ff::format::Sample;
     use ff::format::sample::Type;
     let rate = super::audio::RATE;
@@ -316,9 +363,13 @@ fn add_audio(octx: &mut ff::format::context::Output, global_header: bool) -> Res
         .audio()?;
     let enc_tb = Rational::new(1, rate as i32);
     enc.set_rate(rate as i32);
-    enc.set_channel_layout(ff::ChannelLayout::STEREO);
+    enc.set_channel_layout(layout);
     enc.set_format(Sample::F32(Type::Planar));
-    enc.set_bit_rate(160_000);
+    enc.set_bit_rate(if layout.channels() == 1 {
+        96_000
+    } else {
+        160_000
+    });
     enc.set_time_base(enc_tb);
     if global_header {
         enc.set_flags(ff::codec::Flags::GLOBAL_HEADER);
@@ -333,6 +384,7 @@ fn add_audio(octx: &mut ff::format::context::Output, global_header: bool) -> Res
     };
     Ok(AudioOut {
         encoder,
+        layout,
         stream_index,
         enc_tb,
         ost_tb: enc_tb,
@@ -341,6 +393,16 @@ fn add_audio(octx: &mut ff::format::context::Output, global_header: bool) -> Res
         right: Vec::new(),
         next_pts: 0,
     })
+}
+
+/// Encodes what is left.
+fn end_audio(a: &mut AudioOut, octx: &mut ff::format::context::Output) -> Result<()> {
+    if !a.left.is_empty() {
+        let n = a.left.len();
+        encode_audio_chunk(a, octx, n)?;
+    }
+    a.encoder.send_eof()?;
+    drain_audio(a, octx)
 }
 
 /// Encodes the first `n` queued samples as one AAC frame (zero-padded to the
@@ -352,13 +414,10 @@ fn encode_audio_chunk(
 ) -> Result<()> {
     use ff::format::Sample;
     use ff::format::sample::Type;
-    let mut frame = ff::frame::Audio::new(
-        Sample::F32(Type::Planar),
-        a.frame_size,
-        ff::ChannelLayout::STEREO,
-    );
+    let mut frame = ff::frame::Audio::new(Sample::F32(Type::Planar), a.frame_size, a.layout);
     frame.set_rate(super::audio::RATE);
-    for (ch, src) in [&a.left, &a.right].into_iter().enumerate() {
+    let channels = a.layout.channels() as usize;
+    for (ch, src) in [&a.left, &a.right].into_iter().take(channels).enumerate() {
         let dst = frame.data_mut(ch);
         for (k, chunk) in dst
             .as_chunks_mut::<4>()
@@ -372,7 +431,7 @@ fn encode_audio_chunk(
         }
     }
     a.left.drain(..n);
-    a.right.drain(..n);
+    a.right.drain(..n.min(a.right.len()));
     frame.set_pts(Some(a.next_pts));
     a.next_pts += a.frame_size as i64;
     a.encoder.send_frame(&frame)?;

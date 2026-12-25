@@ -41,9 +41,10 @@ These are the starting values of the matching toggles in the Overlay & Compare t
 | 14 | **Split gates** | Show the timing gates. |
 | 15 | **River features** | Show currents, eddies, wave trains and apexes. |
 | 16 | **Split-time HUD** | Show the race clock panel. |
-| 17 | **Copy drawings to every clip** | In side by side, top/bottom, grid and pairs, a drawing made in one tile shows in all of them. |
-| 18 | **Line thickness** | Thickness of all overlay lines, on screen and in exports. |
-| 19 | **Opacity of newly added layers** | The opacity a layer gets when you add it. The bottom layer is always 100 %. At 50 % a third or later layer gets an even share by itself (33 %, 25 %…). |
+| 17 | **Notes** | Show the notes written at moments of the runs, when a run gets there. |
+| 18 | **Copy drawings to every clip** | In side by side, top/bottom, grid and pairs, a drawing made in one tile shows in all of them. |
+| 19 | **Line thickness** | Thickness of all overlay lines, on screen and in exports. |
+| 20 | **Opacity of newly added layers** | The opacity a layer gets when you add it. The bottom layer is always 100 %. At 50 % a third or later layer gets an even share by itself (33 %, 25 %…). |
 
 ### Zoom follow
 
@@ -51,26 +52,26 @@ Starting values for new zoom paths (each clip's own values are set in the Clip E
 
 | # | Setting | What it does |
 |---|---|---|
-| 20 | **Boat fills** | Share of the view the boat spans in *Keep boat size* mode. |
-| 21 | **Smoothing** | Seconds of the track averaged so the zoom glides instead of shaking with every stroke. |
+| 21 | **Boat fills** | Share of the view the boat spans in *Keep boat size* mode. |
+| 22 | **Smoothing** | Seconds of the track averaged so the zoom glides instead of shaking with every stroke. |
 
 ### Video
 
 | # | Setting | What it does |
 |---|---|---|
-| 22 | **Preview quality** | Same as the toolbar's **Preview ▾** menu: 540p, 720p, 1080p or full resolution while you work. Exports always use full quality. |
-| 23 | **GPU decoding** | Same as **GPU decode** in the toolbar's **Preview ▾** menu. Files the card can't decode still use the processor. If the card can't decode video at all, a note says so when you first open a video, and everything keeps working on the processor. NVIDIA cards need the package `xorg-x11-drv-nvidia-cuda-libs` (part of the NVIDIA driver from RPM Fusion): install it, then turn this setting off and on again. |
-| 24 | **Draw the window with** | *Automatic* uses the graphics card when there is one, and the processor otherwise. Choose one yourself if the window draws slowly or wrongly. Takes effect the next time the app starts. |
-| 25 | **Build proxies after importing** | Make the small preview files in the background as soon as videos are imported, for smooth scrubbing. The graphics card helps when it can, whether or not **GPU decoding** is on. |
-| 26 | **Space for proxy files** · **Clear** | The most disk space the small preview files may take (20 GB by default). Over the limit, the ones unused for longest are deleted. Those of the open project always stay. The line underneath shows what they take now. **Clear** deletes them all; your videos are not touched. |
+| 23 | **Preview quality** | Same as the toolbar's **Preview ▾** menu: 540p, 720p, 1080p or full resolution while you work. Exports always use full quality. |
+| 24 | **GPU decoding** | Same as **GPU decode** in the toolbar's **Preview ▾** menu. Files the card can't decode still use the processor. If the card can't decode video at all, a note says so when you first open a video, and everything keeps working on the processor. NVIDIA cards need the package `xorg-x11-drv-nvidia-cuda-libs` (part of the NVIDIA driver from RPM Fusion): install it, then turn this setting off and on again. |
+| 25 | **Draw the window with** | *Automatic* uses the graphics card when there is one, and the processor otherwise. Choose one yourself if the window draws slowly or wrongly. Takes effect the next time the app starts. |
+| 26 | **Build proxies after importing** | Make the small preview files in the background as soon as videos are imported, for smooth scrubbing. The graphics card helps when it can, whether or not **GPU decoding** is on. |
+| 27 | **Space for proxy files** · **Clear** | The most disk space the small preview files may take (20 GB by default). Over the limit, the ones unused for longest are deleted. Those of the open project always stay. The line underneath shows what they take now. **Clear** deletes them all; your videos are not touched. |
 
 ### General
 
 | # | Setting | What it does |
 |---|---|---|
-| 27 | **Crash-recovery save** | How often unsaved work is copied somewhere safe in case the app closes unexpectedly: Off, every 1, 2, 5 or 10 minutes (every minute by default). |
-| 28 | **Recent projects · Clear list** | Empties the **File ▾ → Open recent** list. |
-| 29 | **New versions** · **Check now** | With **At the start** ticked (it is by default), the app asks GitHub once at each start whether there is a newer version, and shows a [banner](main-window.md#banners) if there is. GitHub sees no more than when you open one of its web pages, nothing about your videos, and nothing is downloaded or installed unasked. Untick it and the app only asks when you click **Check now**. |
+| 28 | **Crash-recovery save** | How often unsaved work is copied somewhere safe in case the app closes unexpectedly: Off, every 1, 2, 5 or 10 minutes (every minute by default). |
+| 29 | **Recent projects · Clear list** | Empties the **File ▾ → Open recent** list. |
+| 30 | **New versions** · **Check now** | With **At the start** ticked (it is by default), the app asks GitHub once at each start whether there is a newer version, and shows a [banner](main-window.md#banners) if there is. GitHub sees no more than when you open one of its web pages, nothing about your videos, and nothing is downloaded or installed unasked. Untick it and the app only asks when you click **Check now**. |
 
 ### About
 

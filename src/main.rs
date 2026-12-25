@@ -18,6 +18,7 @@ mod metrics;
 mod model;
 mod overlay;
 mod render;
+mod results;
 mod share;
 mod solid;
 #[cfg(feature = "ffmpeg")]
@@ -26,6 +27,7 @@ mod sys;
 mod tracking;
 mod updates;
 mod video;
+mod voice;
 
 use anyhow::Result;
 

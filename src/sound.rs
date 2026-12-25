@@ -7,6 +7,7 @@
 #[cfg_attr(target_os = "linux", path = "sound/pipewire.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "sound/device.rs")]
 mod output;
+pub mod spoken;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -371,6 +372,33 @@ mod tests {
             .status()
             .is_ok_and(|s| s.success());
         ok.then_some(path)
+    }
+
+    #[test]
+    fn sound_starts_with_its_picture_whatever_the_clock_of_the_file() {
+        use crate::export::audio::tests::{flashes, loud_at};
+        let dir = std::env::temp_dir().join(format!("rvc-sound-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        crate::video::init_backend().expect("init");
+        for path in flashes(&dir) {
+            for slow in [1, 2] {
+                // From half a second before the flash on.
+                let mut heard = Vec::new();
+                let plan = Plan {
+                    path: path.clone(),
+                    lead: spans((38..75).map(Some), FPS),
+                    repeat: Vec::new(),
+                    slow,
+                };
+                plan.decode(|piece| {
+                    heard.extend(piece.iter().step_by(2));
+                    true
+                });
+                let at = loud_at(&heard).expect("the tone") / f64::from(slow);
+                assert!((at - 0.48).abs() < 0.03, "{}: {at} s", path.display());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

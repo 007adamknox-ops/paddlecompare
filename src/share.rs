@@ -1,6 +1,7 @@
 //! A project with its videos in one file, to send to somebody else: a zip file
-//! with `project.json` and the videos beside it in `videos/`. Opening one
-//! unpacks it into a folder of its own, next to it.
+//! with `project.json`, the videos beside it in `videos/` and the sound of
+//! voice-overs in `voices/`. Opening one unpacks it into a folder of its own,
+//! next to it.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Seek, Write};
@@ -12,15 +13,17 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::export::target::{PartFile, Written};
-use crate::model::{Project, fnv1a};
+use crate::model::{Project, VoiceOver, fnv1a};
 #[cfg(feature = "ffmpeg")]
 use crate::video;
+use crate::voice::files;
 
 /// What the names of shared projects end in.
 pub const EXTENSION: &str = "paddlecompare";
 
 const PROJECT: &str = "project.json";
 const VIDEOS: &str = "videos/";
+const VOICES: &str = "voices/";
 /// In the folder with the unpacked videos: says which shared project they are
 /// from, once all of them are there.
 const ORIGIN: &str = "shared-from.txt";
@@ -62,6 +65,16 @@ pub fn write(
             bail!("{} was not found. Locate it first", s.display_name);
         }
     }
+    for v in &project.voice_overs {
+        // Never another file, whatever a project from somebody else says.
+        let ours = v.sound.file_name().and_then(|n| n.to_str());
+        if !ours.is_some_and(files::is_name) || !v.sound.is_file() {
+            bail!(
+                "the sound of {} was not found. Remove it on the Coach page first",
+                v.name
+            );
+        }
+    }
     let part = PartFile::new(dest, "zip", protected)?;
     let file = File::create(part.path()).with_context(|| format!("creating {}", dest.display()))?;
     let mut zip = ZipWriter::new(BufWriter::new(file));
@@ -70,9 +83,10 @@ pub fn write(
     } else {
         add_runs(&mut project, &mut zip, dest, cancel, progress)?
     };
-    if !done {
+    if !done || !add_voices(&mut project, &mut zip, cancel)? {
         return Ok(None);
     }
+    project.version = project.version_needed();
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     zip.start_file(PROJECT, options)?;
     zip.write_all(&serde_json::to_vec(&project)?)?;
@@ -142,7 +156,7 @@ fn copy(
 
 type Zip = ZipWriter<BufWriter<File>>;
 
-/// Adds the file at `path`; videos are small already and go in as they are.
+/// Adds the video at `path`.
 fn add_video(
     zip: &mut Zip,
     name: &str,
@@ -150,10 +164,51 @@ fn add_video(
     cancel: &AtomicBool,
     tick: impl FnMut(u64),
 ) -> Result<bool> {
+    add_file(zip, &format!("{VIDEOS}{name}"), path, cancel, tick)
+}
+
+/// Adds the sound of the voice-overs. Small beside the videos: no progress.
+fn add_voices(project: &mut Project, zip: &mut Zip, cancel: &AtomicBool) -> Result<bool> {
+    let own_name = |v: &VoiceOver| {
+        let own = v.sound.file_name()?.to_str()?;
+        files::is_name(own).then(|| own.to_owned())
+    };
+    let own: Vec<_> = project.voice_overs.iter().map(own_name).collect();
+    let mut used: Vec<String> = Vec::new();
+    for (v, name) in project.voice_overs.iter_mut().zip(&own) {
+        // Its own name is no other recording's, in whatever project it ends up.
+        let free = |n: &String| !used.contains(n);
+        let made_up = || {
+            (1..)
+                .map(|n| format!("voice-{n}.m4a"))
+                .find(|n| free(n) && !own.iter().flatten().any(|o| o == n))
+        };
+        let name = name.clone().filter(free).or_else(made_up);
+        let name = name.context("no name for a recording")?;
+        let entry = format!("{VOICES}{name}");
+        used.push(name);
+        if !add_file(zip, &entry, &v.sound, cancel, |_| {})? {
+            return Ok(false);
+        }
+        v.sound = entry.into();
+        v.relative_path = None;
+    }
+    Ok(true)
+}
+
+/// Adds the file at `path`; videos and sound are small already and go in as
+/// they are.
+fn add_file(
+    zip: &mut Zip,
+    entry: &str,
+    path: &Path,
+    cancel: &AtomicBool,
+    tick: impl FnMut(u64),
+) -> Result<bool> {
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Stored)
         .large_file(true);
-    zip.start_file(format!("{VIDEOS}{name}"), options)?;
+    zip.start_file(entry, options)?;
     let mut from = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     copy(&mut from, zip, cancel, tick).with_context(|| format!("copying {}", path.display()))
 }
@@ -370,6 +425,10 @@ pub fn unpack_from(
 ) -> Result<Option<Unpacked>> {
     const NOT_ONE: &str = "this is not a shared project, or it did not arrive complete";
     let mut zip = ZipArchive::new(reader).context(NOT_ONE)?;
+    // Many videos made of the same bytes could fill the disk.
+    if zip.has_overlapping_files().context(NOT_ONE)? {
+        bail!(NOT_ONE);
+    }
     let mut json = Vec::new();
     zip.by_name(PROJECT)
         .context(NOT_ONE)?
@@ -434,34 +493,46 @@ fn unpack_into(
         .filter_map(|i| zip.by_index_raw(i).ok().map(|f| f.compressed_size()))
         .sum();
     let mut done = 0;
-    for source in &mut project.sources {
-        // Only the name counts, wherever the project says the video is.
-        let name = source
-            .file_path
+    let voices = files::beside(project_file);
+    if !project.voice_overs.is_empty() {
+        fs::create_dir(&voices)?;
+    }
+    let from_videos = project.sources.iter_mut().map(|s| {
+        s.relative_path = None;
+        let folder = (VIDEOS, dir.join(VIDEOS), is_entry_name as fn(&str) -> bool);
+        (&s.display_name, &mut s.file_path, folder)
+    });
+    let from_voices = project.voice_overs.iter_mut().map(|v| {
+        v.relative_path = None;
+        let folder = (VOICES, voices.clone(), files::is_name as fn(&str) -> bool);
+        (&v.name, &mut v.sound, folder)
+    });
+    for (title, path, (prefix, folder, is_ours)) in from_videos.chain(from_voices) {
+        // Only the name counts, wherever the project says the file is.
+        let name = path
             .to_str()
-            .and_then(|p| p.strip_prefix(VIDEOS))
-            .filter(|n| is_entry_name(n))
-            .ok_or_else(|| anyhow!("{} is not in the file", source.display_name))?
+            .and_then(|p| p.strip_prefix(prefix))
+            .filter(|n| is_ours(n))
+            .ok_or_else(|| anyhow!("{title} is not in the file"))?
             .to_owned();
-        let to = dir.join(VIDEOS).join(&name);
+        let to = folder.join(&name);
         let mut from = zip
-            .by_name(&format!("{VIDEOS}{name}"))
-            .with_context(|| format!("{} is not in the file", source.display_name))?;
+            .by_name(&format!("{prefix}{name}"))
+            .with_context(|| format!("{title} is not in the file"))?;
         // Packed videos could turn out thousands of times as big.
         if from.compression() != CompressionMethod::Stored {
-            bail!("{} is packed in an unknown way", source.display_name);
+            bail!("{title} is packed in an unknown way");
         }
         let mut file = File::options().write(true).create_new(true).open(&to)?;
         let copied = copy(&mut from, &mut file, cancel, |bytes| {
             done += bytes;
             progress(done as f32 / total.max(1) as f32);
         })
-        .with_context(|| format!("unpacking {}", source.display_name))?;
+        .with_context(|| format!("unpacking {title}"))?;
         if !copied {
             return Ok(false);
         }
-        source.file_path = to;
-        source.relative_path = None;
+        *path = to;
     }
     project.save(project_file)?;
     Ok(true)
@@ -472,9 +543,9 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
-    #[cfg(feature = "ffmpeg")]
-    use crate::model::ClipCut;
-    use crate::model::{FrameRate, SourceId, SourceVideo};
+    use crate::model::{
+        ClipCut, ClipId, ComparisonLayer, FrameRate, SourceId, SourceVideo, TalkView,
+    };
 
     static GO: AtomicBool = AtomicBool::new(false);
 
@@ -638,6 +709,127 @@ mod tests {
         assert!(gone.to_string().contains("a.mp4 was not found"), "{gone}");
     }
 
+    fn voice_over(name: &str, sound: PathBuf, clips: &[u64]) -> VoiceOver {
+        VoiceOver {
+            id: 9,
+            name: name.into(),
+            sound,
+            relative_path: None,
+            seconds: 1.0,
+            layers: clips
+                .iter()
+                .map(|&c| ComparisonLayer::new(ClipId(c), 1.0))
+                .collect(),
+            view: TalkView::default(),
+            changes: Vec::new(),
+            picture: Vec::new(),
+            drawings: Vec::new(),
+            clips: Vec::new(),
+            clip_gone: false,
+        }
+    }
+
+    #[test]
+    fn voice_overs_go_along() {
+        let dir = Dir::new("voices");
+        let mut p = Project::new();
+        let video = dir.0.join("a.mp4");
+        fs::write(&video, "video").expect("video");
+        let source = add(&mut p, &video, 100);
+        for _ in 0..2 {
+            let c = ClipCut::new(p.new_clip_id(), source);
+            p.upsert_clip(c);
+        }
+        let [a, b] = [p.clips[0].id.0, p.clips[1].id.0];
+        for (name, file, clips) in [
+            ("One", "voice-1.m4a", &[a][..]),
+            ("Both", "voice-5.m4a", &[a, b]),
+            ("Again", "elsewhere/voice-1.m4a", &[a, b]),
+        ] {
+            let sound = dir.0.join(file);
+            fs::create_dir_all(sound.parent().expect("folder")).expect("folder");
+            fs::write(&sound, name).expect("sound");
+            p.voice_overs.push(voice_over(name, sound, clips));
+        }
+        let to = dir.0.join("there/day.paddlecompare");
+        write(p.clone(), true, &to, &[], &GO, &|_| {}).expect("write");
+        let first = unpacked(&to);
+        let there = Project::load(&first.project).expect("load");
+        let folder = dir.0.join("there/day/day voice-overs");
+        let sounds: Vec<_> = there
+            .voice_overs
+            .iter()
+            .map(|v| (v.sound.clone(), fs::read_to_string(&v.sound).expect("read")))
+            .collect();
+        assert_eq!(
+            sounds,
+            [
+                (folder.join("voice-1.m4a"), "One".to_owned()),
+                (folder.join("voice-5.m4a"), "Both".to_owned()),
+                (folder.join("voice-2.m4a"), "Again".to_owned())
+            ]
+        );
+        // They are where saving puts them.
+        let paths: Vec<_> = sounds.into_iter().map(|(path, _)| path).collect();
+        assert!(
+            files::bring(&paths, &first.project)
+                .expect("bring")
+                .is_empty()
+        );
+
+        // Another file is never taken for a recording.
+        let mut other = p.clone();
+        other.voice_overs[0].sound = video.clone();
+        let refused = write(other, true, &to, &[], &GO, &|_| {}).expect_err("a video");
+        assert!(refused.to_string().contains("sound of One"), "{refused}");
+
+        // Only one run: what is said about both stays here.
+        p.keep_clips(&[ClipId(a)]);
+        assert_eq!(p.voice_overs.len(), 1);
+        fs::remove_file(&p.voice_overs[0].sound).expect("remove");
+        let gone = write(p, true, &to, &[], &GO, &|_| {}).expect_err("missing");
+        assert!(gone.to_string().contains("sound of One"), "{gone}");
+    }
+
+    #[test]
+    fn made_up_names_of_sounds_are_refused() {
+        let dir = Dir::new("hostile-voice");
+        let there = dir.0.join("there");
+        let make = |claimed: &str, entry: &str, method: CompressionMethod| {
+            let mut p = Project::new();
+            p.voice_overs.push(voice_over("One", claimed.into(), &[1]));
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            let options = SimpleFileOptions::default().compression_method(method);
+            zip.start_file(PROJECT, options).expect("start");
+            zip.write_all(&serde_json::to_vec(&p).expect("json"))
+                .expect("json");
+            zip.start_file(entry, options).expect("start");
+            zip.write_all(&[7; 5000]).expect("sound");
+            zip.finish().expect("zip")
+        };
+        let (stored, packed) = (CompressionMethod::Stored, CompressionMethod::Deflated);
+        for (claimed, entry, method) in [
+            (
+                "voices/../../voice-1.m4a",
+                "voices/../../voice-1.m4a",
+                stored,
+            ),
+            ("/tmp/voice-1.m4a", "/tmp/voice-1.m4a", stored),
+            ("voices/voice-/1.m4a", "voices/voice-/1.m4a", stored),
+            ("voices/voice-1.sh", "voices/voice-1.sh", stored),
+            ("voices/voice-1.m4a", "voices/voice-2.m4a", stored),
+            ("voices/voice-1.m4a", "voices/voice-1.m4a", packed),
+        ] {
+            let zip = make(claimed, entry, method);
+            let done = unpack_from(zip, &there, "x", &GO, &|_| {});
+            assert!(done.is_err(), "{claimed}");
+            assert!(dir.names("there").is_empty(), "{claimed}");
+            assert_eq!(dir.names(""), ["there"], "{claimed}");
+        }
+        let zip = make("voices/voice-1.m4a", "voices/voice-1.m4a", stored);
+        assert!(unpack_from(zip, &there, "x", &GO, &|_| {}).is_ok());
+    }
+
     #[test]
     fn a_made_up_file_stays_in_its_folder() {
         let dir = Dir::new("hostile");
@@ -740,5 +932,63 @@ mod tests {
                 assert!(off.abs() < 0.01, "the click is {off} s off");
             }
         }
+    }
+
+    /// Files of cameras whose clock does not begin at 0.
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn shared_runs_keep_sound_and_picture_together() {
+        use crate::export::audio::tests::{flash_and_tone, flashes};
+        crate::video::init_backend().expect("video");
+        let dir = Dir::new("clocks");
+        for (n, video) in flashes(&dir.0).into_iter().enumerate() {
+            let mut p = Project::new();
+            let source = add(&mut p, &video, 100);
+            clip(&mut p, source, "run", [40, 50, 75]);
+            let to = dir.0.join(format!("there/{n}.paddlecompare"));
+            write(p, false, &to, &[], &GO, &|_| {})
+                .expect("write")
+                .expect("not cancelled");
+            let there = Project::load(&unpacked(&to).project).expect("load");
+            let sync = there.clips[0].sync_frame;
+            let (white, tone) = flash_and_tone(&there.sources[0].file_path);
+            assert_eq!(white, sync, "{}", video.display());
+            let off = tone - sync as f64;
+            assert!(off.abs() < 0.7, "{}: {off} frames", video.display());
+        }
+    }
+
+    /// A video that says it is longer than it is, up to its end.
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn a_run_at_the_end_of_a_cut_video_can_be_shared() {
+        crate::video::init_backend().expect("video");
+        let dir = Dir::new("cut");
+        let Some(whole) = crate::export::audio::tests::flashes(&dir.0)
+            .into_iter()
+            .next()
+        else {
+            return; // no ffmpeg program
+        };
+        let cut = dir.0.join("cut.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", "1.32", "-i"])
+            .arg(&whole)
+            .args(["-c", "copy"])
+            .arg(&cut)
+            .status();
+        assert!(made.is_ok_and(|s| s.success()));
+        let frames = video::probe(&cut).expect("probe").total_frames;
+        assert!(frames > 67, "the test needs a file that says too much");
+        let mut p = Project::new();
+        let source = add(&mut p, &cut, frames);
+        clip(&mut p, source, "run", [10, 17, frames - 1]);
+        let to = dir.0.join("there/cut.paddlecompare");
+        write(p, false, &to, &[], &GO, &|_| {})
+            .expect("write")
+            .expect("not cancelled");
+        let there = Project::load(&unpacked(&to).project).expect("load");
+        let c = &there.clips[0];
+        assert_eq!(c.out_frame - c.in_frame, frames - 11);
     }
 }

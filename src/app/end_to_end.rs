@@ -18,7 +18,10 @@ use crate::engine::RenderEngine;
 use crate::export::{ExportEvent, ExportFrame, ExportJob, ExportKind};
 use crate::model::{HullKeyFrame, Project, Pt};
 use crate::updates::Update;
-use crate::{AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, SettingsBridge};
+use crate::{
+    AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, NoteArea, NoteItem,
+    NotesBridge, ResultsBridge, SettingsBridge, TeleTool, TimelineTick, VoiceBridge,
+};
 
 const DIR: &str = "RVC_TEST_DIR";
 
@@ -80,6 +83,14 @@ fn run_apart(name: &str, prepare: impl FnOnce(&Path) -> bool) {
     fs::create_dir_all(dir.join("bin")).expect("dir");
     if !prepare(&dir) {
         return; // no ffmpeg program here
+    }
+    // Never the speakers or the microphone of this computer: a test that has
+    // no stand-ins of its own is silent.
+    for (name, script) in [("pw-cat", "exec cat > /dev/null"), ("pw-record", "exit 1")] {
+        let own = dir.join("bin").join(name);
+        if !own.exists() {
+            program(&own, script);
+        }
     }
     let path = env::join_paths(
         std::iter::once(dir.join("bin"))
@@ -267,6 +278,60 @@ fn a_project_goes_to_somebody_else_in_one_file() {
     });
 }
 
+#[test]
+fn notes_belong_to_a_moment_of_a_run() {
+    run_apart("notes", |dir| {
+        video(&dir.join("a.mp4"), "320x180", 25, 8, 440)
+            && video(&dir.join("b.mp4"), "320x180", 50, 6, 880)
+    });
+}
+
+#[test]
+fn a_note_being_written_is_never_lost_unasked() {
+    run_apart("typing", |dir| {
+        video(&dir.join("a.mp4"), "320x180", 25, 8, 440)
+            && video(&dir.join("b.mp4"), "320x180", 50, 6, 880)
+    });
+}
+
+/// The file dialog is a stand-in that chooses what is written in `answer`.
+#[test]
+fn official_times_come_beside_the_measured_ones() {
+    run_apart("official", |dir| {
+        program(
+            &dir.join("bin/zenity"),
+            &format!("cat '{}/answer'", dir.display()),
+        );
+        let list = crate::results::tests::race_pdf();
+        fs::write(dir.join("results.pdf"), &list).expect("list");
+        fs::write(dir.join("half.pdf"), &list[..list.len() / 2]).expect("half");
+        video(&dir.join("run.mp4"), "320x180", 25, 4, 440)
+    });
+}
+
+/// The microphone is a stand-in with a tone of 440 Hz, or gives nothing once
+/// there is a file `broken`; the file dialog one that chooses what is written
+/// in `answer`.
+#[test]
+fn a_coach_talks_over_the_comparison() {
+    run_apart("speaking", |dir| {
+        let at = dir.display();
+        program(
+            &dir.join("bin/pw-cat"),
+            &format!("exec cat > '{at}'/sound-$$.raw"),
+        );
+        program(
+            &dir.join("bin/pw-record"),
+            &format!(
+                "test -e '{at}/broken' && exit 1\nexec ffmpeg -v error -re -f lavfi -i 'sine=frequency=440:sample_rate=48000:samples_per_frame=480' -af volume=12dB -ac 1 -f f32le -flush_packets 1 -"
+            ),
+        );
+        program(&dir.join("bin/zenity"), &format!("cat '{at}/answer'"));
+        video(&dir.join("a.mp4"), "320x180", 25, 6, 880)
+            && video(&dir.join("b.mp4"), "320x180", 25, 6, 880)
+    });
+}
+
 struct App {
     ui: AppWindow,
     c: Rc<Controller>,
@@ -327,6 +392,40 @@ impl App {
         let window = self.ui.window();
         window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    fn type_text(&self, text: &str) {
+        text.chars().for_each(|c| self.key(c));
+    }
+
+    /// Where a control is, by what a screen reader calls it.
+    fn place(&self, label: &str) -> [f32; 4] {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&self.ui, label)
+            .next()
+            .map(|e| place(&e))
+            .unwrap_or_else(|| panic!("no control called {label}"))
+    }
+
+    /// Goes to a control with the Tab key, and presses it with Space.
+    async fn press_by_key(&self, label: &str) {
+        let to = self.place(label);
+        for _ in 0..200 {
+            self.key(slint::platform::Key::Tab);
+            wait(1).await;
+            let ring = ElementQuery::from_root(&self.ui)
+                .match_descendants()
+                .match_type_name("FocusRing")
+                .find_all()
+                .into_iter()
+                // Its frame is only there with the keyboard.
+                .find(|r| r.query_descendants().find_first().is_some());
+            if ring.is_some_and(|r| place(&r) == to) {
+                self.key(" ");
+                wait(20).await;
+                return;
+            }
+        }
+        panic!("Tab does not reach {label}");
     }
 
     /// Opens a workspace. Without a screen Slint does not notice the change
@@ -391,6 +490,12 @@ impl App {
         found.dedup();
         found
     }
+}
+
+/// Left, top, width and height.
+fn place(e: &i_slint_backend_testing::ElementHandle) -> [f32; 4] {
+    let (at, size) = (e.absolute_position(), e.size());
+    [at.x, at.y, size.width, size.height]
 }
 
 /// Clicks the button a screen reader calls `label`.
@@ -663,6 +768,1143 @@ fn sharing() {
     play(|dir| async move { sharing_script(&dir).await });
 }
 
+#[test]
+#[ignore = "run by notes_belong_to_a_moment_of_a_run"]
+fn notes() {
+    play(|dir| async move { notes_script(&dir).await });
+}
+
+async fn notes_script(dir: &Path) {
+    use slint::platform::Key;
+    let app = start();
+    let (e, k, n) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+        app.ui.global::<NotesBridge>(),
+    );
+    let (a, s) = (
+        app.ui.global::<AppBridge>(),
+        app.ui.global::<SettingsBridge>(),
+    );
+    s.set_auto_proxies(false);
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let write = async |text: &str| {
+        app.key("a");
+        assert!(n.get_writing() >= 0, "{}", app.status());
+        wait(20).await;
+        for c in text.chars() {
+            app.key(c);
+        }
+        app.key(Key::Return);
+        wait(20).await;
+        assert_eq!(n.get_writing(), -1);
+    };
+    // Frame and text of a clip's notes in the project.
+    let notes = |clip: usize| -> Vec<(u64, String)> {
+        app.project().clips[clip]
+            .moment_notes
+            .iter()
+            .map(|n| (n.frame, n.text.clone()))
+            .collect()
+    };
+    let note = |frame: u64, text: &str| (frame, text.to_owned());
+    let list = |m: slint::ModelRc<NoteItem>| -> Vec<String> {
+        m.iter()
+            .map(|n| format!("{} {} {}", n.time, n.who, n.text))
+            .collect()
+    };
+    let over = |m: slint::ModelRc<NoteArea>| -> Vec<(f32, String)> {
+        m.iter()
+            .flat_map(|a| {
+                let notes: Vec<_> = a.notes.iter().map(|n| (a.x, n.text.into())).collect();
+                notes
+            })
+            .collect()
+    };
+    let ticks = |m: slint::ModelRc<TimelineTick>| m.iter().filter(|t| t.kind == 11).count();
+    let frame = || app.c.state.borrow().editor.frame;
+    let master = || app.c.state.borrow().compare.master;
+
+    app.key("a");
+    assert_eq!(app.status(), "Select a source video first");
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+
+    // On a clip that is not saved yet; saving keeps it.
+    e.invoke_select_source(0);
+    e.invoke_new_clip();
+    e.invoke_jump_to(35);
+    write("Early").await;
+    assert!(app.c.has_unsaved_work(), "a note is work");
+    for (at, set) in [(10, 0), (180, 1), (30, 2)] {
+        e.invoke_jump_to(at);
+        match set {
+            0 => e.invoke_set_in(),
+            1 => e.invoke_set_out(),
+            _ => e.invoke_set_sync(),
+        }
+    }
+    e.set_clip_name("One".into());
+    e.set_paddler("Ann".into());
+    e.invoke_run_edited();
+    e.invoke_save_clip();
+    assert_eq!(notes(0), [note(35, "Early")]);
+
+    // On a saved one straight into the project, letters that are keys too.
+    e.invoke_jump_to(80);
+    write("Late, as before.").await;
+    assert_eq!(notes(0)[1], note(80, "Late, as before."));
+    assert_eq!(app.status(), "Note written");
+    assert_eq!(
+        list(n.get_clip_notes()),
+        ["+00:00.200  Early", "+00:02.000  Late, as before."]
+    );
+    assert_eq!(ticks(e.get_ticks()), 2);
+    let shown = || over(n.get_clip_shown());
+    assert_eq!(shown(), [(0.0, "Late, as before.".into())]);
+    app.key(Key::RightArrow);
+    assert!(shown().is_empty(), "paused, only at its own frame");
+    app.key(",");
+    assert_eq!(frame(), 80);
+    app.key(",");
+    app.key(",");
+    assert_eq!(
+        (frame(), app.status().as_str()),
+        (35, "That was the first note")
+    );
+    app.key(".");
+    assert_eq!(frame(), 80);
+
+    // Undo and redo.
+    wait(1200).await;
+    app.key("a");
+    assert!(n.get_changing());
+    assert_eq!(n.get_text(), "Late, as before.");
+    // Writing goes on at the end.
+    wait(20).await;
+    app.key("!");
+    assert_eq!(n.get_text(), "Late, as before.!");
+    n.set_text("Late".into());
+    wait(20).await;
+    app.key(Key::Return);
+    assert_eq!(notes(0)[1], note(80, "Late"));
+    wait(1200).await;
+    a.invoke_undo();
+    assert_eq!(notes(0)[1], note(80, "Late, as before."));
+    assert!(list(n.get_clip_notes())[1].ends_with("as before."));
+    a.invoke_redo();
+    assert_eq!(notes(0)[1], note(80, "Late"));
+    assert_eq!(
+        app.c.state.borrow().editor.draft.moment_notes[1].text,
+        "Late"
+    );
+
+    // Esc leaves it as it was, and the keys belong to the video again.
+    app.key("a");
+    wait(20).await;
+    app.key("x");
+    app.key(Key::Escape);
+    wait(20).await;
+    assert_eq!((n.get_writing(), notes(0).len()), (-1, 2));
+    app.key(Key::RightArrow);
+    assert_eq!((frame(), &notes(0)[1]), (81, &note(80, "Late")));
+    // Not outside the clip.
+    e.invoke_jump_to(190);
+    app.key("a");
+    assert_eq!(n.get_writing(), -1);
+    assert_eq!(app.status(), "Notes must lie between In and Out");
+    // The field goes with its clip.
+    e.invoke_jump_to(90);
+    app.key("a");
+    assert_eq!(n.get_writing(), 0);
+    app.cut(1, "Two", [0, 50, 250]);
+    assert_eq!((n.get_writing(), notes(1).len()), (-1, 0));
+
+    // Played to, a note stays for a while, also when paused there.
+    e.invoke_select_clip(0);
+    e.invoke_jump_to(77);
+    assert!(shown().is_empty());
+    app.key("l");
+    until("both notes", || shown().len() == 2).await;
+    until("a later frame", || frame() > 84).await;
+    app.key("k");
+    assert_eq!(shown().len(), 2);
+    app.key(Key::RightArrow);
+    assert!(shown().is_empty());
+
+    // In the comparison: the second video has twice the frames.
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    k.set_side_tab(4);
+    wait(20).await;
+    assert_eq!(
+        list(n.get_compared_notes()),
+        ["+00:00.200 Ann Early", "+00:02.000 Ann Late"]
+    );
+    app.c.seek_master(25);
+    app.key("a");
+    assert_eq!((n.get_writing(), n.get_runs().row_count()), (1, 2));
+    assert_eq!(n.get_run(), 0);
+    wait(20).await;
+    press(&app, "Note for Two");
+    assert_eq!(n.get_run(), 1);
+    wait(20).await;
+    for c in "Too far left".chars() {
+        app.key(c);
+    }
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(1), [note(100, "Too far left")]);
+    assert_eq!(
+        list(n.get_compared_notes())[1],
+        "+00:01.000 Two Too far left"
+    );
+    assert_eq!(ticks(k.get_ticks()), 3);
+    app.key(".");
+    assert_eq!(master(), 50);
+    app.key(",");
+    assert_eq!(master(), 25);
+
+    // Side by side it is on its own run's picture; the switch hides it, and
+    // is remembered.
+    let shown = || over(n.get_compared_shown());
+    assert_eq!(shown(), [(0.0, "Too far left".into())]);
+    k.set_layout(1);
+    k.invoke_toggles_changed();
+    assert_eq!(shown(), [(0.5, "Too far left".into())]);
+    k.set_tool_group(3);
+    wait(20).await;
+    press(&app, "Notes");
+    assert!(shown().is_empty());
+    assert!(!super::settings::load().show_notes);
+    press(&app, "Notes");
+    assert_eq!(shown().len(), 1);
+
+    // The viewer for a second screen has it too, and lets it go with the rest.
+    a.invoke_pop_out_viewer();
+    let second = || {
+        let viewer = app.c.viewer.borrow();
+        over(viewer.as_ref().expect("viewer").get_overlay_notes())
+    };
+    assert_eq!(second(), shown());
+    app.c.seek_master(0);
+    assert!(second().is_empty());
+    app.c.seek_master(25);
+    assert_eq!(second().len(), 1);
+    app.c
+        .viewer
+        .borrow_mut()
+        .take()
+        .expect("viewer")
+        .hide()
+        .expect("hide");
+
+    // Before its start a run cannot be chosen; the first one can.
+    app.c.seek_master(-22);
+    app.key("a");
+    let can: Vec<bool> = n.get_runs().iter().map(|r| r.can).collect();
+    assert_eq!(can, [false, true]);
+    assert_eq!(n.get_run(), 1);
+    app.key(Key::Escape);
+    wait(20).await;
+
+    // From the list, with the clip open in the Clip Editor.
+    press(&app, "Change the note: Ann, +00:02.000");
+    assert_eq!(
+        (master(), n.get_run(), n.get_text().as_str()),
+        (50, 0, "Late")
+    );
+    n.set_text("  Late on the left ".into());
+    wait(20).await;
+    app.key(Key::Return);
+    assert_eq!(notes(0)[1], note(80, "Late on the left"));
+    assert_eq!(
+        app.c.state.borrow().editor.draft.moment_notes[1].text,
+        "Late on the left"
+    );
+    wait(20).await;
+    press(&app, "Remove the note: Ann, +00:00.200");
+    assert_eq!(notes(0), [note(80, "Late on the left")]);
+    assert_eq!(app.c.state.borrow().editor.draft.moment_notes.len(), 1);
+
+    // Everything has a name, also with the field open.
+    app.key("a");
+    wait(20).await;
+    assert_eq!(app.unnamed_controls(), Vec::<String>::new());
+    app.key(Key::Escape);
+    wait(20).await;
+    // Theatre mode has the field and the notes too.
+    a.set_theatre(true);
+    wait(50).await;
+    app.c.seek_master(60);
+    app.key("a");
+    wait(20).await;
+    for c in "Good".chars() {
+        app.key(c);
+    }
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(0)[1], note(90, "Good"));
+    a.set_theatre(false);
+    wait(20).await;
+    app.show_tab(0);
+    wait(20).await;
+    app.key("a");
+    wait(20).await;
+    assert_eq!(app.unnamed_controls(), Vec::<String>::new());
+    app.key(Key::Escape);
+
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
+#[test]
+#[ignore = "run by a_note_being_written_is_never_lost_unasked"]
+fn typing() {
+    play(|dir| async move { typing_script(&dir).await });
+}
+
+async fn typing_script(dir: &Path) {
+    use slint::platform::Key;
+    let app = start();
+    let (e, k, n, a) = (
+        app.ui.global::<EditorBridge>(),
+        app.ui.global::<CompareBridge>(),
+        app.ui.global::<NotesBridge>(),
+        app.ui.global::<AppBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let window = app.ui.window();
+    window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "One", [10, 30, 180]);
+    app.cut(1, "Two", [0, 50, 250]);
+    let notes = |clip: usize| -> Vec<(u64, String)> {
+        let notes = app.project().clips[clip].moment_notes.clone();
+        notes.into_iter().map(|n| (n.frame, n.text)).collect()
+    };
+    let note = |frame: u64, text: &str| (frame, text.to_owned());
+    let frame = || app.c.state.borrow().editor.frame;
+    let master = || app.c.state.borrow().compare.master;
+    // Opens the field in the Clip Editor and types.
+    let begin = async |at: i32, text: &str| {
+        e.invoke_jump_to(at);
+        app.key("a");
+        wait(20).await;
+        app.type_text(text);
+        assert_eq!((n.get_writing(), n.get_text().as_str()), (0, text));
+    };
+    // As a click on the video does.
+    let to_video = async || {
+        a.set_focus_request(a.get_focus_request() + 1);
+        wait(20).await;
+    };
+
+    // A second A goes on with the note, also somewhere else in the video.
+    e.invoke_select_clip(0);
+    begin(80, "Left").await;
+    to_video().await;
+    app.key(Key::RightArrow);
+    assert_eq!((frame(), n.get_text().as_str()), (81, "Left"));
+    app.key("a");
+    wait(20).await;
+    app.type_text(" hand");
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(0), [note(80, "Left hand")]);
+
+    // Another note is opened from the list: the first one is written.
+    begin(100, "Good").await;
+    press(&app, "Change the note: +00:02.000");
+    wait(20).await;
+    app.key("!");
+    assert_eq!((frame(), n.get_text().as_str()), (80, "Left hand!"));
+    press(&app, "Change the note: +00:02.000");
+    wait(20).await;
+    app.key("!");
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!(notes(0), [note(80, "Left hand!!"), note(100, "Good")]);
+
+    // Removed with the keyboard, the video has it again.
+    app.press_by_key("Remove the note: +00:02.800").await;
+    assert_eq!(notes(0), [note(80, "Left hand!!")]);
+    app.key(Key::RightArrow);
+    assert_eq!(frame(), 81);
+
+    // Saving the clip, starting another and opening another keep the text.
+    begin(120, "Saved").await;
+    e.invoke_save_clip();
+    assert_eq!((n.get_writing(), &notes(0)[1]), (-1, &note(120, "Saved")));
+    assert_eq!(app.status(), "Note written, and clip “One” saved");
+    begin(121, "New").await;
+    e.invoke_new_clip();
+    assert_eq!(notes(0)[2], note(121, "New"));
+    assert!(app.c.state.borrow().editor.draft.moment_notes.is_empty());
+    assert_eq!(app.status(), "Note written");
+    e.invoke_select_clip(0);
+    begin(122, "Clip").await;
+    e.invoke_select_clip(1);
+    assert_eq!(
+        (notes(0)[3].clone(), notes(1).len()),
+        (note(122, "Clip"), 0)
+    );
+    e.invoke_select_clip(0);
+    begin(123, "Video").await;
+    e.invoke_select_source(1);
+    assert_eq!(notes(0)[4], note(123, "Video"));
+
+    // Of a clip that was not saved, undo brings it back with the clip.
+    begin(40, "Draft").await;
+    e.invoke_select_clip(0);
+    assert!(app.status().contains("was not saved"), "{}", app.status());
+    a.invoke_undo();
+    let draft = || {
+        let draft = &app.c.state.borrow().editor.draft;
+        let texts = draft.moment_notes.iter().map(|n| n.text.clone());
+        texts.collect::<Vec<_>>()
+    };
+    assert_eq!(draft(), ["Draft"]);
+    e.invoke_new_clip();
+
+    // So it does with the note of a deleted clip.
+    e.invoke_select_clip(0);
+    begin(124, "Deleted").await;
+    e.invoke_delete_clip(0);
+    assert_eq!(app.project().clips.len(), 1);
+    a.invoke_undo();
+    assert_eq!(notes(0)[5], note(124, "Deleted"));
+
+    // A note after Out, when that was moved, is marked in the list.
+    e.invoke_select_clip(0);
+    let marked = "+00:02.000, outside In and Out: Left hand!!";
+    let is_marked = || {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, marked)
+            .next()
+            .is_some()
+    };
+    wait(20).await;
+    assert!(!is_marked());
+    e.invoke_jump_to(70);
+    e.invoke_set_out();
+    wait(20).await;
+    assert!(is_marked());
+    e.invoke_jump_to(180);
+    e.invoke_set_out();
+    wait(20).await;
+    assert!(!is_marked());
+
+    // Another workspace; the view there has the keyboard.
+    begin(125, "Tab").await;
+    app.show_tab(1);
+    assert_eq!((n.get_writing(), &notes(0)[6]), (-1, &note(125, "Tab")));
+    for clip in [0, 1] {
+        k.invoke_add_layer(clip);
+    }
+    wait(20).await;
+    app.c.seek_master(20);
+    app.key(Key::RightArrow);
+    assert_eq!(master(), 21);
+
+    // A run chosen with the keyboard: typing goes on.
+    app.key("a");
+    wait(20).await;
+    app.type_text("Too ");
+    app.press_by_key("Note for Two").await;
+    app.type_text("far");
+    assert_eq!((n.get_run(), n.get_text().as_str()), (1, "Too far"));
+    let run = |label: &str| {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&app.ui, label)
+            .next()
+            .map(|r| (r.accessible_checkable(), r.accessible_checked()))
+    };
+    let radio = |on| Some((Some(true), Some(on)));
+    assert_eq!(
+        (run("Note for One"), run("Note for Two")),
+        (radio(false), radio(true))
+    );
+    // Its run is taken out of the comparison.
+    k.invoke_remove_layer(1);
+    until("the note", || n.get_writing() == -1).await;
+    assert_eq!(notes(1), [note(92, "Too far")]);
+    k.invoke_add_layer(1);
+
+    // Many runs are on several lines, all of them in the field.
+    app.key("a");
+    wait(20).await;
+    let name = |i: usize| format!("A paddler with a long name, run {i}");
+    let runs: Vec<_> = (0..9)
+        .map(|i| crate::NoteRun {
+            name: name(i).into(),
+            can: true,
+            ..Default::default()
+        })
+        .collect();
+    n.set_runs(slint::ModelRc::from(runs.as_slice()));
+    wait(20).await;
+    let [_, bottom, ..] = app.place("Text of the note");
+    let places: Vec<_> = (0..9)
+        .map(|i| app.place(&format!("Note for {}", name(i))))
+        .collect();
+    let [left, top, ..] = places[0];
+    for (i, [x, y, w, h]) in places.iter().enumerate() {
+        assert!(*w >= 130.0 && *x >= left && x + w <= left + 600.0 && *y >= top);
+        assert!(y + h <= bottom, "{places:?} and {bottom}");
+        let covered = |[x2, y2, w2, h2]: &[f32; 4]| {
+            x < &(x2 + w2) && x2 < &(x + w) && y < &(y2 + h2) && y2 < &(y + h)
+        };
+        assert!(!places[..i].iter().any(covered), "{places:?}");
+    }
+    app.key(Key::Escape);
+    wait(20).await;
+    assert_eq!(n.get_writing(), -1);
+
+    // The viewer goes from note to note, whatever the main window shows.
+    app.show_tab(0);
+    a.invoke_pop_out_viewer();
+    let to_viewer = |key: &str| {
+        let viewer = app.c.viewer.borrow();
+        let window = viewer.as_ref().expect("viewer").window();
+        window.dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        window.dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    };
+    if let Some(viewer) = app.c.viewer.borrow().as_ref() {
+        let event = WindowEvent::WindowActiveChanged(true);
+        viewer.window().dispatch_event(event);
+    }
+    wait(20).await;
+    app.c.seek_master(0);
+    to_viewer(".");
+    assert_eq!(master(), 21);
+    to_viewer(".");
+    assert_eq!(master(), 50);
+    to_viewer(",");
+    assert_eq!(master(), 21);
+    to_viewer("a");
+    wait(20).await;
+    assert_eq!(n.get_writing(), -1);
+    let viewer = app.c.viewer.borrow_mut().take().expect("viewer");
+    viewer.hide().expect("hide");
+
+    // Another project, or closing: the note is work, and the question has the
+    // keyboard.
+    e.invoke_select_clip(0);
+    for (at, leave) in [(126, false), (127, true)] {
+        app.c.state.borrow_mut().dirty = false;
+        begin(at, "Work").await;
+        if leave {
+            window.dispatch_event(WindowEvent::CloseRequested);
+        } else {
+            a.invoke_new_project();
+        }
+        assert!(!a.get_unsaved_prompt().is_empty());
+        wait(20).await;
+        assert_eq!(notes(0).last(), Some(&note(at as u64, "Work")));
+        app.key(Key::Escape);
+        assert!(a.get_unsaved_prompt().is_empty());
+        wait(20).await;
+        app.key(Key::RightArrow);
+        assert_eq!(frame(), at as u64 + 1);
+    }
+    // Without a word in it, it is none.
+    app.c.state.borrow_mut().dirty = false;
+    begin(130, "").await;
+    assert!(super::may_quit());
+    app.ui.hide().expect("hide");
+}
+
+#[test]
+#[ignore = "run by official_times_come_beside_the_measured_ones"]
+fn official() {
+    play(|dir| async move { official_script(&dir).await });
+}
+
+async fn official_script(dir: &Path) {
+    use crate::model::{GateKind, LineSeg, TriggerGate};
+    use slint::platform::Key;
+    let app = start();
+    let (a, e) = (
+        app.ui.global::<AppBridge>(),
+        app.ui.global::<EditorBridge>(),
+    );
+    let (r, l) = (
+        app.ui.global::<ResultsBridge>(),
+        app.ui.global::<LeaderboardBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    r.invoke_start();
+    assert!(!r.get_open(), "there is no run yet");
+    let run = vec![dir.join("run.mp4")];
+    app.c.spawn(move |c| c.import_paths(run));
+    until("import", || app.project().sources.len() == 1).await;
+    // Three seconds from start to finish; the second one stays open.
+    for (id, kind) in [(901, GateKind::Start), (902, GateKind::Finish)] {
+        app.c
+            .state
+            .borrow_mut()
+            .project
+            .setup
+            .gates
+            .push(TriggerGate {
+                id,
+                name: "Gate".into(),
+                kind,
+                line: LineSeg::default(),
+                distance_m: None,
+            });
+    }
+    for name in ["One", "Two"] {
+        app.cut(0, name, [0, 10, 90]);
+        e.set_paddler("EXAMPLE, Ann".into());
+        e.invoke_run_edited();
+        app.c
+            .state
+            .borrow_mut()
+            .editor
+            .draft
+            .gate_frames
+            .extend([(901, 5), (902, 80)]);
+        app.c.commit_draft();
+    }
+    wait(1000).await; // an undo step of its own
+    let official = || {
+        let p = app.project();
+        let runs = p.clips.iter().map(|c| c.run.official.clone());
+        runs.map(|o| o.map(|o| (o.run, o.seconds)))
+            .collect::<Vec<_>>()
+    };
+
+    r.invoke_start();
+    assert!(r.get_open());
+    fs::write(
+        dir.join("answer"),
+        dir.join("results.pdf").display().to_string(),
+    )
+    .expect("answer");
+    press(&app, "Choose a results list…");
+    until("the list", || !r.get_title().is_empty()).await;
+    assert_eq!(r.get_title(), "Weir Cup 2030 · 8 boats in 3 classes");
+    assert_eq!((r.get_rows().row_count(), r.get_problem()), (8, "".into()));
+    wait(20).await;
+    assert!(
+        app.unnamed_controls().is_empty(),
+        "{:?}",
+        app.unnamed_controls()
+    );
+    let clip = |i| r.get_clips().row_data(i).expect("clip");
+    assert_eq!(clip(0).measured, "measured 3.00");
+    assert_eq!(clip(0).official, "59.22 (+56.22)");
+    assert_eq!(clip(1).source, "Ann Example · WK1, run 2, place 1 of 3");
+    let which = "Check which run this is";
+    assert_eq!([clip(0).check, clip(1).check], [which; 2], "only a part");
+
+    // Another choice, by hand; the search finds it whatever the accents.
+    r.set_search("bea muhlen".into());
+    r.invoke_filter();
+    assert_eq!(r.get_rows().row_count(), 1);
+    r.set_search("".into());
+    r.set_class_index(2);
+    r.invoke_filter();
+    assert_eq!(r.get_rows().row_count(), 3, "all of MC2");
+    r.set_class_index(0);
+    r.invoke_filter();
+    r.set_clip_index(1);
+    wait(20).await;
+    press(&app, "Bèa Sämple, run 1, 60.69");
+    assert_eq!(clip(1).official, "60.69 (+57.69)");
+    assert_eq!(clip(1).check, "", "chosen by hand");
+    press(&app, "Take away the official time of One");
+    assert_eq!(clip(0).official, "");
+    r.set_clip_index(0);
+    wait(20).await;
+    press(&app, "Ann Example, run 1, 59.22");
+
+    // Nothing is kept before Enter, the main button; then only the two times.
+    assert_eq!(official(), [None, None]);
+    app.key(Key::Return);
+    assert!(!r.get_open(), "{}", app.status());
+    let both = [Some((1, Some(59.22))), Some((1, Some(60.69)))];
+    assert_eq!(official(), both);
+    assert!(app.c.results.borrow().is_none() && r.get_rows().row_count() == 0);
+    e.invoke_add_gate_penalty(3, 2);
+    assert_eq!(official(), both, "the clip in the editor has it too");
+    let file = dir.join("race.json");
+    app.project().save(&file).expect("save");
+    let saved = fs::read_to_string(&file).expect("read");
+    assert!(saved.contains("Weir Cup 2030"));
+    a.invoke_report_problem();
+    a.set_problem_open(false);
+    let report = a.get_problem_text();
+    for name in [
+        "Specimen",
+        "Placeholder",
+        "Tester",
+        "Sample",
+        "Sämple",
+        "Upper Weir",
+    ] {
+        assert!(!saved.contains(name) && !report.contains(name), "{name}");
+    }
+
+    // The leaderboard has a column more, beside the measured time.
+    app.show_tab(2);
+    let cells = |i: usize| {
+        let row = l.get_rows().row_data(i).expect("row");
+        row.iter().map(|c| String::from(c.text)).collect::<Vec<_>>()
+    };
+    assert_eq!(cells(0)[6..8], ["3.00", "59.22 (+56.22)"]);
+    l.invoke_sort_by(7, false);
+    assert_eq!(cells(0)[7], "60.69 (+57.69)");
+    // Its column fits too in the smallest window: the table ends 8 px before
+    // the edge.
+    let window = app.ui.window();
+    let size = window.size();
+    window.set_size(slint::LogicalSize::new(1200.0, 700.0));
+    wait(20).await;
+    let mut headings: Vec<_> = ElementQuery::from_root(&app.ui)
+        .match_descendants()
+        .match_type_name("TableViewColumn")
+        .find_all()
+        .iter()
+        .map(place)
+        .collect();
+    // Each is found several times.
+    headings.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    headings.dedup();
+    assert_eq!(headings.len(), 13, "{headings:?}");
+    let end = headings
+        .iter()
+        .map(|[x, _, w, _]| x + w)
+        .fold(0.0, f32::max);
+    assert!(end <= 1192.0, "the headings end at {end}");
+    window.set_size(size);
+
+    // It can be undone, and taken away again.
+    wait(1000).await;
+    a.invoke_undo();
+    assert_eq!(official(), [None, None]);
+    app.show_tab(2);
+    assert_eq!(cells(0).len(), 12);
+    a.invoke_redo();
+    assert_eq!(official(), both);
+    r.invoke_start();
+    wait(20).await;
+    assert_eq!(clip(0).source, "Weir Cup 2030 · WK1, run 1, place 1 of 3");
+    press(&app, "Take away the official time of Two");
+    press(&app, "Use these times");
+    assert_eq!(official(), [both[0], None]);
+    wait(20).await;
+    // Without a screen Slint only takes the window down when it looks for it,
+    // and one that was never gone does not take the keyboard again.
+    let mut left = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+        &app.ui,
+        "Use these times",
+    );
+    assert!(left.next().is_none());
+
+    // Dropped on the window, a list leaves what is there as it is and offers
+    // the other run to the other clip.
+    super::open_files(vec![dir.join("results.pdf")]);
+    until("the dropped list", || !r.get_title().is_empty()).await;
+    assert_eq!(clip(0).official, "59.22 (+56.22)");
+    assert_eq!(clip(1).official, "60.65 (+57.65)");
+
+    // One that cannot be read says so there, and changes nothing.
+    super::open_files(vec![dir.join("half.pdf")]);
+    until("the problem", || !r.get_problem().is_empty()).await;
+    assert!(r.get_problem().contains("half.pdf"), "{}", r.get_problem());
+    assert_eq!((r.get_rows().row_count(), a.get_error()), (8, "".into()));
+    app.key(Key::Escape);
+    assert!(!r.get_open());
+    assert_eq!(official(), [both[0], None]);
+
+    // The clip was of somebody else, so the time it has is not theirs.
+    let rename = |name: &str| {
+        let run = &mut app.c.state.borrow_mut().project.clips[0].run;
+        run.paddler_name = name.into();
+    };
+    rename("Cal Tester");
+    super::open_files(vec![dir.join("results.pdf")]);
+    until("the list again", || !r.get_title().is_empty()).await;
+    assert_eq!(clip(0).official, "59.22 (+56.22)");
+    assert!(clip(0).check.contains("Cal Tester"), "{}", clip(0).check);
+    app.key(Key::Escape);
+    rename("EXAMPLE, Ann");
+
+    // Another project closes the window.
+    r.invoke_start();
+    app.c.state.borrow_mut().dirty = false;
+    app.c.open_path(file);
+    until("the project", || app.title() == "race").await;
+    assert!(!r.get_open());
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
+#[test]
+#[ignore = "run by a_coach_talks_over_the_comparison"]
+fn speaking() {
+    play(|dir| async move { speaking_script(&dir).await });
+}
+
+async fn speaking_script(dir: &Path) {
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let k = app.ui.global::<CompareBridge>();
+    let v = app.ui.global::<VoiceBridge>();
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "Ann", [0, 10, 140]);
+    app.cut(1, "Bea", [0, 10, 140]);
+    app.c.state.borrow_mut().project.clips[0].set_note(12, "Low");
+    let noted = || {
+        app.ui
+            .global::<NotesBridge>()
+            .get_compared_shown()
+            .row_count()
+            > 0
+    };
+    app.show_tab(1);
+    k.set_side_tab(4);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    until("the picture", || k.get_frame().size().width > 0).await;
+    let line = async |y: f32, ms: u64| {
+        k.invoke_canvas_pressed(0.2, y);
+        for step in 1..=4 {
+            wait(ms / 4).await;
+            k.invoke_canvas_dragged(0.2 + 0.1 * step as f32, y);
+        }
+        k.invoke_canvas_released(0.6, y);
+    };
+    k.invoke_select_tele_tool(TeleTool::Line);
+    line(0.1, 0).await;
+    let shown = || app.c.state.borrow().drawings().len();
+    let sounds = || {
+        fs::read_dir(dir)
+            .expect("dir")
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().starts_with("sound-"))
+            .count()
+    };
+
+    // The coach speaks, plays, draws, wipes and changes the layout.
+    press(&app, "Record a voice-over");
+    assert!(v.get_recording() && v.get_waiting());
+    until("the first sound", || !v.get_waiting()).await;
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    k.set_speed_index(2);
+    k.invoke_toggle_play();
+    wait(600).await;
+    assert!(k.get_playing() && v.get_level() > 0.5 && !v.get_silent());
+    k.invoke_toggle_play();
+    let held = app.c.state.borrow().compare.master;
+    line(0.3, 300).await;
+    assert_eq!((shown(), app.project().annotations.len()), (2, 1));
+    line(0.5, 100).await;
+    a.invoke_undo();
+    assert_eq!(shown(), 2, "undo wipes the last drawing");
+    let stacked = k.get_frame().size();
+    k.set_layout(1);
+    k.invoke_toggles_changed();
+    until("side by side", || k.get_frame().size() != stacked).await;
+    let tiled = k.get_frame().size();
+    // A crash now would lose nothing of it.
+    let kept = || {
+        let file = fs::read_to_string(dir.join("data/paddlecompare/recovery.json"));
+        file.is_ok_and(|t| t.contains("Voice-over 1"))
+    };
+    assert!(app.c.autosave() && kept());
+    wait(300).await;
+    assert_eq!(sounds(), 0, "the microphone would hear the video");
+    // The line in progress is nobody's: it is in neither afterwards.
+    k.invoke_canvas_pressed(0.2, 0.7);
+    k.invoke_canvas_dragged(0.4, 0.7);
+    press(&app, "Stop the recording");
+    k.invoke_canvas_dragged(0.6, 0.7);
+    k.invoke_canvas_released(0.6, 0.7);
+    assert!(!v.get_recording());
+    assert_eq!(a.get_error(), "");
+    let p = app.project();
+    assert_eq!((p.voice_overs.len(), p.annotations.len()), (1, 1));
+    let talk = &p.voice_overs[0];
+    assert_eq!((talk.name.as_str(), talk.layers.len()), ("Voice-over 1", 2));
+    assert!((1.2..4.0).contains(&talk.seconds), "{}", talk.seconds);
+    assert!(talk.sound.starts_with(dir.join("data")) && talk.sound.is_file());
+    let fps = p.master_fps();
+    let ends = fps.seconds_to_frame(talk.picture_at(talk.seconds));
+    assert_eq!(ends, held, "{:?}", talk.picture);
+    // On a busy computer the picture falls behind, which is noted as well.
+    let mut speeds: Vec<f64> = talk.picture.iter().map(|c| c.speed).collect();
+    speeds.dedup();
+    assert_eq!(speeds, [0.0, 0.5, 0.0], "{:?}", talk.picture);
+    // The line there before, the one kept and the one wiped away.
+    let drawings: Vec<_> = talk.drawings.iter().map(|d| d.until.is_some()).collect();
+    assert_eq!(drawings, [false, false, true]);
+    let took = talk.drawings[1].took;
+    assert!((0.25..0.8).contains(&took), "{took}");
+    assert_eq!((talk.view.layout, talk.changes.len()), (0, 1));
+    assert_eq!(shown(), 1, "the drawings of the recording are gone");
+
+    // Undo takes the recording out, and leaves its sound for redo.
+    wait(1000).await;
+    a.invoke_undo();
+    assert!(app.project().voice_overs.is_empty() && talk.sound.is_file());
+    assert_eq!(v.get_recordings().row_count(), 0);
+    a.invoke_redo();
+    assert_eq!(v.get_recordings().row_count(), 1);
+
+    // Saved, the sound is beside the project; the copy has its own.
+    let path = || app.c.state.borrow().path.clone();
+    let answer = |name: &str| {
+        fs::write(dir.join("answer"), dir.join(name).display().to_string()).expect("answer");
+    };
+    for name in ["day", "copy"] {
+        let file = dir.join(format!("{name}.json"));
+        answer(&format!("{name}.json"));
+        a.invoke_save_project_as();
+        until("save", || path().as_ref() == Some(&file)).await;
+        let sound = app.project().voice_overs[0].sound.clone();
+        assert!(sound.starts_with(dir.join(format!("{name} voice-overs"))));
+        assert!(sound.is_file());
+    }
+    let day = Project::load(&dir.join("day.json")).expect("load");
+    assert!(
+        day.voice_overs[0]
+            .sound
+            .starts_with(dir.join("day voice-overs"))
+    );
+    // The new place of the sound is nothing to undo.
+    wait(400).await;
+    assert!(!app.c.state.borrow().dirty);
+
+    // Everything is different by the time it is played.
+    k.set_layout(0);
+    k.invoke_toggles_changed();
+    k.invoke_remove_layer(1);
+    app.c.state.borrow_mut().project.clips[0].sync_frame = 30;
+    app.c.seek_master(60);
+    app.c.state.borrow_mut().dirty = false;
+    let before = app.project();
+    press(&app, "Play Voice-over 1");
+    assert_eq!(app.c.state.borrow().shown().clips[0].sync_frame, 10);
+    assert!(v.get_playing() >= 0 && k.get_playing());
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    until("the layers of the recording", || {
+        k.get_layers().row_count() == 2
+    })
+    .await;
+    until("its picture", || {
+        app.c.state.borrow().compare.master == held
+    })
+    .await;
+    assert!(noted(), "the note was just gone by");
+    until("the drawing growing", || shown() == 2).await;
+    until("the other layout", || k.get_frame().size() == tiled).await;
+    assert_eq!(app.c.compare_opts().view().layout, 1);
+    until("the end", || v.get_playing() < 0).await;
+    until("the sound", || heard(dir)).await;
+    assert_eq!(k.get_layers().row_count(), 1);
+    assert_eq!(app.c.state.borrow().compare.master, 60);
+    assert!(app.project() == before && !app.c.state.borrow().dirty);
+    // Any use of the transport ends it too, and does nothing else.
+    press(&app, "Play Voice-over 1");
+    wait(200).await;
+    k.invoke_toggle_play();
+    assert!(v.get_playing() < 0 && !k.get_playing());
+    assert_eq!(app.c.state.borrow().compare.master, 60);
+    // A note being written is written first, not lost.
+    app.c.seek_master(61);
+    app.key("a");
+    wait(20).await;
+    app.type_text("Before");
+    press(&app, "Play Voice-over 1");
+    assert!(v.get_playing() >= 0);
+    let written = |p: Project| {
+        let mut notes = p.clips.into_iter().flat_map(|c| c.moment_notes);
+        notes.any(|n| n.text == "Before")
+    };
+    assert!(written(app.project()));
+    k.invoke_toggle_play();
+    app.c.seek_master(60);
+    // So does going to a note.
+    press(&app, "Play Voice-over 1");
+    wait(200).await;
+    app.ui.global::<NotesBridge>().invoke_step(-1);
+    assert!(v.get_playing() < 0 && !noted());
+    assert_eq!(app.c.state.borrow().compare.master, 60);
+    // And quality numbers, which are about the comparison as it is now.
+    for vmaf in [false, true] {
+        press(&app, "Play Voice-over 1");
+        wait(50).await;
+        if vmaf {
+            k.invoke_run_vmaf();
+        } else {
+            k.invoke_compute_metrics();
+        }
+        assert!(v.get_playing() < 0);
+    }
+    assert_eq!(a.get_error(), "");
+
+    // What goes on in the background does not end it: tracking, and videos
+    // being added. Nor does a new name.
+    let e = app.ui.global::<EditorBridge>();
+    let keys = || -> Vec<usize> {
+        let clips = app.project().clips;
+        clips.iter().map(|c| c.hull_keys.len()).collect()
+    };
+    for clip in 0..2 {
+        e.invoke_select_clip(clip);
+        app.c.edit_draft(|ed| {
+            let boat = HullKeyFrame::manual(10, Pt::new(0.45, 0.5), Pt::new(0.3, 0.5));
+            ed.draft.hull_keys = vec![boat];
+        });
+    }
+    e.invoke_track_all();
+    let more = vec![dir.join("c.mp4")];
+    fs::copy(dir.join("a.mp4"), &more[0]).expect("another video");
+    app.c.spawn(move |c| c.import_paths(more));
+    app.c.state.borrow_mut().dirty = false;
+    let id = v.get_recordings().row_data(0).expect("one").id;
+    let done = || app.project().sources.len() == 3 && keys().iter().all(|n| *n > 1);
+    for round in 0.. {
+        assert!(round < 10, "{:?}: {}", keys(), app.status());
+        v.invoke_play(id);
+        let began = Instant::now();
+        wait(100).await;
+        let name = ["Gate 3", "Voice-over 1"][round % 2];
+        v.invoke_rename(id, name.into());
+        until("the end", || v.get_playing() < 0).await;
+        let went = began.elapsed().as_secs_f64();
+        assert!(went > talk.seconds - 0.1, "{went} of {}", talk.seconds);
+        assert!(app.c.state.borrow().dirty);
+        assert_eq!(app.project().voice_overs[0].name, name);
+        if round % 2 == 1 && done() {
+            break;
+        }
+    }
+    until("the end of tracking", || !e.get_tracking()).await;
+
+    // As a video for phones.
+    answer("talk.mp4");
+    press(&app, "Export Voice-over 1 for phones");
+    let out = dir.join("talk.mp4");
+    until("the video", || out.exists()).await;
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    assert_eq!(a.get_error(), "");
+    let info = crate::video::probe(&out).expect("probe");
+    let seconds = info.total_frames as f64 / info.fps.as_f64();
+    assert!((seconds - talk.seconds).abs() < 0.1, "{seconds}");
+    let sound = crate::export::audio::decode_range(&out, 0.0, seconds)
+        .expect("read")
+        .expect("sound");
+    let loud = sound.left.iter().filter(|s| s.abs() > 0.2).count();
+    assert!(loud * 3 > sound.left.len(), "{loud}");
+
+    // A microphone that does not work, one that is not there.
+    fs::write(dir.join("broken"), "").expect("write");
+    press(&app, "Record a voice-over");
+    until("the error", || !a.get_error().is_empty()).await;
+    let error = a.get_error();
+    assert!(error.starts_with("Nothing was recorded"), "{error}");
+    assert!(!v.get_recording());
+    assert_eq!(app.project().voice_overs.len(), 1);
+    fs::remove_file(dir.join("broken")).expect("remove");
+
+    // Another workspace ends a recording, and so does closing the window.
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    app.show_tab(2);
+    assert!(!v.get_recording());
+    assert_eq!(app.project().voice_overs.len(), 2);
+    app.show_tab(1);
+    // The settings cover the comparison: the same, and for a replay.
+    let settings = app.ui.global::<SettingsBridge>();
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    settings.set_open(true);
+    until("the end of the recording", || !v.get_recording()).await;
+    settings.set_open(false);
+    wait(20).await;
+    assert_eq!(app.project().voice_overs.len(), 3);
+    press(&app, "Play Voice-over 3");
+    settings.set_open(true);
+    until("the end of the replay", || v.get_playing() < 0).await;
+    settings.set_open(false);
+    wait(20).await;
+    press(&app, "Remove Voice-over 3");
+    a.invoke_confirm_yes();
+    assert_eq!(app.project().voice_overs.len(), 2);
+    app.c.state.borrow_mut().dirty = false;
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    app.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!a.get_unsaved_prompt().is_empty());
+    assert_eq!(app.project().voice_overs[2].name, "Voice-over 3");
+    a.invoke_unsaved_cancel();
+
+    // One is removed after a question.
+    press(&app, "Remove Voice-over 3");
+    assert_eq!(a.get_confirm_title(), "Remove \"Voice-over 3\"?");
+    a.invoke_confirm_yes();
+    assert_eq!(v.get_recordings().row_count(), 2);
+
+    // The app "crashes" in the middle of one, some words after it was last
+    // kept: all of it is there again.
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    assert!(app.c.autosave());
+    let kept = || {
+        let file = fs::read_to_string(dir.join("data/paddlecompare/recovery.json")).expect("file");
+        let file: serde_json::Value = serde_json::from_str(&file).expect("json");
+        file["project"]["voice_overs"][2]["seconds"].as_f64()
+    };
+    let kept = kept().expect("the recording");
+    wait(1000).await;
+    app.ui.hide().expect("hide");
+    drop(app);
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let v = app.ui.global::<VoiceBridge>();
+    assert!(a.get_recovery_available() && !v.get_recording());
+    press(&app, "Restore");
+    until("restore", || !a.get_recovery_available()).await;
+    let p = app.project();
+    assert_eq!(
+        (p.voice_overs.len(), v.get_recordings().row_count()),
+        (3, 3)
+    );
+    let talk = &p.voice_overs[2];
+    assert!(talk.seconds > kept + 0.5, "{} of {kept}", talk.seconds);
+    app.show_tab(1);
+    app.ui.global::<CompareBridge>().set_side_tab(4);
+    wait(20).await;
+    press(&app, &format!("Play {}", talk.name));
+    assert!(v.get_playing() >= 0);
+    wait(300).await;
+    assert_eq!(a.get_error(), "");
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
 async fn sharing_script(dir: &Path) {
     let app = start();
     let a = app.ui.global::<AppBridge>();
@@ -698,6 +1940,7 @@ async fn sharing_script(dir: &Path) {
     app.cut(1, "Two", [0, 10, 90]);
     app.show_tab(1);
     k.invoke_add_layer(0);
+    app.c.state.borrow_mut().project.clips[0].set_note(120, "Late");
 
     // Only the run that is compared, as "run.paddlecompare".
     let mail = dir.join("mail");
@@ -725,6 +1968,10 @@ async fn sharing_script(dir: &Path) {
     assert_eq!((p.clips.len(), p.sources.len()), (1, 1));
     let c = &p.clips[0];
     assert_eq!((c.name.as_str(), c.out_frame - c.in_frame), ("One", 50));
+    // Its note is still ten frames after the sync point.
+    let notes = &c.moment_notes;
+    assert_eq!((notes.len(), notes[0].text.as_str()), (1, "Late"));
+    assert_eq!(notes[0].frame - c.sync_frame, 10);
     assert_eq!(p.sources[0].file_path, mail.join("run/videos/01 a.mp4"));
     assert_eq!(a.get_error(), "");
 
@@ -920,6 +2167,31 @@ async fn saving_script(dir: &Path) {
     until("save the first", || app.status().contains("Saved")).await;
     assert!(a.get_error().contains("exported"));
     a.invoke_dismiss_error();
+
+    // An export shows what there was when it was asked for, whatever is done
+    // while its file dialog is still on screen.
+    let k = app.ui.global::<CompareBridge>();
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    app.c.seek_master(20);
+    k.invoke_export_mark_in();
+    app.c.seek_master(29);
+    k.invoke_export_mark_out();
+    k.set_export_slow(2);
+    let out = dir.join("part.mp4");
+    k.invoke_export_mp4();
+    asked().await;
+    k.invoke_export_clear_range();
+    k.set_export_slow(1);
+    k.invoke_remove_layer(0);
+    answer("part.mp4");
+    until("the video", || out.exists()).await;
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    assert_eq!(a.get_error(), "");
+    let frames = crate::video::probe(&out).expect("probe").total_frames;
+    assert_eq!(frames, 20, "ten frames at half speed");
+    app.show_tab(0);
+    app.c.state.borrow_mut().dirty = false;
 
     // Another project is opened while the save dialog is still on screen: the
     // name chosen there was not meant for it.
@@ -1236,6 +2508,28 @@ async fn jobs_script(dir: &Path) {
         )
     };
     assert!(cutting().0.is_none() && cutting().1 > 1, "{:?}", cutting());
+    // It waits with the next clip for a note being written.
+    let shown = || app.c.state.borrow().editor.draft.name.clone();
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    track_both();
+    let first = shown();
+    app.key("a");
+    wait(20).await;
+    app.type_text("Is");
+    until("the first clip", || !e.get_tracking()).await;
+    wait(200).await;
+    app.type_text(" it");
+    assert_eq!((shown(), a.get_jobs().row_count()), (first.clone(), 1));
+    app.key(slint::platform::Key::Return);
+    let notes = |name: &str| app.project().clips[row(name) as usize].moment_notes.clone();
+    assert_eq!(notes(&first)[0].text, "Is it");
+    until("the other clip", || e.get_tracking()).await;
+    assert!(shown() != first && notes(&shown()).is_empty());
+    until("tracking both", || !e.get_tracking()).await;
+    assert_eq!(a.get_jobs().row_count(), 0);
+
     track_both();
     e.invoke_new_clip();
     e.invoke_set_in();
@@ -1346,8 +2640,10 @@ async fn jobs_script(dir: &Path) {
             ExportFrame {
                 spec: spec.clone(),
                 scene: crate::overlay::Scene::default(),
+                heard: None,
             }
         }),
+        voice: None,
     };
     let (told, events) = std::sync::mpsc::channel();
     let sink = move |event| {

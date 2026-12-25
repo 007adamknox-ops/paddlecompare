@@ -2,6 +2,7 @@
 // (for a second monitor or TV). Rust mirrors the comparison canvas into it.
 
 import { HudLine, OverlayLabel, OverlayPath, TimelineTick } from "bridge.slint";
+import { NoteArea } from "notes_bridge.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
 import { TimelineBar } from "widgets/timeline_bar.slint";
 import { PlayerKeys } from "widgets/keys.slint";
@@ -17,6 +18,7 @@ export component ViewerWindow inherits Window {
     in property <image> frame;
     in property <[OverlayPath]> overlay-paths;
     in property <[OverlayLabel]> overlay-labels;
+    in property <[NoteArea]> overlay-notes;
     in property <[HudLine]> hud-lines;
     in property <bool> show-hud;
     in property <bool> wipe-enabled;
@@ -40,6 +42,7 @@ export component ViewerWindow inherits Window {
 
     forward-focus: keys;
     keys := PlayerKeys {
+        writes-notes: false;
         step(d) => { root.step(d); }
         shuttle(d) => { root.shuttle(d); }
         toggle-play => { root.toggle-play(); }
@@ -58,6 +61,7 @@ export component ViewerWindow inherits Window {
                     frame: root.frame;
                     overlay-paths: root.overlay-paths;
                     overlay-labels: root.overlay-labels;
+                    notes: root.overlay-notes;
                     wipe-enabled: root.wipe-enabled;
                     wipe-vertical: root.wipe-vertical;
                     wipe-pos: root.wipe-pos;

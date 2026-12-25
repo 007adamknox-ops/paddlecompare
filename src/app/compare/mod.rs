@@ -13,6 +13,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, TimerMode};
 
 use super::convert::{model, path_commands, rgb, strings, sync_model, tick};
+use super::notes_ui::{NotesShown, drawn_notes, note_tick};
 use super::{Controller, format_seconds, next_shuttle, row, to_i32};
 use crate::metrics::{MetricsEvent, MetricsJob, MetricsSide};
 use crate::model::{
@@ -40,7 +41,7 @@ mod tele;
 
 pub(super) use encode::VmafRun;
 use frame::*;
-pub use frame::{CompareOpts, GhostOpts, SolidOpts, build_compare_frame};
+pub use frame::{CompareOpts, GhostOpts, SolidOpts, build_compare_frame, wipe_line};
 use graph::*;
 use metrics::*;
 pub(super) use playback::section;
@@ -102,11 +103,16 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         }));
     on!(ctrl, bridge, on_scrub, |c, p: f32| c.compare_scrub(p));
     on!(ctrl, bridge, on_step, |c, d: i32| c.compare_step(d));
-    on!(ctrl, bridge, on_go_zero, |c| c.seek_master(0));
+    on!(ctrl, bridge, on_go_zero, |c| {
+        if !c.end_replay() {
+            c.seek_master(0);
+        }
+    });
     on!(ctrl, bridge, on_toggle_play, |c| c.compare_toggle_play());
     on!(ctrl, bridge, on_shuttle, |c, k: i32| c
         .compare_shuttle_key(k));
     on!(ctrl, bridge, on_set_speed, |c, _i: i32| {
+        c.end_replay();
         let s = c.state.borrow().compare.shuttle;
         if s != 0 {
             c.set_compare_shuttle(s);
@@ -118,6 +124,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, bridge, on_loop_gate, |c| c.loop_gate());
     on!(ctrl, bridge, on_loop_clear, |c| c.clear_loop());
     on!(ctrl, bridge, on_toggles_changed, |c| {
+        c.end_replay();
         c.with_ui(super::settings::save);
         c.state.borrow_mut().compare.tele_points.clear();
         // Only the timing choices move anything on the timeline and graphs.
@@ -157,11 +164,17 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, bridge, on_remove_from_group, |c, i: i32| c
         .remove_from_group(i));
     on!(ctrl, bridge, on_tele_undo, |c| {
+        if c.end_replay() || c.voice_wipe(false) {
+            return;
+        }
         c.state.borrow_mut().project.annotations.pop();
         c.mark_dirty();
         c.refresh_compare_frame();
     });
     on!(ctrl, bridge, on_tele_clear, |c| {
+        if c.end_replay() || c.voice_wipe(true) {
+            return;
+        }
         c.state.borrow_mut().project.annotations.clear();
         c.mark_dirty();
         c.refresh_compare_frame();
@@ -184,7 +197,10 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         ui.global::<crate::AppBridge>(),
         on_tab_changed,
         |c, tab| {
+            c.keep_open_note();
             if tab != COMPARE_TAB {
+                // Nobody would see that it is still listening.
+                c.end_voice();
                 c.pause_compare();
             }
             match tab {
@@ -220,7 +236,11 @@ impl Controller {
             .and_then(|i| super::PROXY_WIDTHS.get(i).copied())
             .flatten()
             .unwrap_or(3840);
-        CompareOpts {
+        let playing = {
+            let c = &self.state.borrow().compare;
+            c.shuttle != 0 || c.played_to == Some(c.master)
+        };
+        let opts = CompareOpts {
             timing: Timing {
                 pauses: b.get_pauses_enabled(),
                 gate_lock: b.get_gate_lock(),
@@ -249,6 +269,11 @@ impl Controller {
             line_gap: b.get_show_line_gap(),
             hull: b.get_show_hull(),
             hud: b.get_show_hud(),
+            notes: match ui.global::<crate::NotesBridge>().get_show() {
+                false => NotesShown::Off,
+                true if playing => NotesShown::Playing,
+                true => NotesShown::Here,
+            },
             annotations: b.get_show_annotations(),
             mirror_drawings: b.get_mirror_drawings(),
             stabilize: b.get_stabilize(),
@@ -256,6 +281,10 @@ impl Controller {
                 vertical: b.get_wipe_vertical(),
                 position: b.get_wipe_pos(),
             }),
+        };
+        match &self.state.borrow().compare.replay {
+            Some(r) => opts.with_view(&r.view),
+            None => opts,
         }
     }
 
@@ -269,7 +298,8 @@ impl Controller {
         let Some(ui) = self.ui.upgrade() else { return };
         let b = ui.global::<CompareBridge>();
         let st = self.state.borrow();
-        let p = &st.project;
+        let replay = st.compare.replay.is_some();
+        let p = st.shown();
         let (lo, hi) = p.comparison_range(opts.timing);
         let span = (hi - lo).max(1) as f64;
         let norm = |m: i64| (m - lo) as f64 / span;
@@ -364,6 +394,8 @@ impl Controller {
                 );
             }
         }
+        let notes = self.refresh_compared_notes(&opts).into_iter();
+        ticks.extend(notes.filter_map(|m| note_tick(norm(m))));
         let metric_kind = b.get_metric_kind();
         let (sparkline, drops) = sparkline(&st.compare.metrics, metric_kind, lo, span);
         ticks.extend(drops.into_iter().filter_map(|x| tick(x, 6)));
@@ -385,7 +417,7 @@ impl Controller {
 
         // Aligning on sync 2 or 3 needs every layer to have that point.
         let slot = row(b.get_sync_slot()).unwrap_or(0);
-        if slot > 0 && !sync_available.get(slot).copied().unwrap_or(false) {
+        if slot > 0 && !replay && !sync_available.get(slot).copied().unwrap_or(false) {
             b.set_sync_slot(0);
         }
         b.set_sync_available(model(sync_available));
@@ -398,7 +430,7 @@ impl Controller {
         b.set_layer_names(strings(names));
         // A new name list can leave A and B on the same layer (or past the
         // end): keep them on two different layers when there are two.
-        if layer_count >= 2 {
+        if layer_count >= 2 && !replay {
             let a = b.get_metric_a().clamp(0, layer_count - 1);
             let mut m = b.get_metric_b().clamp(0, layer_count - 1);
             if m == a {
@@ -420,35 +452,37 @@ impl Controller {
     /// Playhead-dependent state: position, timecode, layer rows, HUD, overlay
     /// scene, and the render request.
     pub(super) fn refresh_compare_frame(&self) {
+        self.note_for_voice();
         if !self.compare_visible() {
             return;
         }
         self.refresh_frame_here();
         let opts = self.compare_opts();
-        let (bundle, range, master, fps, playing, items) = {
+        let (mut bundle, range, master, fps, playing, moving, items) = {
             let mut st = self.state.borrow_mut();
-            let range = st.project.comparison_range(opts.timing);
+            let range = st.shown().comparison_range(opts.timing);
             st.compare.master = st.compare.master.clamp(range.0, range.1);
-            let master = st.compare.master;
+            let st = &*st;
+            let (master, project) = (st.compare.master, st.shown());
             let draft = st.compare.tele_draft.clone().map(|shape| Annotation {
                 shape,
                 clip: st.compare.tele_target.clip,
             });
-            let bundle = build_compare_frame_with(&st.project, master, &opts, draft.as_ref());
+            let drawings = st.drawings().iter().chain(&draft).collect();
+            let bundle = build_compare_frame_with(project, master, &opts, drawings);
             // The lowest visible layer is the backdrop and always drawn at 100 %.
-            let base = st.project.comparison.iter().position(|l| l.visible);
-            let leader = st.project.zoom_leader();
+            let base = project.comparison.iter().position(|l| l.visible);
+            let leader = project.zoom_leader();
             let leader_name = leader
-                .and_then(|i| st.project.clip(st.project.comparison[i].clip_id))
+                .and_then(|i| project.clip(project.comparison[i].clip_id))
                 .map(|c| c.name.clone());
-            let items: Vec<LayerItem> = st
-                .project
+            let items: Vec<LayerItem> = project
                 .comparison
                 .iter()
                 .zip(&bundle.samples)
                 .enumerate()
                 .map(|(i, (layer, sample))| {
-                    let clip = st.project.clip(layer.clip_id);
+                    let clip = project.clip(layer.clip_id);
                     LayerItem {
                         name: clip.map_or_else(|| "<deleted>".into(), |c| c.name.clone().into()),
                         visible: layer.visible,
@@ -459,7 +493,7 @@ impl Controller {
                             .map_or_else(
                                 || "missing clip".to_owned(),
                                 |s| {
-                                    let follows = match (&leader_name, st.project.zoom_view(i)) {
+                                    let follows = match (&leader_name, project.zoom_view(i)) {
                                         (Some(n), crate::model::ZoomView::Follows) => {
                                             format!(" · zoom follows {n}")
                                         }
@@ -479,7 +513,7 @@ impl Controller {
                                 },
                             )
                             .into(),
-                        color: rgb(st.project.layer_rgb(i)),
+                        color: rgb(project.layer_rgb(i)),
                         paused: sample.is_some_and(|s| s.paused_remaining.is_some()),
                         base: base == Some(i),
                         can_zoom: clip.is_some_and(|c| c.zoom.is_some()),
@@ -492,16 +526,21 @@ impl Controller {
                 bundle,
                 range,
                 master,
-                st.project.master_fps(),
-                st.compare.shuttle != 0,
+                project.master_fps(),
+                st.compare.shuttle != 0 || st.compare.replay.is_some(),
+                st.compare.shuttle != 0 || st.compare.replay.as_ref().is_some_and(|r| r.moving),
                 items,
             )
         };
 
         let blocked = opts
             .solid
-            .and_then(|_| solid_blocked(&self.state.borrow().project, &opts));
-        let even = layers::is_even(&self.state.borrow().project.comparison);
+            .and_then(|_| solid_blocked(self.state.borrow().shown(), &opts));
+        let even = layers::is_even(&self.state.borrow().shown().comparison);
+        // The window's own line belongs to the user's wipe.
+        if self.state.borrow().compare.replay.is_some() {
+            wipe_line(&mut bundle.scene, &opts);
+        }
         self.with_ui(|ui| {
             let b = ui.global::<CompareBridge>();
             b.set_solid_note(blocked.unwrap_or_default().into());
@@ -538,7 +577,7 @@ impl Controller {
         // picture is held (a simulated pause) and none will come.
         self.show_waiting_step();
         self.with_ui(|ui| ui.global::<CompareBridge>().set_playing(playing));
-        if playing {
+        if moving {
             *self.waiting_step.borrow_mut() = Some(step);
         } else {
             self.show_step(step);
@@ -572,6 +611,7 @@ impl Controller {
     }
 
     pub(super) fn reset_compare_session(&self) {
+        self.end_voice();
         self.pause_compare();
         let mut st = self.state.borrow_mut();
         st.compare.master = 0;

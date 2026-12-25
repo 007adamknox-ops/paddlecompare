@@ -2,6 +2,46 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.2.0 (25 December 2026)
+
+For coaches: write and say what you see, at the moment it happens, and put the
+official times beside your own.
+
+### New
+
+- **Notes at a moment.** Write "late on the left stroke" at the picture where it
+  happens (`A`). Notes stand on the timeline and in a list to jump from, show over
+  the video when their moment comes, and are in the PDF report and in videos you
+  export.
+- **Voice-over with drawing.** *Overlay & Compare → Coach → Record*: speak while
+  you play, pause, go back and draw. PaddleCompare plays it back just like that,
+  with every line drawn as you drew it, and makes a video of it to send.
+- **Official times.** *File → Official times…* reads the results list of a slalom or
+  wildwater race, a PDF or CSV file, and finds your runs in it. The leaderboard and
+  the PDF report show the official time and its penalties beside the time you
+  measured. Where the app is not sure it says what to check. Other people's names
+  and times are not kept.
+
+### Fixed
+
+- Sound recorded at less than 48 kHz could lose its end in exported videos, during
+  playback and in shared projects.
+- The sound of some camera files (`.ts`, `.mts`, `.m2ts`) came more than a second
+  late. If you lined such a video up with **Sync by sound**, please do that once more.
+- Videos that say they are longer than they are, for example after cutting them
+  without encoding again, can be exported and shared to their end.
+- The PDF report shows names such as *Šárka* or *Łukasz* readably, no longer with a
+  question mark.
+- An export takes the comparison as it is when you click, also if something changes
+  while you choose where to save it.
+- A new name of a marker or gate is kept when you click somewhere else, not only
+  after Enter.
+- *Share project* with only the runs in the comparison leaves out drawings on the
+  other runs.
+
+Projects that use none of this can still be opened with 0.1.x. Those that do need
+0.2.0.
+
 ## 0.1.2 (25 December 2026)
 
 Send a whole project to somebody else, see what your best run could have been,

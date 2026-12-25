@@ -1,0 +1,25 @@
+// Notes at moments of the clip, on the Clip page.
+
+import { GroupBox } from "std-widgets.slint";
+import { EditorBridge } from "../bridge.slint";
+import { NotesBridge } from "../notes_bridge.slint";
+import { EvenButton } from "../widgets/tool_bar.slint";
+import { NoteRow } from "../widgets/note_row.slint";
+
+export component NotesBox inherits GroupBox {
+    // Gives keyboard focus back to the editor after a click.
+    callback refocus();
+    title: "Notes at a Moment";
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            EvenButton {
+                Tooltip { text: @markdown("Write a remark at this frame, e.g. *late on the left stroke*. It shows over the video when the run gets here (A). Next and previous note: . and ,"); }
+                text: NotesBridge.clip-note-here ? "Change note… [A]" : "Write note here… [A]";
+                enabled: EditorBridge.active-source >= 0;
+                clicked => { NotesBridge.write(); }
+            }
+        }
+        for note in NotesBridge.clip-notes: NoteRow { note: note; refocus => { root.refocus(); } }
+    }
+}

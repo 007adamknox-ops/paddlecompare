@@ -59,7 +59,7 @@ impl Controller {
     /// (point) or collects clicks (protractor).
     pub(super) fn tele_pressed(&self, p: Pt) {
         let (tool, color) = self.tele_style();
-        if tool == TeleTool::None {
+        if tool == TeleTool::None || self.end_replay() {
             return;
         }
         // A new shape starts in whichever tile was clicked and stays in it.
@@ -68,6 +68,7 @@ impl Controller {
             st.compare.tele_draft.is_none() && st.compare.tele_points.is_empty()
         };
         if starting {
+            self.voice_pen_down();
             let opts = self.compare_opts();
             let target = if opts.layout.is_tiled() {
                 let Some(tile) = self.tile_under(p, &opts) else {
@@ -222,11 +223,11 @@ impl Controller {
     }
 
     pub(super) fn commit_drawing(&self, shape: TelestratorShape) {
-        {
-            let mut st = self.state.borrow_mut();
-            let clip = st.compare.tele_target.clip;
-            st.project.annotations.push(Annotation { shape, clip });
-        }
+        let clip = self.state.borrow().compare.tele_target.clip;
+        let Some(drawing) = self.voice_drew(Annotation { shape, clip }) else {
+            return;
+        };
+        self.state.borrow_mut().project.annotations.push(drawing);
         self.mark_dirty();
     }
 
@@ -308,7 +309,7 @@ impl Controller {
         self.refresh_compare_frame();
     }
 
-    pub(super) fn update_tele_hint(&self) {
+    pub(in crate::app) fn update_tele_hint(&self) {
         let (tool, _) = self.tele_style();
         let n = self.state.borrow().compare.tele_points.len();
         let hint = match (tool, n) {

@@ -1,0 +1,139 @@
+// Spoken comments on the comparison: recording one, and the list of them.
+
+import { GroupBox } from "std-widgets.slint";
+import { CompareBridge } from "../bridge.slint";
+import { VoiceBridge, VoiceItem } from "../voice_bridge.slint";
+import { ToolButton } from "../widgets/tool_bar.slint";
+import { LevelMeter } from "../widgets/voice_pill.slint";
+import { NameEdit, RowAction } from "../editor/rows.slint";
+import { Theme } from "../theme.slint";
+import { Accent } from "shared.slint";
+
+component Hint inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    wrap: word-wrap;
+}
+
+component VoiceRow inherits Rectangle {
+    in property <VoiceItem> item;
+    property <bool> playing: VoiceBridge.playing == item.id;
+    callback refocus();
+
+    background: Theme.bg1b;
+    border-radius: 5px;
+    VerticalLayout {
+        padding: 5px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            NameEdit { text: item.name; horizontal-stretch: 1; renamed(t) => { VoiceBridge.rename(item.id, t); } }
+            Text {
+                text: playing ? VoiceBridge.time : item.length;
+                color: Theme.text;
+                font-family: "monospace";
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            RowAction {
+                icon: playing ? "■" : "▶";
+                text: playing ? "Stop" : "Play";
+                label: (playing ? "Stop " : "Play ") + item.name;
+                tip: playing ? "Back to the comparison as it was" : "Hear it, with the picture and the drawings as they were";
+                accent: Accent.view;
+                active: playing;
+                enabled: !VoiceBridge.recording;
+                clicked => {
+                    if playing { VoiceBridge.stop(); } else { VoiceBridge.play(item.id); }
+                    root.refocus();
+                }
+            }
+            RowAction {
+                text: "Export video…";
+                label: "Export " + item.name + " as a video";
+                tip: "Save it as a video with your voice, to send to the paddler";
+                enabled: !VoiceBridge.recording;
+                clicked => { VoiceBridge.export-video(item.id, false); }
+            }
+            RowAction {
+                text: "For phones…";
+                label: "Export " + item.name + " for phones";
+                tip: "Small 720p video for WhatsApp, Instagram or email";
+                enabled: !VoiceBridge.recording;
+                clicked => { VoiceBridge.export-video(item.id, true); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            RowAction {
+                text: "✕";
+                label: "Remove " + item.name;
+                tip: "Remove this recording";
+                enabled: !VoiceBridge.recording;
+                clicked => { VoiceBridge.remove(item.id); }
+            }
+        }
+    }
+}
+
+export component VoiceSection inherits VerticalLayout {
+    // Gives keyboard focus back to the comparison after a click.
+    callback refocus();
+    GroupBox {
+        title: "Voice-over";
+        VerticalLayout {
+            spacing: 6px;
+            if !VoiceBridge.available: Hint { text: "Voice-overs are not available in this build: they need FFmpeg."; }
+            if VoiceBridge.available && !VoiceBridge.recording: ToolButton {
+                icon: "●";
+                text: "Record";
+                label: "Record a voice-over";
+                tip: "Talk while you play, pause and draw on the comparison";
+                accent: #ff4d4d;
+                enabled: CompareBridge.layers.length > 0;
+                clicked => { VoiceBridge.record(); root.refocus(); }
+            }
+            if VoiceBridge.available && !VoiceBridge.recording && VoiceBridge.recordings.length == 0: Hint {
+                text: "Talk a paddler through the comparison: play, pause and draw while you speak. It is all kept with your voice, and you can send it as a video.";
+            }
+            if VoiceBridge.recording: HorizontalLayout {
+                spacing: 8px;
+                ToolButton {
+                    icon: "■";
+                    text: "Stop";
+                    label: "Stop the recording";
+                    tip: "End the recording and keep it";
+                    accent: #ff4d4d;
+                    active: true;
+                    clicked => { VoiceBridge.stop(); root.refocus(); }
+                }
+                Text {
+                    text: VoiceBridge.waiting ? "Waiting for the microphone…" : "Recording " + VoiceBridge.time;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    LevelMeter { width: 100px; level: VoiceBridge.level; ground: Theme.bg4; }
+                }
+            }
+            if VoiceBridge.recording && VoiceBridge.silent: Text {
+                // A Mac gives an app that may not listen silence, and no error.
+                text: "The microphone is silent. Check that it is switched on, and chosen in the system's sound settings."
+                    + (Platform.os == OperatingSystemType.macos ? " Also check that PaddleCompare may use it: System Settings, Privacy & Security, Microphone." : "");
+                color: Theme.warn;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            if VoiceBridge.recording: Hint {
+                text: "Your voice, what the picture does and what you draw are kept. The videos are silent meanwhile. Undo and Clear wipe drawings away from that moment on.";
+            }
+            for item in VoiceBridge.recordings: VoiceRow {
+                item: item;
+                refocus => { root.refocus(); }
+            }
+        }
+    }
+}

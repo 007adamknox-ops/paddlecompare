@@ -1,0 +1,64 @@
+// Between the window and src/app/results_ui.rs: official times from a race's
+// results list.
+
+// One run of a boat in the list.
+export struct ResultRun {
+    text: string,
+    // For a screen reader: whose, which run and what time.
+    label: string,
+    // It is chosen for the clip that is marked, or for another one.
+    here: bool,
+    used: bool,
+}
+
+export struct ResultRow {
+    place: string,
+    class: string,
+    crew: string,
+    club: string,
+    runs: [ResultRun],
+}
+
+export struct ResultClip {
+    name: string,
+    // Paddler and class, and the time measured in the video.
+    who: string,
+    measured: string,
+    // The official time, and what it is from. Empty = none.
+    official: string,
+    source: string,
+    // What to look at before keeping it. Empty = nothing.
+    check: string,
+}
+
+export global ResultsBridge {
+    in-out property <bool> open;
+    // What was read: the race and how much is in it. Empty until a file is.
+    in property <string> title;
+    // Why a file could not be read.
+    in property <string> problem;
+    in property <bool> reading;
+
+    in property <[ResultRow]> rows;
+    in-out property <string> search;
+    in property <[string]> classes;
+    // 0 = all classes.
+    in-out property <int> class-index;
+    callback filter();
+
+    in property <[ResultClip]> clips;
+    in-out property <int> clip-index;
+    callback clip-chosen();
+    // Gives the marked clip a run of the list: by row, and run in the row.
+    callback take(int, int);
+    // Takes the official time of a clip away.
+    callback clear(int);
+
+    callback start();
+    callback choose-file();
+    callback use();
+    callback cancel();
+
+    // A run of the project has an official time: the leaderboard shows them.
+    in property <bool> any-official;
+}

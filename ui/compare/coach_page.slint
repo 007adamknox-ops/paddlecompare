@@ -1,0 +1,10 @@
+// Coach page: notes at moments of the runs, and spoken comments.
+
+import { ComparePage } from "shared.slint";
+import { NotesSection } from "notes_section.slint";
+import { VoiceSection } from "voice_section.slint";
+
+export component CoachPage inherits ComparePage {
+    NotesSection { refocus => { root.refocus(); } }
+    VoiceSection { refocus => { root.refocus(); } }
+}

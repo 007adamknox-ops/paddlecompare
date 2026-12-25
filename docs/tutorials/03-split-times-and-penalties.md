@@ -78,6 +78,8 @@ Open **Leaderboard / Summary**.
 - **Ctrl+click** a row to open that clip in the Clip Editor.
 - **Export CSV…** saves the table for a spreadsheet, with one column per split gate.
 
+Was it a race? **File ▾ → Official times…** reads the results list the organisers publish and puts the official time of each run beside the one you measured. See [Official times](../reference/leaderboard.md#official-times).
+
 ## 8. Reuse the gates next time
 
 If you film from the same spot on another day, save the camera setup: on the **Course** page, type a name in **Saved camera setups** (for example *Lee Valley cam 2*) and click **Save**. Next session, pick it from the list and click **Apply**: gates, markers, river features and calibration come back without redrawing. Put the tripod back in the same place for this to line up.

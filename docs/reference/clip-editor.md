@@ -21,7 +21,7 @@ The Clip Editor is where raw camera files become **clips**. A clip is a run cut 
 | 9 | **Alignment markers** on the video | Purple points and lines used to line runs up on a fixed spot (here *Rock*). |
 | 10 | **Boat track** on the video | The red line through the middle of the boat, the bow-to-stern arrow with the boat's length in metres (once calibrated), and the hull pitch angle (against the waterline if one is drawn, otherwise against the picture's horizontal). |
 | 11 | **Filmstrip** | Thumbnails across the source. Click one to jump there. |
-| 12 | **Timeline** | The whole source. Click or drag to scrub. The shaded part is the clip (In to Out). Tick marks: green = In, red = Out, blue = sync points, wide amber = 2 s pauses, yellow = gate crossings, short cyan at the top = paddle strokes, faint white = bow/stern keys placed by hand, green/amber/red = keys added by auto-tracking (how sure the tracker was). |
+| 12 | **Timeline** | The whole source. Click or drag to scrub. The shaded part is the clip (In to Out). Tick marks: green = In, red = Out, blue = sync points, wide amber = 2 s pauses, yellow = gate crossings, short cyan at the top = paddle strokes, thick pink at the top = notes, faint white = bow/stern keys placed by hand, green/amber/red = keys added by auto-tracking (how sure the tracker was). |
 | 13 | **Transport** | **◀◀ J** play backwards (press again to go faster), **◀ −1** step back a frame, **▶ Space** play/pause, **+1 ▶** step forward, **L ▶▶** play forwards faster. The amber label beside them shows the shuttle speed. **⟲ Loop** (`B`) plays from In to Out over and over (the whole video while they are not set). **🔊** turns the sound on or off; it plays at normal speed, forwards. |
 | 14 | **Overlays** | Shows or hides everything drawn on the video. |
 | 15 | **Timecode** | Current frame / last frame, time from the start of the file, and time relative to the clip's sync point. |
@@ -56,15 +56,28 @@ While a tool is in hand, a blue hint at the top of the **Course** and **Boat** p
 | 7 | **Mark stroke [S]** · **Find strokes** | Marks a paddle stroke (a blade entering the water, left or right) on this frame. Mark the strokes of a run to get its stroke rate. **Find strokes** finds them between In and Out automatically, from the GoPro motion sensor in original camera files, or from the boat's track. Check them afterwards. The blue text shows the count and strokes per minute. |
 | 8 | **Save clip / Update clip** · **Copy to…** · **New** | **Save clip** stores the marks and run details as a new clip (needs In and Out). When editing an existing clip, changes apply live and the button reads **Update clip**. **Copy to…** copies this clip's details or marks to other clips, see [below](#copying-to-other-clips). **New** starts another clip from the same video and keeps the paddler details. |
 
+**Notes at a Moment**
+
+Remarks that belong to one moment of the run, such as *late on the left stroke*.
+
+| # | Control | What it does |
+|---|---|---|
+| 9 | **Write note here… [A]** | Opens a small field over the video for a note at the current frame. `Enter` saves it, `Esc` leaves it. On a frame that has a note the button reads **Change note… [A]** and opens that one; saving it empty removes it. Notes must lie between In and Out. While the field is open, `A` puts the keyboard back in it. |
+| 10 | The list | The notes of this clip in order, each with its time from the sync point. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. A note that is no longer in the clip because In or Out was moved says *outside In and Out*. It stays in this list, but the comparison, exports and reports leave it out until it is in the clip again. |
+
+Only `Esc` and **Cancel** throw away what you typed. If you save the clip, open another clip or video, change the tab or close the project while the field is open, the note is written first. **Track all clips** waits with the next clip until the field is closed.
+
+While the video plays, a note shows at the bottom of the picture for three seconds, starting at its frame. While it is paused, a note shows on its own frame. **Overlays** under the video hides notes too. They also show in [Overlay & Compare](overlay-compare.md#notes), in exports and in the PDF report, and go along when a project is shared.
+
 **Run Metadata**
 
 | # | Control | What it does |
 |---|---|---|
-| 9 | **Paddler** | The athlete's name. Used by the leaderboard, HUD and filters. |
-| 10 | **Discipline** | *Slalom*, *Wildwater Sprint* or *Wildwater Classic*. |
-| 11 | **Boat class** | *K1*, *C1*, *Kayak Cross* or *Other*. The boat length used by speed calibration comes from this (K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m). |
-| 12 | **Gate** · **+2 touch** · **+50 miss** | Per-gate judging. Pick the gate number and click **+2 touch** or **+50 miss**; the number moves on to the next gate. Each penalty appears as a chip (for example **G2 +2 ✕**); click a chip to remove it. The total is shown beside the chips. With no per-gate penalties, a single **Run penalty** box (Clean / +2s / +50s) is shown instead. |
-| 13 | **Notes** | Free text, for example water level or wind. |
+| 11 | **Paddler** | The athlete's name. Used by the leaderboard, HUD and filters. |
+| 12 | **Discipline** | *Slalom*, *Wildwater Sprint* or *Wildwater Classic*. |
+| 13 | **Boat class** | *K1*, *C1*, *Kayak Cross* or *Other*. The boat length used by speed calibration comes from this (K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m). |
+| 14 | **Gate** · **+2 touch** · **+50 miss** | Per-gate judging. Pick the gate number and click **+2 touch** or **+50 miss**; the number moves on to the next gate. Each penalty appears as a chip (for example **G2 +2 ✕**); click a chip to remove it. The total is shown beside the chips. With no per-gate penalties, a single **Run penalty** box (Clean / +2s / +50s) is shown instead. |
+| 15 | **Notes** | Free text about the whole run, for example water level or wind. |
 
 #### Copying to other clips
 
@@ -78,6 +91,8 @@ While a tool is in hand, a blue hint at the top of the **Course** and **Boat** p
 | **Marks** | Sync 2 and 3, gate crossings, pauses and strokes, placed at the same time after Sync 1. For the same run from another camera or in another encode. Set Sync 1 on both clips first. Marks that fall outside the other clip are left out. |
 | **Boat track and zoom path** | Only fits a clip that shows the same picture, such as another encode of it. |
 | **Camera setup** | This clip's own gates, river features and calibration. If it uses the global setup, the other clips go back to that too. |
+
+Notes at a moment are never copied: they are about this run.
 
 ### Course page
 
@@ -145,4 +160,4 @@ Step 1 asks what to measure with: **the boat** (quickest: the boat is the ruler,
 
 ## Keyboard shortcuts in this tab
 
-`Space` play/pause · `←` `→` step (`Shift` ×10) · `J` `K` `L` shuttle · `I` `O` In/Out · `G` sync · `P` pause · `S` stroke · `B` loop · `N` next point to check · `0`–`9` tools · `Enter` finish shape · `Esc` cancel · `+` `−` `Ctrl+0` zoom · `F` theatre · `F11` full screen · `?` all shortcuts. See [Keyboard shortcuts](keyboard-shortcuts.md).
+`Space` play/pause · `←` `→` step (`Shift` ×10) · `J` `K` `L` shuttle · `I` `O` In/Out · `G` sync · `P` pause · `S` stroke · `A` note · `,` `.` previous / next note · `B` loop · `N` next point to check · `0`–`9` tools · `Enter` finish shape · `Esc` cancel · `+` `−` `Ctrl+0` zoom · `F` theatre · `F11` full screen · `?` all shortcuts. See [Keyboard shortcuts](keyboard-shortcuts.md).

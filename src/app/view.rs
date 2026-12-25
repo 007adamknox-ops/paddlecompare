@@ -58,6 +58,9 @@ impl Controller {
         on!(self, viewer, on_shuttle, |c, k: i32| c
             .compare_shuttle_key(k));
         on!(self, viewer, on_scrub, |c, p: f32| c.compare_scrub(p));
+        // Every window has a bridge of its own.
+        let notes = viewer.global::<crate::NotesBridge>();
+        on!(self, notes, on_step, |c, d: i32| c.step_compared_note(d));
         on!(self, viewer, on_toggle_fullscreen, |c| {
             if let Some(v) = c.viewer.borrow().as_ref() {
                 let on = !v.window().is_fullscreen();
@@ -98,9 +101,11 @@ impl Controller {
         v.set_frame(b.get_frame());
         v.set_overlay_paths(b.get_overlay_paths());
         v.set_overlay_labels(b.get_overlay_labels());
+        v.set_overlay_notes(ui.global::<crate::NotesBridge>().get_compared_shown());
         v.set_hud_lines(b.get_hud_lines());
-        v.set_show_hud(b.get_show_hud() && b.get_layout() == 0);
-        let wipe = b.get_wipe_enabled() && b.get_layout() == 0;
+        v.set_show_hud(true);
+        let replay = self.state.borrow().compare.replay.is_some();
+        let wipe = b.get_wipe_enabled() && b.get_layout() == 0 && !replay;
         v.set_wipe_enabled(wipe);
         v.set_wipe_vertical(b.get_wipe_vertical());
         v.set_wipe_pos(b.get_wipe_pos());

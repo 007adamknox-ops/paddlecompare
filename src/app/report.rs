@@ -1,7 +1,8 @@
 //! PDF coaching report. Page 1: the current comparison frame, a results
 //! table, gate-by-gate splits against the fastest run, a time bar chart and
 //! the coach's notes. Page 2 (when there is data for it): boat speed over
-//! the run, time lost at each gate, and stroke rates.
+//! the run, time lost at each gate, and stroke rates. Then the notes written
+//! at moments of the runs.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -9,9 +10,9 @@ use std::rc::Rc;
 use rfd::AsyncFileDialog;
 use slint::ComponentHandle;
 
-use super::Controller;
 use super::convert::project_name;
 use super::jobs::Job;
+use super::{Controller, format_seconds};
 use crate::export::pdf::{A4, Image, Page, save_document, text_width};
 use crate::model::kinematics::{RunSummary, summarize_with};
 use crate::model::{ClipCut, Project};
@@ -384,16 +385,27 @@ pub fn build(
     // Results table.
     page.text(MARGIN, y, 11.0, true, INK, "Results");
     y -= 14.0;
-    let cols: [(&str, f32); 8] = [
+    // The others move together where there are official times to show.
+    let official = runs.iter().any(|r| r.clip.run.official.is_some());
+    let [clip_x, class_x, penalty_x, run_x, total_x] = if official {
+        [108.0, 182.0, 222.0, 300.0, 412.0]
+    } else {
+        [120.0, 215.0, 255.0, 352.0, 395.0]
+    };
+    let official_x = run_x + 38.0;
+    let mut cols = vec![
         ("#", 0.0),
         ("Paddler", 16.0),
-        ("Clip", 120.0),
-        ("Class", 215.0),
-        ("Penalties", 255.0),
-        ("Run s", 352.0),
-        ("Total s", 395.0),
+        ("Clip", clip_x),
+        ("Class", class_x),
+        ("Penalties", penalty_x),
+        ("Run s", run_x),
+        ("Total s", total_x),
         ("Avg km/h", 478.0),
     ];
+    if official {
+        cols.push(("Official s", official_x));
+    }
     for (name, x) in cols {
         page.text(MARGIN + x, y, 8.0, true, MUTED, name);
     }
@@ -405,10 +417,22 @@ pub fn build(
         let s = &r.summary;
         page.rect(MARGIN + 8.0, y, 5.0, 7.0, r.color);
         page.text(MARGIN, y, 8.5, false, INK, &format!("{}", i + 1));
-        page.text_fit(MARGIN + 16.0, y, (8.5, true, INK), who(r.clip), 100.0);
-        page.text_fit(MARGIN + 120.0, y, (8.5, false, INK), &r.clip.name, 92.0);
+        page.text_fit(
+            MARGIN + 16.0,
+            y,
+            (8.5, true, INK),
+            who(r.clip),
+            clip_x - 20.0,
+        );
+        page.text_fit(
+            MARGIN + clip_x,
+            y,
+            (8.5, false, INK),
+            &r.clip.name,
+            class_x - clip_x - 3.0,
+        );
         page.text(
-            MARGIN + 215.0,
+            MARGIN + class_x,
             y,
             8.5,
             false,
@@ -416,18 +440,31 @@ pub fn build(
             r.clip.run.boat_class.label(),
         );
         page.text_fit(
-            MARGIN + 255.0,
+            MARGIN + penalty_x,
             y,
             (8.5, false, INK),
             &r.clip.run.penalty_label(),
-            94.0,
+            run_x - penalty_x - 3.0,
         );
-        page.text(MARGIN + 352.0, y, 8.5, false, INK, &secs(s.run_time));
+        page.text(MARGIN + run_x, y, 8.5, false, INK, &secs(s.run_time));
+        if let Some(result) = &r.clip.run.official {
+            let text = super::results_ui::official_text(result, s.run_time);
+            let room = total_x - official_x - 3.0;
+            // A little smaller rather than without its end: "102.30 +50 s (+0.12)".
+            let size = (8.5 * room / text_width(&text, 8.5)).clamp(6.5, 8.5);
+            page.text_fit(MARGIN + official_x, y, (size, false, INK), &text, room);
+        }
         let total = match (s.total_time, best) {
             (Some(t), Some(b)) if t > b => format!("{t:.2} (+{:.2})", t - b),
             (t, _) => secs(t),
         };
-        page.text_fit(MARGIN + 395.0, y, (8.5, true, INK), &total, 80.0);
+        page.text_fit(
+            MARGIN + total_x,
+            y,
+            (8.5, true, INK),
+            &total,
+            475.0 - total_x,
+        );
         page.text(
             MARGIN + 478.0,
             y,
@@ -579,6 +616,74 @@ pub fn build(
     );
     let mut pages = vec![page];
     pages.extend(analysis_page(p, &runs));
+    pages.extend(notes_pages(p, &runs));
+    pages
+}
+
+/// The notes written at moments of the runs, as many pages as they need.
+fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
+    let (pw, ph) = A4;
+    let bottom = MARGIN + 6.0;
+    let mut pages: Vec<Page> = Vec::new();
+    let mut y = 0.0;
+    // Goes `by` down for the next line, over to a new page when full.
+    let mut down = |pages: &mut Vec<Page>, by: f32, keep: f32| {
+        y -= by;
+        if pages.is_empty() || y - keep < bottom {
+            let mut page = Page::default();
+            y = ph - MARGIN - 18.0;
+            page.text(MARGIN, y, 14.0, true, INK, "Notes at moments of the runs");
+            y -= 10.0;
+            page.line((MARGIN, y), (pw - MARGIN, y), 1.0, ACCENT);
+            page.text(
+                MARGIN,
+                MARGIN - 14.0,
+                7.5,
+                false,
+                MUTED,
+                "PaddleCompare · times from the sync point of each run",
+            );
+            y -= 24.0;
+            pages.push(page);
+        }
+        y
+    };
+    for r in runs {
+        let Some(fps) = p.clip_source(r.clip).map(|s| s.fps) else {
+            continue;
+        };
+        let mut named = false;
+        for note in r.clip.kept_notes() {
+            let text = |s: &str| text_width(s, 9.5);
+            let lines = crate::export::raster::wrap(&note.text, pw - 2.0 * MARGIN - 80.0, text);
+            // A note stays on one page, unless it is very long.
+            let rest = |n: usize| (12.0 * (lines.len() - 1 - n) as f32).min(120.0);
+            if !named {
+                named = true;
+                // Never a name alone at the end of a page.
+                let y = down(&mut pages, 24.0, 28.0 + rest(0));
+                let page = pages.last_mut().expect("page");
+                page.rect(MARGIN, y, 6.0, 8.0, r.color);
+                let name = if who(r.clip) == r.clip.name {
+                    r.clip.name.clone()
+                } else {
+                    format!("{} · {}", who(r.clip), r.clip.name)
+                };
+                let room = pw - 2.0 * MARGIN - 12.0;
+                page.text_fit(MARGIN + 12.0, y, (11.0, true, INK), &name, room);
+                down(&mut pages, 4.0, 0.0);
+            }
+            for (n, line) in lines.iter().enumerate() {
+                let y = down(&mut pages, if n == 0 { 15.0 } else { 12.0 }, rest(n));
+                let page = pages.last_mut().expect("page");
+                if n == 0 {
+                    let at = format_seconds(r.clip.note_seconds(note, fps));
+                    page.text(MARGIN + 12.0, y, 9.0, false, MUTED, &at);
+                }
+                page.text(MARGIN + 80.0, y, 9.5, false, INK, line);
+            }
+        }
+    }
     pages
 }
 
@@ -715,6 +820,51 @@ mod tests {
         p.comparison.clear();
         let colors: Vec<_> = runs(&p).iter().map(|r| r.color).collect();
         assert_eq!(colors, [layer_color(0), layer_color(1), layer_color(2)]);
+
+        // Official times get a column of their own once there are some.
+        let has = |pages: &[Page], text: &str| {
+            let bytes = crate::export::pdf::document_bytes(pages);
+            String::from_utf8_lossy(&bytes).contains(text)
+        };
+        assert!(!has(&pages, "(Official s)"));
+        p.clips[0].run.official = Some(crate::model::OfficialResult {
+            seconds: Some(80.25),
+            ..Default::default()
+        });
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        assert!(has(&pages, "(Official s)") && has(&pages, "(80.25 \\(+0.25\\))"));
+        // A long one is written smaller, and not cut off.
+        if let Some(official) = &mut p.clips[0].run.official {
+            (official.seconds, official.penalty_seconds) = (Some(102.3), Some(50.0));
+        }
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        assert!(has(&pages, "(102.30 +50 s \\(+22.30\\))"));
+        // Notes at moments go on pages of their own, as many as they need.
+        for (i, clip) in p.clips.iter_mut().enumerate() {
+            clip.sync_frame = 100;
+            for k in 0..20 {
+                let text = format!("Remark {k}: {}", "a longer one (with a bracket) ".repeat(9));
+                clip.set_note(100 + 25 * k, &text);
+            }
+            clip.set_note(60 + i as u64, "Early");
+        }
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        let bytes = crate::export::pdf::document_bytes(&pages);
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(pages.len() > 4, "{} pages", pages.len());
+        for (what, times) in [("Remark 7:", 3), ("(Early)", 3), ("(+00:02.000)", 3)] {
+            assert_eq!(text.matches(what).count(), times, "{what}");
+        }
+        assert!(text.contains("(-00:01.600)"), "before the sync point");
+        if let Ok(out) = std::env::var("RVC_REPORT_OUT") {
+            std::fs::write(format!("{out}.notes.pdf"), &bytes).expect("write report");
+        }
+        // Those outside In to Out are not part of the run.
+        for clip in &mut p.clips {
+            clip.in_frame = 4000;
+        }
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        assert_eq!(pages.len(), 2);
 
         let bytes = crate::export::pdf::document_bytes(&pages);
         assert!(bytes.starts_with(b"%PDF-1.4"));

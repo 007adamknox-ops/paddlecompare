@@ -15,9 +15,9 @@ The window has one toolbar, three tabs and a status bar that shows background jo
 
 | Tab | What you do there |
 |---|---|
-| **Clip Editor** | Import videos, cut each run into a clip, mark sync points, gates, penalties and strokes, track the boat and calibrate distances. |
-| **Overlay & Compare** | Stack clips as layers, line them up, play them together, draw on them, inspect quality and export. |
-| **Leaderboard / Summary** | A sortable table of every run with split times, penalties, speeds and stroke rate, plus CSV export. |
+| **Clip Editor** | Import videos, cut each run into a clip, mark sync points, gates, penalties and strokes, write notes at moments of the run, track the boat and calibrate distances. |
+| **Overlay & Compare** | Stack clips as layers, line them up, play them together, draw on them, talk over them, inspect quality and export. |
+| **Leaderboard / Summary** | A sortable table of every run with split times, penalties, official times, speeds and stroke rate, plus CSV export. |
 
 ## Reference: every control, numbered
 
@@ -25,7 +25,7 @@ Each page has a screenshot with numbered markers and a table saying what each nu
 
 1. [Main window and toolbar](reference/main-window.md): toolbar and menus, status bar, banners, theatre mode, pop-out viewer
 2. [Clip Editor](reference/clip-editor.md): bins, video, timeline, and the Clip, Course, Boat and Zoom pages
-3. [Overlay & Compare](reference/overlay-compare.md): the Layers, Sync, Quality and Export pages, the tool row and graphs
+3. [Overlay & Compare](reference/overlay-compare.md): the Layers, Sync, Quality, Export and Coach pages, the tool row and graphs
 4. [Leaderboard / Summary](reference/leaderboard.md)
 5. [Settings](reference/settings.md)
 6. [Keyboard shortcuts](reference/keyboard-shortcuts.md)
@@ -38,7 +38,7 @@ Step-by-step guides. Each one builds on the one before, but they can also be rea
 2. [Compare two runs](tutorials/02-compare-two-runs.md)
 3. [Split times, penalties and the leaderboard](tutorials/03-split-times-and-penalties.md)
 4. [Track the boat and measure speed and pitch](tutorials/04-track-boat-speed-pitch.md)
-5. [Coach with drawings, then export](tutorials/05-coaching-and-export.md)
+5. [Coach with drawings, notes and your voice, then export](tutorials/05-coaching-and-export.md)
 6. [Inspect video compression](tutorials/06-compression-inspection.md)
 
 ## Quick start (5 minutes)
@@ -60,6 +60,7 @@ Nothing filmed yet? **File ▾ → Open the example project** has three runs tha
 | Settings | `~/.config/paddlecompare/settings.json` |
 | Recent projects list | `~/.config/paddlecompare/recent.json` |
 | Crash-recovery copy of unsaved work | `~/.local/share/paddlecompare/recovery.json` (`recovered-….json` while it waits for *Restore* or *Discard*). A second copy of the app running at the same time uses `recovery-2.json`, and so on. |
+| Sound of voice-overs in a project that is not saved yet. What nothing needs any more goes after a week | `~/.local/share/paddlecompare/voice-overs/` |
 | Saved camera setups | `~/.local/share/paddlecompare/setups/` |
 | Where you were in each project (tab, clip, frame) | `~/.local/share/paddlecompare/positions.json` |
 | Video of the example project | `~/.local/share/paddlecompare/example/` |

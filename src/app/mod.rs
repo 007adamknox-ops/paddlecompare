@@ -31,12 +31,14 @@ mod handles;
 mod history;
 mod jobs;
 mod leaderboard;
+mod notes_ui;
 pub mod problem;
 mod project_io;
 mod proxies_ui;
 #[cfg(test)]
 mod readable;
 mod report;
+mod results_ui;
 pub mod session;
 pub mod settings;
 mod setups;
@@ -51,6 +53,7 @@ mod tracking_ui;
 mod unsaved;
 mod updates_ui;
 mod view;
+mod voice_ui;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -68,8 +71,8 @@ use crate::metrics::{MetricsEngine, QualitySample};
 use crate::model::{ClipCut, ClipId, Project, Pt, SourceId, TelestratorShape};
 use crate::video::DecodeOptions;
 use crate::{
-    AppBridge, AppWindow, CompareBridge, EditorBridge, HudLine, JobItem, LayerItem, OverlayLabel,
-    OverlayPath, ViewerWindow,
+    AppBridge, AppWindow, CompareBridge, EditorBridge, HudLine, JobItem, LayerItem, NoteArea,
+    NotesBridge, OverlayLabel, OverlayPath, ViewerWindow,
 };
 
 pub use fonts::add_symbols;
@@ -137,6 +140,8 @@ struct EditorSession {
     points: Vec<Pt>,
     /// Signed shuttle speed (frames per tick); 0 = stopped.
     shuttle: i32,
+    /// The frame shown was played to, not gone to: notes just gone by stay.
+    rolling: bool,
     /// Clips listed in the open "copy to other clips" dialog.
     copy_ids: Vec<ClipId>,
 }
@@ -176,6 +181,7 @@ impl Default for EditorSession {
             grab: None,
             points: Vec::new(),
             shuttle: 0,
+            rolling: false,
             copy_ids: Vec::new(),
         }
     }
@@ -186,6 +192,9 @@ struct CompareSession {
     /// Master clock position in base-layer frames relative to sync (0 = t 0.0 s).
     master: i64,
     shuttle: i32,
+    /// Where playing last got to. While it is still shown, notes just gone by
+    /// stay.
+    played_to: Option<i64>,
     tele_draft: Option<TelestratorShape>,
     /// Tile, clip and zoom the current drawing started in.
     tele_target: compare::TeleTarget,
@@ -214,6 +223,11 @@ struct CompareSession {
     worst_seen: usize,
     /// Timing the timeline and graphs were last worked out for.
     shown_timing: Option<crate::model::Timing>,
+    /// The voice-over being replayed, shown instead of the project.
+    replay: Option<voice_ui::Replayed>,
+    /// The drawings of a voice-over being recorded, shown instead of the
+    /// project's.
+    drawings: Option<Vec<crate::model::Annotation>>,
 }
 
 /// Rows of an overlay on screen, updated in place from frame to frame.
@@ -221,6 +235,9 @@ struct CompareSession {
 struct OverlayRows {
     paths: Rc<VecModel<OverlayPath>>,
     labels: Rc<VecModel<OverlayLabel>>,
+    notes: Rc<VecModel<NoteArea>>,
+    /// The notes in there.
+    noted: RefCell<Vec<crate::overlay::VNotes>>,
 }
 
 impl OverlayRows {
@@ -228,6 +245,11 @@ impl OverlayRows {
         let (paths, labels) = convert::scene_rows(scene);
         convert::sync_model(&self.paths, paths);
         convert::sync_model(&self.labels, labels);
+        // A note stays for many frames: laid out once.
+        if *self.noted.borrow() != scene.notes {
+            self.notes.set_vec(notes_ui::note_rows(&scene.notes));
+            self.noted.borrow_mut().clone_from(&scene.notes);
+        }
     }
 }
 
@@ -245,6 +267,24 @@ struct AppState {
     compare: CompareSession,
     leaderboard_sort: (usize, bool),
     leaderboard_order: Vec<ClipId>,
+}
+
+impl AppState {
+    /// What the comparison shows: the project, or a voice-over being replayed.
+    fn shown(&self) -> &Project {
+        self.compare
+            .replay
+            .as_ref()
+            .map_or(&self.project, |r| &r.project)
+    }
+
+    /// The drawings on the comparison: while a voice-over is recorded, its own.
+    fn drawings(&self) -> &[crate::model::Annotation] {
+        self.compare
+            .drawings
+            .as_deref()
+            .unwrap_or(&self.shown().annotations)
+    }
 }
 
 pub struct Controller {
@@ -318,7 +358,13 @@ pub struct Controller {
     compare_timer: Timer,
     /// Sound of the view that is playing.
     sound: RefCell<Option<sound_ui::Playing>>,
+    #[cfg(feature = "ffmpeg")]
+    voice: voice_ui::Voice,
     updates: RefCell<updates_ui::Updates>,
+    /// What is in the open "Official times" window.
+    results: RefCell<Option<results_ui::Session>>,
+    /// The note being written, while its field is open.
+    writing: RefCell<Option<notes_ui::Writing>>,
 }
 
 impl Controller {
@@ -382,7 +428,11 @@ impl Controller {
             editor_timer: Timer::default(),
             compare_timer: Timer::default(),
             sound: RefCell::new(None),
+            #[cfg(feature = "ffmpeg")]
+            voice: voice_ui::Voice::default(),
             updates: RefCell::default(),
+            results: RefCell::default(),
+            writing: RefCell::default(),
         });
         CONTROLLER.with(|c| *c.borrow_mut() = Rc::downgrade(&this));
 
@@ -394,6 +444,9 @@ impl Controller {
         let editor = ui.global::<EditorBridge>();
         editor.set_overlay_paths(ModelRc::from(this.editor_overlay.paths.clone()));
         editor.set_overlay_labels(ModelRc::from(this.editor_overlay.labels.clone()));
+        let notes = ui.global::<NotesBridge>();
+        notes.set_clip_shown(ModelRc::from(this.editor_overlay.notes.clone()));
+        notes.set_compared_shown(ModelRc::from(this.compare_overlay.notes.clone()));
         jobs::bind(&this, ui);
         convert::init_static_models(ui);
         project_io::bind(&this, ui);
@@ -419,6 +472,9 @@ impl Controller {
         unsaved::watch_sign_out(&this);
         telemetry_ui::bind(&this, ui);
         updates_ui::bind(&this, ui);
+        notes_ui::bind(&this, ui);
+        voice_ui::bind(&this, ui);
+        results_ui::bind(&this, ui);
         this.refresh_all();
         project_io::open_arguments(&this);
         Ok(this)
@@ -471,6 +527,14 @@ impl Controller {
     }
 
     fn mark_dirty(&self) {
+        // What a voice-over shows is not what was changed.
+        self.end_replay();
+        self.mark_changed();
+    }
+
+    /// The same for changes nobody makes by hand at that moment, such as those
+    /// of a job in the background: a voice-over being played goes on.
+    fn mark_changed(&self) {
         self.state.borrow_mut().dirty = true;
         self.refresh_title();
     }
@@ -494,6 +558,7 @@ impl Controller {
         self.refresh_compare_structure();
         self.refresh_compare_frame();
         self.refresh_leaderboard();
+        self.refresh_voices();
     }
 }
 

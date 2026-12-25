@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CameraSetup, FrameRate, Pt, RunMetadata, SourceId, ZoomPath};
+use super::{CameraSetup, FrameRate, MomentNote, Pt, RunMetadata, SourceId, ZoomPath};
 
-fn no_extra_syncs(syncs: &[Option<u64>; 2]) -> bool {
+pub(super) fn no_extra_syncs(syncs: &[Option<u64>; 2]) -> bool {
     syncs.iter().all(Option::is_none)
 }
 
@@ -91,6 +91,9 @@ pub struct ClipCut {
     /// counts), marked by hand; gives the stroke rate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strokes: Vec<u64>,
+    /// Remarks at moments of the run, sorted by frame, one per frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moment_notes: Vec<MomentNote>,
 }
 
 /// What to copy from one clip to others.
@@ -192,6 +195,7 @@ impl ClipCut {
             setup_override: None,
             zoom: None,
             strokes: Vec::new(),
+            moment_notes: Vec::new(),
         }
     }
 
@@ -252,6 +256,8 @@ impl ClipCut {
             frames.sort_unstable();
             frames.dedup();
         }
+        self.moment_notes.sort_by_key(|n| n.frame);
+        self.moment_notes.dedup_by_key(|n| n.frame);
         *self != before
     }
 
@@ -270,6 +276,7 @@ impl ClipCut {
         self.clamp_extra_syncs();
         self.pause_frames.retain(|f| *f <= last);
         self.strokes.retain(|f| *f <= last);
+        self.moment_notes.retain(|n| n.frame <= last);
         self.hull_keys.retain(|k| k.frame <= last);
         self.gate_frames.retain(|_, f| *f <= last);
         self.gate_exact
@@ -311,6 +318,27 @@ impl ClipCut {
                 self.strokes.insert(i, frame);
                 true
             }
+        }
+    }
+
+    /// Writes a remark at `frame` in place of the one there; an empty one
+    /// takes it away.
+    pub fn set_note(&mut self, frame: u64, text: &str) {
+        let text = text.trim();
+        let at = self.moment_notes.binary_search_by_key(&frame, |n| n.frame);
+        match (at, text.is_empty()) {
+            (Ok(i), true) => {
+                self.moment_notes.remove(i);
+            }
+            (Ok(i), false) => text.clone_into(&mut self.moment_notes[i].text),
+            (Err(_), true) => {}
+            (Err(i), false) => self.moment_notes.insert(
+                i,
+                MomentNote {
+                    frame,
+                    text: text.to_owned(),
+                },
+            ),
         }
     }
 
@@ -509,8 +537,10 @@ mod tests {
             HullKeyFrame::manual(150, pt(0.2), pt(0.1)),
             HullKeyFrame::manual(160, pt(0.3), pt(0.2)),
         ];
+        a.set_note(170, "about this run only");
         a.run.paddler_name = "Ann".into();
         a.run.notes = "windy".into();
+        a.run.official = Some(crate::model::OfficialResult::default());
         // The same run from a camera with twice the frame rate, cut shorter.
         let mut b = ClipCut::new(ClipId(2), SourceId(2));
         (b.in_frame, b.out_frame, b.sync_frame) = (1000, 1300, 1020);
@@ -542,7 +572,19 @@ mod tests {
             (b.run.paddler_name.as_str(), b.run.notes.as_str()),
             ("Ann", "keep")
         );
+        assert!(b.moment_notes.is_empty());
         // Its own cut stays.
         assert_eq!((b.in_frame, b.out_frame, b.sync_frame), (1000, 1300, 1020));
+        // The race gave its time to one run.
+        let all = CopyParts {
+            paddler: true,
+            event: true,
+            notes: true,
+            marks: true,
+            track: true,
+            setup: true,
+        };
+        b.take_over(&a, all, (FrameRate::new(25, 1), FrameRate::new(50, 1)));
+        assert_eq!(b.run.official, None);
     }
 }

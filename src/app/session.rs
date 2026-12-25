@@ -21,7 +21,7 @@ use slint::ComponentHandle;
 
 use super::Controller;
 use super::convert::strings;
-use crate::model::Project;
+use crate::model::{PROJECT_FORMAT_VERSION, Project};
 use crate::{AppBridge, AppWindow, dirs};
 
 const RECENT_LIMIT: usize = 10;
@@ -112,9 +112,11 @@ fn lock_name(n: usize) -> String {
 }
 
 /// Moves an ended session's recovery file out of the way of this session's
-/// autosaves. An unreadable file stays where it is.
+/// autosaves. An unreadable file stays where it is; one of a newer version of
+/// the app waits for that.
 fn set_aside(file: &Path) {
-    let Some(dir) = file.parent().filter(|_| read_recovery(file).is_some()) else {
+    let kept = |_: &&Path| read_recovery(file).is_some() || is_newer(file);
+    let Some(dir) = file.parent().filter(kept) else {
         return;
     };
     let mut stamp = fs::metadata(file)
@@ -151,7 +153,19 @@ fn waiting_recoveries(dir: &Path) -> Vec<PathBuf> {
 fn read_recovery(file: &Path) -> Option<Recovery> {
     fs::read_to_string(file)
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_str::<Recovery>(&t).ok())
+        .filter(|r| r.project.version <= PROJECT_FORMAT_VERSION)
+}
+
+/// Whether a newer version of the app wrote this: here part of the work would
+/// be missing, without a word.
+fn is_newer(file: &Path) -> bool {
+    let value = fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    value
+        .and_then(|v| v["project"]["version"].as_u64())
+        .is_some_and(|v| v > u64::from(PROJECT_FORMAT_VERSION))
 }
 
 /// The recovered work the banner is about: the newest one waiting.
@@ -300,6 +314,8 @@ impl Controller {
             let st = self.state.borrow();
             let mut project = st.project.clone();
             st.editor.keep_unsaved_clip(&mut project);
+            self.add_voice_so_far(&mut project);
+            project.version = project.version_needed();
             let recovery = Recovery {
                 path: st.path.clone(),
                 on_disk: st.on_disk,
@@ -332,12 +348,14 @@ impl Controller {
     /// Opens the recovered work the banner is about. The set-aside copy goes
     /// only once the work is in this session's own recovery file.
     pub(super) fn restore_recovery(self: &Rc<Self>) {
-        let Some((file, r)) = offered_recovery().and_then(|f| read_recovery(&f).map(|r| (f, r)))
+        let Some((file, mut r)) =
+            offered_recovery().and_then(|f| read_recovery(&f).map(|r| (f, r)))
         else {
             self.offer_recovery();
             self.set_file_error("The recovered work could not be read");
             return;
         };
+        super::voice_ui::whole_voices(&mut r.project);
         self.open_checked(
             r.project,
             r.path,
@@ -383,6 +401,7 @@ impl Controller {
 
     /// Clean exit: the recovery file is only for crashes.
     pub fn shutdown(&self) {
+        self.end_voice();
         self.stop_tracking();
         // These wait for the ffmpeg program to be gone.
         self.vmaf.borrow_mut().take();
@@ -517,6 +536,18 @@ mod tests {
             names,
             [PathBuf::from("second.json"), PathBuf::from("first.json")],
             "newest first, none lost"
+        );
+        // Work of a newer version is not offered, but waits for it.
+        let newer = r#"{"path":null,"project":{"version":9999,"clips":[]}}"#;
+        fs::write(dir.join("recovery.json"), newer).expect("write");
+        drop(start());
+        assert_eq!(waiting_recoveries(&dir).len(), 2);
+        assert!(!dir.join("recovery.json").exists());
+        assert!(
+            fs::read_dir(&dir)
+                .expect("dir")
+                .flatten()
+                .any(|f| { fs::read_to_string(f.path()).is_ok_and(|t| t == newer) })
         );
         // Damaged files are never offered.
         fs::write(dir.join("recovery.json"), "{").expect("write");

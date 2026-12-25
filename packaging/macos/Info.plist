@@ -91,6 +91,9 @@
 			</dict>
 		</dict>
 	</array>
+	<!-- Shown when macOS asks whether the app may listen. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>PaddleCompare records your voice for a voice-over, from Record until Stop.</string>
 	<!-- Shown when macOS asks whether the app may look into these folders. -->
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>PaddleCompare opens the videos and projects you keep there.</string>

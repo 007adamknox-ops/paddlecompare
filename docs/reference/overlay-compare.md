@@ -11,13 +11,13 @@ This tab plays several clips together as **layers**. By default they are stacked
 | # | Area | What it does |
 |---|---|---|
 | 1 | **Draw · Layout · Inspect · Show** | The tool row. Pick a group on the left and its tools appear beside it. A dot marks a group with something switched on. Pressing a drawing key opens **Draw** by itself. See [The tool row](#the-tool-row). |
-| 2 | **Layers · Sync · Quality · Export** | The pages of the left-hand panel. Detailed below. |
+| 2 | **Layers · Sync · Quality · Export · Coach** | The pages of the left-hand panel. Detailed below. |
 | 3 | **Layers** | The clips being compared, top of the list = base (backdrop). Detailed below. |
 | 4 | **Groups** | Save sets of clips (for example *K1 Men*, *Morning session*) and load them as layers in one click. Detailed below. |
 | 5 | **Comparison video** | The combined picture. Draw on it with a drawing tool. Wheel to zoom, right-drag to pan, double-click to fit. |
 | 6 | **Split-time HUD** | A live race clock (overlay layout). First line: `t` relative to sync. Then one line per layer, in its colour: time since the start gate (or *ready* before it), the last split (**S1 11.03**) and, for other layers, the difference to layer 1 in brackets, the live **gap** to layer 1 in seconds and metres, stroke rate (**150/min**) and **PAUSE +1.7s** while a simulated pause holds. |
 | 7 | **Track lines and pitch meters** | Each tracked boat's path in its layer colour, its bow-to-stern arrow and the hull pitch angle. |
-| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
+| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. Thick pink at the top: [notes](#notes). After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
 | 9 | **Transport** | **◀◀ J** backwards, **◀ −1** frame back, **▶ Play** / **⏸ Pause** (`Space`), **+1 ▶** frame forward, **t = 0** jump to the sync point. **Loop ▾** plays the comparison, or one section of it, over and over, see [below](#looping-a-section). **🔊** turns the sound of layer 1 on or off. |
 | 10 | **Playback speed** | 0.1×, 0.25×, 0.5× or 1.0×. Slow playback slows the sound too, at the same pitch. |
 | 11 | **Graph ▾** | Hides or shows the graph, to give the video more room. |
@@ -109,13 +109,67 @@ After a scan, frame-size strips appear for A and B (red I frames, blue P frames,
 
 | # | Control | What it does |
 |---|---|---|
-| 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a one-page PDF report with stills, split times and speed graphs. |
+| 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a PDF report with a still, split times, speed graphs and the notes of each run. The report has no emojis and writes some letters without their accents (*ř* as *r*, *ł* as *l*). |
 | 16 | **Video (MP4)…** · speed **1× ½× ¼×** | Export the comparison as an H.264 video with sound. ½× and ¼× make slow-motion video; the sound is slowed to match at the same pitch. |
 | 17 | **For phones (MP4)…** · **GIF…** | A small 720p video for WhatsApp, Instagram or email, or a short animated GIF (needs the `ffmpeg` program; keep the range short). Both use the In / Out range. |
 | 18 | **[ In** · **Out ]** · **✕** | Limit video exports to part of the comparison: move the playhead and click **[ In**, then **Out ]**. The label shows the range (*Whole comparison* when none is set). **✕** clears it. |
 | 19 | **Batch: comparison + each layer…** | Pick a folder; the comparison and each layer on its own are exported as separate videos, one after another. |
 
 Exports run in the background, with progress and **Cancel** in the status bar at the bottom of the window. They always use full-resolution video, whatever the preview quality.
+
+### Coach page
+
+What you want to tell the paddlers: notes at moments of their runs, and your own voice.
+
+![Coach page with notes and voice-overs](../images/panel-coach.png)
+
+#### Notes
+
+Remarks that belong to one moment of a run, such as *late on the left stroke*. They are the same notes as in the [Clip Editor](clip-editor.md#clip-page).
+
+| Control | What it does |
+|---|---|
+| **Write note here… [A]** | Opens a small field over the video for a note at this moment. With more than one layer, first choose which run it is about; a run that has not started yet or is already over cannot be chosen. Hold the pointer over a name to see all of it. `Enter` saves it, `Esc` leaves it, and it is also saved if you change the tab, play a voice-over or close the project. If the run has a note here already, that one opens; saving it empty removes it. |
+| The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
+
+While the comparison plays, a note shows at the bottom of the picture for three seconds of the run, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.
+
+In pictures and videos you export, the letters of a note are larger where the picture itself becomes small, for example with several runs side by side, so that it can be read on a phone. Emojis are left out there.
+
+#### Voice-over
+
+Talk a paddler through the comparison, and send it as a video. PaddleCompare keeps your voice, everything the picture does while you speak, and what you draw.
+
+**Record**
+
+1. Add the runs as layers and go to where you want to begin.
+2. Click **Record**. macOS asks once whether the app may use the microphone. The recording starts with the first sound that arrives; until then it says *Waiting for the microphone…*.
+3. Speak, and use the comparison as always: play at any speed, pause, step, drag the playhead, draw, show and hide layers, change the layout.
+4. Click **Stop**, here or in the bar under the video.
+
+- The bar beside the time shows how loud you are. If the microphone stays silent, the app says so. On a Mac, check then that PaddleCompare may use it: *System Settings → Privacy & Security → Microphone*.
+- The videos make no sound while you record. You hear them again afterwards, and quietly in an exported video.
+- Drawings appear later the way you drew them, stroke by stroke. **Undo** and **Clear** wipe them away from that moment on. Drawings that were there before you began are part of the recording too. What you draw while you record belongs to the recording and does not stay on the comparison.
+- Going to another tab or to **Settings**, opening another project or closing the window ends the recording and keeps it.
+- If the microphone is unplugged, or another one becomes the computer's own choice, the recording goes on with the one that is chosen now. If there is none, it ends, and what you said up to then is kept.
+
+**The list of recordings**
+
+| Control | What it does |
+|---|---|
+| Name | Click it to give the recording another name. |
+| **▶ Play** · **■ Stop** | Plays the recording with the runs, layout and drawings it was made with, whatever the comparison shows now. You see the same pictures you spoke about, also after you moved In, Out, a sync point, a pause or a gate crossing of a clip. **Stop**, or any use of the playback controls, brings the comparison back as it was. |
+| **Export video…** | Saves an MP4 at full size with your voice. Where the picture runs at normal speed, the sound of layer 1 is heard quietly under it. Videos with more than 60 pictures a second are saved with half as many, or a quarter. |
+| **For phones…** | The same as a small 720p video for WhatsApp, Instagram or email. |
+| **✕** | Removes the recording, after asking. *Undo* brings it back. |
+
+If a clip in a recording is deleted from the project, the recording plays without it and says so. When the last of its clips is deleted, the recording goes too.
+
+**Where the sound is.** The recordings are `.m4a` files in a folder beside the project, named after it: `Sunday voice-overs` for `Sunday.vcproj.json`. If you move the project yourself, move this folder with it. **Save as…** gives the new project its own copy. Until you save for the first time, the sound is in the app's own data folder. The app never deletes a file from the folder beside your project, not even when you remove a recording.
+
+*File → Share project…* puts the recordings into the shared file. If you share only the runs in Overlay & Compare, recordings that also show other runs stay behind. A recording made before you shortened a run still shows the longer one, so the shared video has that part too.
+
+Voice-overs need a version of the app with FFmpeg, as every download has. On Linux they also need PipeWire's `pw-record` program (package `pipewire-utils` on Fedora, `pipewire-bin` on Debian and Ubuntu).
 
 ## The tool row
 
@@ -197,6 +251,7 @@ What is drawn over the video, here and in exports.
 | 5 | **┃ Sync markers** | The purple sync and alignment lines. Hiding them keeps the runs synced. |
 | 6 | **‖ Split gates** | The start, split and finish gates drawn in the Clip Editor. |
 | 7 | **⏱ Split-time HUD** | The race clock box. In side by side, top/bottom, grid and pairs it is each clip's time line. |
+| 8 | **✎ Notes** | The [notes](#notes) written at moments of the runs. |
 
 The defaults for most of these toggles are set in [Settings](settings.md).
 
@@ -216,4 +271,4 @@ The defaults for most of these toggles are set in [Settings](settings.md).
 
 ## Keyboard shortcuts in this tab
 
-`Space` play/pause · `←` `→` step (`Shift` ×10) · `J` `K` `L` shuttle · `B` loop · `[` `]` loop from / to here · `Q W E R T Y U M` drawing tools · `Esc` put the pen down · `+` `−` `Ctrl+0` zoom · `F` theatre · `F11` full screen · `Ctrl+Z` / `Ctrl+Y` undo/redo.
+`Space` play/pause · `←` `→` step (`Shift` ×10) · `J` `K` `L` shuttle · `B` loop · `[` `]` loop from / to here · `A` note · `,` `.` previous / next note · `Q W E R T Y U M` drawing tools · `Esc` put the pen down · `+` `−` `Ctrl+0` zoom · `F` theatre · `F11` full screen · `Ctrl+Z` / `Ctrl+Y` undo/redo.

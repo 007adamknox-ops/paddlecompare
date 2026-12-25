@@ -83,6 +83,11 @@ impl Controller {
         plan: impl FnOnce() -> crate::sound::Plan,
     ) {
         use std::time::{Duration, Instant};
+        // The microphone would hear it.
+        if self.voice_recording() {
+            self.sound.borrow_mut().take();
+            return;
+        }
         if !self
             .ui
             .upgrade()

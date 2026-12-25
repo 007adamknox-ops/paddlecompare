@@ -1,0 +1,73 @@
+// Between the window and src/app/notes_ui.rs: remarks at moments of a run.
+
+export struct NoteItem {
+    // Clip it belongs to, and the frame of that clip's video.
+    clip: int,
+    frame: int,
+    // Layer of the comparison and frame there; -1 in the Clip Editor's list.
+    layer: int,
+    at: int,
+    // Paddler or clip in the layer's colour, and the time as shown.
+    who: string,
+    color: color,
+    time: string,
+    text: string,
+    // Not between In and Out of its clip any more: the comparison leaves it out.
+    outside: bool,
+}
+
+// A compared run a note can be written for. Before its start and after its
+// end there is no picture to write one at.
+export struct NoteRun {
+    name: string,
+    color: color,
+    can: bool,
+}
+
+// Notes over the video: at the bottom of a part of the picture (0..1).
+export struct NoteText {
+    who: string,
+    text: string,
+    color: color,
+}
+export struct NoteArea {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    notes: [NoteText],
+}
+
+export global NotesBridge {
+    // The notes of the clip in the Clip Editor, and of all compared clips.
+    in property <[NoteItem]> clip-notes;
+    in property <[NoteItem]> compared-notes;
+    // The clip in the Clip Editor has one at the frame shown.
+    in property <bool> clip-note-here;
+    // Goes to the moment of a note.
+    callback go(NoteItem);
+    callback change(NoteItem);
+    callback remove(NoteItem);
+    // To the next (1) or previous (-1) note from here.
+    callback step(int);
+
+    // Writing one at the frame shown, or changing the one there. The field is
+    // open in the Clip Editor (0) or the comparison (1); -1 = closed.
+    in property <int> writing: -1;
+    in property <string> moment;
+    in property <bool> changing;
+    in-out property <string> text;
+    in property <[NoteRun]> runs;
+    in property <int> run;
+    // Raised to give the open field the keyboard.
+    in property <int> focus-request;
+    callback write();
+    callback choose-run(int);
+    callback done();
+    callback leave();
+
+    // Over the video, in the Clip Editor and in the comparison.
+    in-out property <bool> show: true;
+    in property <[NoteArea]> clip-shown;
+    in property <[NoteArea]> compared-shown;
+}

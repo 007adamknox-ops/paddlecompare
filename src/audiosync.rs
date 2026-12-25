@@ -190,4 +190,25 @@ mod tests {
         assert!((lag * HOP_S + 2.37).abs() < 0.015, "lag {lag}");
         assert!(confidence > 1.3, "confidence {confidence}");
     }
+
+    /// The same moment filmed by cameras whose files start at another time.
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn files_with_other_clocks_line_up() {
+        crate::video::init_backend().expect("init");
+        let dir = std::env::temp_dir().join(format!("rvc-sync-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let files = crate::export::audio::tests::flashes(&dir);
+        for other in &files {
+            let job = SoundJob {
+                reference: files[0].clone(),
+                reference_window: (1.0, 3.5),
+                other: other.clone(),
+                other_window: (0.5, 4.0),
+            };
+            let (offset, _) = run(&job).expect("a match");
+            assert!(offset.abs() < 0.03, "{}: {offset} s", other.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

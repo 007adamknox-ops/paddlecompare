@@ -505,28 +505,6 @@ fn heat_colour(diff: [u8; 3]) -> [u8; 3] {
     ]
 }
 
-/// Nearest-neighbour resample of a frame to `w × h`.
-#[cfg(feature = "ffmpeg")]
-pub fn resample_nearest(frame: &RgbaFrame, w: u32, h: u32) -> Vec<u8> {
-    if (frame.width, frame.height) == (w, h) {
-        return frame.pixels().to_vec();
-    }
-    let xs = sample_lut(w as usize, frame.width as usize, 0.0);
-    let ys = sample_lut(h as usize, frame.height as usize, 0.0);
-    let stride = frame.width as usize * 4;
-    let src = frame.pixels();
-    let mut out = vec![0u8; w as usize * h as usize * 4];
-    out.par_chunks_exact_mut(w as usize * 4)
-        .zip(ys.par_iter())
-        .for_each(|(row, &sy)| {
-            for (px, &sx) in row.as_chunks_mut::<4>().0.iter_mut().zip(&xs) {
-                let o = sy * stride + sx * 4;
-                px.copy_from_slice(&src[o..o + 4]);
-            }
-        });
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

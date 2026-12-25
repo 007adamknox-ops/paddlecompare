@@ -66,6 +66,7 @@ impl Controller {
     /// Tracks every clip that has a starting bow & stern key, one after
     /// another, from its last key to its Out mark.
     fn track_all(&self) {
+        self.keep_open_note();
         let (mut ids, skipped) = {
             let st = self.state.borrow();
             let clips = &st.project.clips;
@@ -97,7 +98,13 @@ impl Controller {
 
     /// Opens the next queued clip and tracks from its last key to Out. A clip
     /// being cut that is not saved yet would be lost by that: it ends the queue.
+    /// A note being written is waited for.
     fn track_next_queued(&self) {
+        if self.is_writing(None) && !self.track_queue.borrow().is_empty() {
+            let label = "Track all goes on once the note is written";
+            self.job_running(Job::Track, label, None);
+            return;
+        }
         let Some(id) = self.track_queue.borrow_mut().pop() else {
             return;
         };
@@ -158,6 +165,14 @@ impl Controller {
             )
         };
         self.launch_tracking(job.0, job.1, &job.2);
+    }
+
+    /// The field for a note was put away: goes on with the clips that waited.
+    pub(super) fn go_on_tracking(&self) {
+        if self.tracker.borrow().is_none() && !self.track_queue.borrow().is_empty() {
+            self.job_ended(Job::Track);
+            self.track_next_queued();
+        }
     }
 
     /// Forward from the key at or before the playhead to the out mark.
@@ -429,11 +444,11 @@ impl Controller {
             change(to);
             shown
         };
+        if !shown || self.store_draft() {
+            self.mark_changed();
+        }
         if shown {
-            self.commit_draft();
             self.refresh_editor();
-        } else {
-            self.mark_dirty();
         }
         true
     }

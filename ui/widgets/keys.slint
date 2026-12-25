@@ -3,6 +3,7 @@
 // moves up to AppKeys, which wraps the whole window.
 
 import { AppBridge } from "../bridge.slint";
+import { NotesBridge } from "../notes_bridge.slint";
 import { Theme } from "../theme.slint";
 
 // How this computer writes a shortcut. What the keys do is the same everywhere:
@@ -20,7 +21,10 @@ export component ViewKeys inherits FocusScope {
     property <int> request: AppBridge.focus-request;
     init => { if active { self.focus(); } }
     changed active => { if active { self.focus(); } }
-    changed request => { if active { self.focus(); } }
+    // A question that came up at the same time keeps the keyboard.
+    changed request => {
+        if active && AppBridge.unsaved-prompt == "" && AppBridge.confirm-text == "" && AppBridge.opening == "" { self.focus(); }
+    }
 }
 
 // Makes a control of our own usable from the keyboard: Tab reaches it, Space
@@ -47,8 +51,10 @@ export component FocusRing inherits FocusScope {
     }
 }
 
-// Playback and zoom keys, the same in every view that shows video.
+// Playback, zoom and note keys, the same in every view that shows video.
+// Notes are written in the main window only.
 export component PlayerKeys inherits ViewKeys {
+    in property <bool> writes-notes: true;
     callback step(int);
     callback shuttle(int);
     callback toggle-play();
@@ -62,6 +68,8 @@ export component PlayerKeys inherits ViewKeys {
             if event.modifiers.control && event.text == "0" { root.fit(); return accept; }
             return reject;
         }
+        // Also when the video was clicked while the field is open.
+        if event.text == Key.Escape && NotesBridge.writing >= 0 { NotesBridge.leave(); return accept; }
         if root.own-key(event) == EventResult.accept { return accept; }
         if event.text == Key.LeftArrow { root.step(event.modifiers.shift ? -10 : -1); return accept; }
         if event.text == Key.RightArrow { root.step(event.modifiers.shift ? 10 : 1); return accept; }
@@ -71,6 +79,9 @@ export component PlayerKeys inherits ViewKeys {
         if event.text == "l" || event.text == "L" { root.shuttle(1); return accept; }
         if event.text == "+" || event.text == "=" { root.zoom-by(1.25); return accept; }
         if event.text == "-" { root.zoom-by(0.8); return accept; }
+        if root.writes-notes && (event.text == "a" || event.text == "A") { NotesBridge.write(); return accept; }
+        if event.text == "." { NotesBridge.step(1); return accept; }
+        if event.text == "," { NotesBridge.step(-1); return accept; }
         reject
     }
 }

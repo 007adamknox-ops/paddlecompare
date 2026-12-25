@@ -3,6 +3,7 @@
 //! snapshot, so every edit path is covered without each one opting in. Bursts
 //! of changes (typing, dragging) within `COALESCE` become one undo step.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -74,6 +75,17 @@ impl History {
         Some(target)
     }
 
+    /// The sound of voice-overs has another place now: no step of its own.
+    pub(super) fn voices_moved(&mut self, to: &[(PathBuf, PathBuf)]) {
+        let steps = self.undo.iter_mut().chain(&mut self.redo);
+        for v in steps
+            .chain(&mut self.current)
+            .flat_map(|s| &mut s.project.voice_overs)
+        {
+            crate::voice::files::follow(to, &mut v.sound);
+        }
+    }
+
     /// Forgets everything (new / opened project).
     pub(super) fn reset(&mut self) {
         *self = Self::default();
@@ -129,6 +141,13 @@ impl Controller {
         }
     }
 
+    /// What was done so far is a step of its own, also if something else
+    /// follows at once.
+    pub(super) fn end_undo_step(&self) {
+        self.observe_history();
+        self.history.borrow_mut().last_change = None;
+    }
+
     fn update_undo_buttons(&self) {
         let (u, r) = {
             let h = self.history.borrow();
@@ -142,6 +161,15 @@ impl Controller {
     }
 
     fn undo_redo(&self, back: bool) {
+        self.end_replay();
+        // Drawings are what is undone while somebody speaks; there is nothing
+        // to redo.
+        if self.voice_recording() {
+            if back {
+                self.voice_wipe(false);
+            }
+            return;
+        }
         // Fold any pending edit in first so it is what gets undone.
         self.observe_history();
         let Some(snap) = self.history.borrow_mut().step(back) else {

@@ -64,6 +64,7 @@ pub struct Settings {
     pub show_gates: bool,
     pub show_water: bool,
     pub show_hud: bool,
+    pub show_notes: bool,
     pub mirror_drawings: bool,
     /// Thickness multiplier for every overlay line (both tabs and exports).
     pub line_scale: f32,
@@ -108,6 +109,7 @@ impl Default for Settings {
             show_gates: true,
             show_water: true,
             show_hud: true,
+            show_notes: true,
             mirror_drawings: true,
             line_scale: 1.0,
             light_theme: false,
@@ -252,6 +254,7 @@ pub fn read(ui: &AppWindow) -> Settings {
         show_gates: c.get_show_gates(),
         show_water: c.get_show_water(),
         show_hud: c.get_show_hud(),
+        show_notes: ui.global::<crate::NotesBridge>().get_show(),
         mirror_drawings: c.get_mirror_drawings(),
         line_scale: s.get_line_scale(),
         light_theme: s.get_light_theme(),
@@ -291,6 +294,7 @@ fn push(ui: &AppWindow, v: &Settings) {
     c.set_show_gates(v.show_gates);
     c.set_show_water(v.show_water);
     c.set_show_hud(v.show_hud);
+    ui.global::<crate::NotesBridge>().set_show(v.show_notes);
     c.set_mirror_drawings(v.mirror_drawings);
     s.set_line_scale(v.line_scale);
     s.set_light_theme(v.light_theme);

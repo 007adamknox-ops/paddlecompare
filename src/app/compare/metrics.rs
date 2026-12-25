@@ -7,6 +7,8 @@ impl Controller {
     // ── Quality metrics ───────────────────────────────────────────────────
 
     pub(super) fn compute_metrics(&self) {
+        // It is about the user's own layers and sync.
+        self.end_replay();
         let Some(ui) = self.ui.upgrade() else { return };
         let b = ui.global::<CompareBridge>();
         let (ia, ib) = (b.get_metric_a(), b.get_metric_b());

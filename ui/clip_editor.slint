@@ -4,7 +4,9 @@
 
 import { Button, CheckBox, GroupBox, ListView } from "std-widgets.slint";
 import { AppBridge, EditorBridge, EditorTool, SettingsBridge } from "bridge.slint";
+import { NotesBridge } from "notes_bridge.slint";
 import { PlayerKeys } from "widgets/keys.slint";
+import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
 import { TimelineBar } from "widgets/timeline_bar.slint";
 import { EditorLoopButton, SoundButton } from "widgets/transport.slint";
@@ -134,6 +136,7 @@ export component ClipEditor inherits Rectangle {
                         frame: EditorBridge.frame;
                         overlay-paths: EditorBridge.overlay-paths;
                         overlay-labels: EditorBridge.overlay-labels;
+                        notes: NotesBridge.clip-shown;
                         show-overlays: EditorBridge.show-overlays;
                         crosshair: tool != EditorTool.none;
                         // Room to place a bow or stern that has left the picture.
@@ -187,6 +190,10 @@ export component ClipEditor inherits Rectangle {
                         y: 10px;
                         refocus => { keys.focus(); }
                     }
+                    if NotesBridge.writing == 0: NoteField {
+                        y: parent.height - self.height - 10px;
+                        width: min(620px, parent.width - 20px);
+                    }
                 }
 
                 if EditorBridge.filmstrip.length > 1: HorizontalLayout {
@@ -239,7 +246,7 @@ export component ClipEditor inherits Rectangle {
                     spacing: 16px;
                     Text { text: EditorBridge.timecode; font-family: "monospace"; }
                     Text {
-                        text: "? all shortcuts · J/K/L shuttle · ←/→ step (⇧ ×10) · I/O in/out · G sync · P 2 s pause · S stroke · Space play · B loop · Enter finish shape · Esc cancel";
+                        text: "? all shortcuts · J/K/L shuttle · ←/→ step (⇧ ×10) · I/O in/out · G sync · P 2 s pause · S stroke · A note · Space play · B loop · Enter finish shape · Esc cancel";
                         color: Theme.faint;
                         font-size: 11px;
                         horizontal-stretch: 1;
