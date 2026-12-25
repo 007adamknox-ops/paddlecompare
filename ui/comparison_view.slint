@@ -94,7 +94,12 @@ export component ComparisonView inherits Rectangle {
                             border-radius: 6px;
                             hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
                         }
-                        VoicePill { x: (parent.width - self.width) / 2; refocus => { keys.focus(); } }
+                        VoicePill {
+                            x: (parent.width - self.width) / 2;
+                            // The times are at the top, and as wide as a small picture.
+                            y: parent.height - self.height - 10px;
+                            refocus => { keys.focus(); }
+                        }
                     }
 
                     TimelineBar {

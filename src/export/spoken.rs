@@ -139,7 +139,9 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::export::{Mp4Writer, VoiceWriter};
+    use std::sync::atomic::AtomicBool;
+
+    use crate::export::{ExportFrame, ExportJob, ExportKind, Mp4Writer, VoiceWriter};
     use crate::model::FrameRate;
 
     const FRAME: usize = RATE as usize / 25;
@@ -152,6 +154,37 @@ mod tests {
         (from..from + n)
             .map(|k| loud * (k as f32 * std::f32::consts::TAU * hz / RATE as f32).sin())
             .collect()
+    }
+
+    /// Every layer hidden, or taken out while the coach speaks.
+    #[test]
+    fn a_moment_without_a_picture_is_black() {
+        crate::video::init_backend().expect("video");
+        let dir = std::env::temp_dir().join(format!("rvc-black-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (voice, out) = (dir.join("voice.m4a"), dir.join("talk.mp4"));
+        let mut w = VoiceWriter::create(&voice).expect("voice");
+        w.write(&tone(0, RATE as usize, 300.0, 0.5)).expect("voice");
+        w.finish().expect("voice");
+        let job = ExportJob {
+            kind: ExportKind::Mp4(out.clone()),
+            sources: vec![voice.clone()],
+            count: 25,
+            fps: FrameRate::new(25, 1),
+            ghost_reach: 0,
+            slow: 1,
+            voice: Some(voice),
+            frame: Box::new(|_| ExportFrame {
+                spec: Default::default(),
+                scene: Default::default(),
+                heard: None,
+            }),
+        };
+        let done = crate::export::run(&job, &AtomicBool::new(false), &|_| {});
+        assert!(done.expect("a video").is_some());
+        let sound = decode_range(&out, 0.0, 1.0).expect("read").expect("sound");
+        assert!(loudest(&sound.left) > 0.4);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

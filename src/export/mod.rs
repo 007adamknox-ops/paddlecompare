@@ -185,6 +185,10 @@ fn run(
     done.then(|| out.commit()).transpose()
 }
 
+/// The size of a voice-over that begins with no picture at all.
+#[cfg(feature = "ffmpeg")]
+const NO_PICTURE: (u32, u32) = (1280, 720);
+
 /// Long side of phone exports (720p) and GIFs.
 const PHONE_SIDE: u32 = 1280;
 const GIF_SIDE: u32 = 640;
@@ -246,7 +250,16 @@ fn write_mp4(
             return Ok(false);
         }
         let frame = (job.frame)(i);
-        let (w, h, pixels) = render(renderer, &frame)?;
+        // The coach goes on speaking when every layer is hidden or gone.
+        let empty = spoken.is_some() && !frame.spec.layers.iter().any(|l| l.visible);
+        let (w, h, pixels) = if empty {
+            let (w, h) = writer.as_ref().map_or(NO_PICTURE, |(_, w, h)| (*w, *h));
+            let mut black = [0, 0, 0, 255].repeat(w as usize * h as usize);
+            raster::draw_scene(&mut black, w, h, &frame.scene);
+            (w, h, black)
+        } else {
+            render(renderer, &frame)?
+        };
         if writer.is_none() {
             let sound = audio.is_some() || spoken.is_some();
             let wr = match max_side {

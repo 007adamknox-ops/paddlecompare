@@ -84,17 +84,11 @@ pub(super) fn whole_voices(project: &mut Project) {
 #[cfg(feature = "ffmpeg")]
 pub(super) use ffmpeg::Voice;
 
-#[cfg(not(feature = "ffmpeg"))]
-pub(super) use without::Voice;
-
 /// Without FFmpeg there are no recordings: nothing to end or to take part in.
 #[cfg(not(feature = "ffmpeg"))]
 mod without {
     use crate::app::Controller;
     use crate::model::{Annotation, Project};
-
-    #[derive(Default)]
-    pub struct Voice;
 
     impl Controller {
         pub(in crate::app) fn voice_recording(&self) -> bool {

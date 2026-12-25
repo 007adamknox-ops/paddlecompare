@@ -344,6 +344,7 @@ pub struct Controller {
     compare_timer: Timer,
     /// Sound of the view that is playing.
     sound: RefCell<Option<sound_ui::Playing>>,
+    #[cfg(feature = "ffmpeg")]
     voice: voice_ui::Voice,
     updates: RefCell<updates_ui::Updates>,
 }
@@ -409,6 +410,7 @@ impl Controller {
             editor_timer: Timer::default(),
             compare_timer: Timer::default(),
             sound: RefCell::new(None),
+            #[cfg(feature = "ffmpeg")]
             voice: voice_ui::Voice::default(),
             updates: RefCell::default(),
         });
