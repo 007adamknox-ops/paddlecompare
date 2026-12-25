@@ -1,12 +1,13 @@
 //! What a coach adds to the runs: notes at a moment, spoken comments with
 //! drawings, and the official times from the race.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Annotation, ClipCut, ClipId, ComparisonLayer, FrameRate, LayerSample, Project, Timing,
+    Annotation, ClipCut, ClipId, ComparisonLayer, FrameRate, LayerSample, Project, SourceId, Timing,
 };
 
 /// A remark at one frame of a clip's own video, so that it stays with the
@@ -113,6 +114,36 @@ impl Project {
     }
 }
 
+impl Project {
+    /// Gives the clips the marks they had when `talk` was recorded. For a copy
+    /// of the project that shows it.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub fn mark_as_spoken(&mut self, talk: &VoiceOver) {
+        let gates = talk.clips.iter().filter_map(|c| c.gates.as_ref());
+        let gates: Vec<u64> = gates.flat_map(|g| g.keys().copied()).collect();
+        for marks in &talk.clips {
+            if let Some(clip) = self.clip_mut(marks.clip) {
+                marks.mark(clip, &gates);
+            }
+        }
+        // Also those that were taken off the course since.
+        self.locked_gates = talk
+            .clips
+            .iter()
+            .any(|c| c.gates.is_some())
+            .then_some(gates);
+    }
+
+    /// Changes the marks that voice-overs keep of these `clips` along with the
+    /// clips' own.
+    pub(super) fn change_spoken(&mut self, clips: &[ClipId], how: impl Fn(&mut ClipCut)) {
+        let marks = self.voice_overs.iter_mut().flat_map(|v| &mut v.clips);
+        for c in marks.filter(|c| clips.contains(&c.clip)) {
+            c.change(&how);
+        }
+    }
+}
+
 /// A spoken comment on the comparison: the voice, and what the picture did
 /// and what was drawn meanwhile. All times in it are seconds into the
 /// recording.
@@ -140,6 +171,10 @@ pub struct VoiceOver {
     pub picture: Vec<PictureCue>,
     #[serde(default)]
     pub drawings: Vec<SpokenDrawing>,
+    /// The marks of the clips it shows, as they were: times in `picture` count
+    /// from them. A clip without any here is shown by the marks it has now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<SpokenClip>,
     /// A clip it shows was removed from the project since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_gone: bool,
@@ -204,6 +239,72 @@ pub struct PictureCue {
     pub at: f64,
     pub time: f64,
     pub speed: f64,
+}
+
+/// What decides which picture of a clip is seen at a moment of a voice-over.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpokenClip {
+    pub clip: ClipId,
+    pub in_frame: u64,
+    pub out_frame: u64,
+    pub sync_frame: u64,
+    #[serde(default, skip_serializing_if = "super::clip::no_extra_syncs")]
+    pub extra_syncs: [Option<u64>; 2],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pause_frames: Vec<u64>,
+    /// Where it crosses the gates that gate-lock goes by, in frames. `None` =
+    /// the voice-over has no gate-lock in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gates: Option<BTreeMap<u64, f64>>,
+}
+
+impl SpokenClip {
+    fn of(clip: &ClipCut, gates: Option<&[u64]>) -> Self {
+        let crossed = |ids: &[u64]| {
+            let at = |&id: &u64| Some((id, clip.crossing(id)?));
+            ids.iter().filter_map(at).collect()
+        };
+        Self {
+            clip: clip.id,
+            in_frame: clip.in_frame,
+            out_frame: clip.out_frame,
+            sync_frame: clip.sync_frame,
+            extra_syncs: clip.extra_syncs,
+            pause_frames: clip.pause_frames.clone(),
+            gates: gates.map(crossed),
+        }
+    }
+
+    /// Gives `clip` these marks. `gates` are all that gate-lock goes by.
+    fn mark(&self, clip: &mut ClipCut, gates: &[u64]) {
+        (clip.in_frame, clip.out_frame, clip.sync_frame) =
+            (self.in_frame, self.out_frame, self.sync_frame);
+        clip.extra_syncs = self.extra_syncs;
+        clip.pause_frames.clone_from(&self.pause_frames);
+        for id in gates {
+            clip.gate_frames.remove(id);
+            clip.gate_exact.remove(id);
+        }
+        for (&id, &at) in self.gates.iter().flatten() {
+            clip.gate_frames.insert(id, at.round() as u64);
+            clip.gate_exact.insert(id, at);
+        }
+    }
+
+    /// A clip with these marks and nothing else.
+    pub(super) fn as_clip(&self) -> ClipCut {
+        let mut clip = ClipCut::new(self.clip, SourceId(0));
+        self.mark(&mut clip, &[]);
+        clip
+    }
+
+    /// Changes the marks in the way those of a clip are changed.
+    pub(super) fn change(&mut self, how: impl FnOnce(&mut ClipCut)) {
+        let mut clip = self.as_clip();
+        how(&mut clip);
+        let gates: Option<Vec<u64>> = self.gates.as_ref().map(|g| g.keys().copied().collect());
+        *self = Self::of(&clip, gates.as_deref());
+    }
 }
 
 /// A drawing made while speaking.
@@ -273,9 +374,31 @@ impl VoiceOver {
         self.stacks().flatten()
     }
 
-    pub(super) fn shows_only(&self, these: impl Fn(ClipId) -> bool) -> bool {
+    /// Every clip it shows, some of them more than once.
+    fn shows_clips(&self) -> impl Iterator<Item = ClipId> {
         let changed = self.changes.iter().flat_map(|c| &c.layers);
-        self.layers.iter().chain(changed).all(|l| these(l.clip_id))
+        self.layers.iter().chain(changed).map(|l| l.clip_id)
+    }
+
+    pub(super) fn shows_only(&self, these: impl Fn(ClipId) -> bool) -> bool {
+        self.shows_clips().all(these)
+    }
+
+    /// Keeps the marks its clips have in `project` now, so that the same
+    /// pictures are seen whatever becomes of the marks.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub fn keep_marks(&mut self, project: &Project) {
+        let mut ids: Vec<ClipId> = self.shows_clips().collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let clips = || ids.iter().filter_map(|id| project.clip(*id));
+        let mut views = std::iter::once(&self.view).chain(self.changes.iter().map(|c| &c.view));
+        let gates: Option<Vec<u64>> = views.any(|v| v.gate_lock).then(|| {
+            let gates = clips().flat_map(|c| &project.setup_for(c).gates);
+            gates.map(|g| g.id).collect()
+        });
+        let marks = clips().map(|c| SpokenClip::of(c, gates.as_deref()));
+        self.clips = marks.collect();
     }
 
     /// Leaves out clips that are gone. `false` if nothing is left to show.
@@ -289,6 +412,7 @@ impl VoiceOver {
         }
         self.clip_gone |= gone;
         self.drawings.retain(|d| d.drawing.clip.is_none_or(&there));
+        self.clips.retain(|c| there(c.clip));
         left > 0
     }
 }
@@ -428,6 +552,7 @@ pub mod tests {
             ],
             view: TalkView::default(),
             changes: Vec::new(),
+            clips: Vec::new(),
             clip_gone: false,
             picture: vec![cue(0.0, 2.0, 1.0), cue(3.0, 5.0, 0.0), cue(8.0, 5.0, 0.5)],
             drawings: vec![
@@ -646,6 +771,122 @@ pub mod tests {
                 (5.1, 1.4, 1.0)
             ]
         );
+    }
+
+    /// Whatever becomes of the clips' marks afterwards.
+    #[test]
+    fn a_comment_shows_the_pictures_it_was_made_with() {
+        use crate::model::{CameraSetup, GateKind, LineSeg, TriggerGate};
+        let mut p = two_runs();
+        let gate = |id| TriggerGate {
+            id,
+            name: String::new(),
+            kind: GateKind::Split,
+            line: LineSeg::new(Pt::new(0.0, 0.0), Pt::new(0.0, 1.0)),
+            distance_m: None,
+        };
+        p.setup.gates = vec![gate(50), gate(51), gate(52)];
+        for (c, [a, b]) in p.clips.iter_mut().zip([[40, 90], [120, 230]]) {
+            c.gate_frames = [(50, a), (51, b)].into();
+            c.gate_exact = [(50, a as f64 + 0.25)].into();
+            (c.extra_syncs, c.pause_frames) = ([Some(a), None], vec![a + 10]);
+        }
+        // The last gate was crossed by one of them only.
+        p.clips[0].gate_frames.insert(52, 150);
+        let changed = |gates: bool| {
+            let mut p = p.clone();
+            let (first, second) = p.clips.split_at_mut(1);
+            for c in [&mut first[0], &mut second[0]] {
+                (c.in_frame, c.out_frame, c.sync_frame) = (60, 80, 70);
+                (c.extra_syncs, c.pause_frames) = ([None, Some(75)], Vec::new());
+                if gates {
+                    c.gate_frames = [(50, 61), (52, 79)].into();
+                    c.setup_override = Some(CameraSetup::default());
+                }
+            }
+            p
+        };
+        let seen = |p: &Project, timing| {
+            let at = |m| {
+                let samples = p.layer_samples(m, timing).into_iter().flatten();
+                samples.map(|s| (s.frame, s.held)).collect::<Vec<_>>()
+            };
+            let pictures: Vec<_> = (-60..260).map(at).collect();
+            (pictures, p.comparison_range(timing))
+        };
+        for n in 0..8 {
+            let mut v = empty();
+            v.layers = p.comparison.clone();
+            v.view = TalkView {
+                sync: n & 1,
+                pauses: n & 2 != 0,
+                gate_lock: n & 4 != 0,
+                ..TalkView::default()
+            };
+            v.keep_marks(&p);
+            let json = serde_json::to_string(&v).expect("json");
+            let v: VoiceOver = serde_json::from_str(&json).expect("read");
+            assert!(
+                v.clips
+                    .iter()
+                    .all(|c| c.gates.is_some() == v.view.gate_lock)
+            );
+            let timing = v.view.timing();
+            let mut now = changed(v.view.gate_lock);
+            assert_ne!(seen(&now, timing), seen(&p, timing), "{n}");
+            now.mark_as_spoken(&v);
+            assert_eq!(seen(&now, timing), seen(&p, timing), "{n}");
+        }
+        // One from before they were kept: by the marks there are now.
+        let mut old = empty();
+        old.layers = p.comparison.clone();
+        let mut now = p.clone();
+        now.mark_as_spoken(&old);
+        assert_eq!(now, p);
+        // The marks of a deleted clip are not kept.
+        old.keep_marks(&p);
+        p.voice_overs = vec![old];
+        p.remove_clip(p.clips[0].id);
+        let kept: Vec<ClipId> = p.voice_overs[0].clips.iter().map(|c| c.clip).collect();
+        assert_eq!(kept, [p.clips[0].id]);
+    }
+
+    /// The video turns out to have another frame rate, or to be shorter; a
+    /// file somebody changed by hand has marks that contradict each other.
+    #[test]
+    fn the_marks_of_a_comment_change_with_those_of_its_clip() {
+        let mut p = two_runs();
+        for c in &mut p.clips {
+            c.extra_syncs = [Some(60), Some(150)];
+            c.pause_frames = vec![50, 180];
+        }
+        let mut v = empty();
+        v.layers = p.comparison.clone();
+        v.keep_marks(&p);
+        p.voice_overs = vec![v];
+        let same = |p: &Project| {
+            let mut fresh = p.voice_overs[0].clone();
+            fresh.keep_marks(p);
+            assert_eq!(p.voice_overs[0].clips, fresh.clips);
+        };
+        let id = p.sources[0].id;
+        let before = p.voice_overs[0].clips.clone();
+        assert!(p.match_source(id, FrameRate::new(50, 1), 2000).retimed);
+        same(&p);
+        assert_ne!(p.voice_overs[0].clips[0], before[0]);
+        assert_eq!(p.voice_overs[0].clips[1], before[1], "from another video");
+        assert_eq!(
+            p.match_source(id, FrameRate::new(50, 1), 200).shortened,
+            1,
+            "clips are counted, not recordings"
+        );
+        same(&p);
+        assert_eq!(p.voice_overs[0].clips[0].out_frame, 199);
+        let marks = &mut p.voice_overs[0].clips[0];
+        (marks.in_frame, marks.out_frame) = (199, 0);
+        marks.pause_frames.reverse();
+        assert_eq!(p.repair(), 0);
+        same(&p);
     }
 
     #[test]

@@ -1344,10 +1344,12 @@ async fn speaking_script(dir: &Path) {
     k.set_layout(0);
     k.invoke_toggles_changed();
     k.invoke_remove_layer(1);
+    app.c.state.borrow_mut().project.clips[0].sync_frame = 30;
     app.c.seek_master(60);
     app.c.state.borrow_mut().dirty = false;
     let before = app.project();
     press(&app, "Play Voice-over 1");
+    assert_eq!(app.c.state.borrow().shown().clips[0].sync_frame, 10);
     assert!(v.get_playing() >= 0 && k.get_playing());
     assert_eq!(app.unnamed_controls(), [""; 0]);
     until("the layers of the recording", || {

@@ -164,7 +164,7 @@ If a clip in a recording is deleted from the project, the recording plays withou
 
 **Where the sound is.** The recordings are `.m4a` files in a folder beside the project, named after it: `Sunday voice-overs` for `Sunday.vcproj.json`. If you move the project yourself, move this folder with it. **Save as…** gives the new project its own copy. Until you save for the first time, the sound is in the app's own data folder. The app never deletes a file from the folder beside your project, not even when you remove a recording.
 
-*File → Share project…* puts the recordings into the shared file. If you share only the runs in Overlay & Compare, recordings that also show other runs stay behind.
+*File → Share project…* puts the recordings into the shared file. If you share only the runs in Overlay & Compare, recordings that also show other runs stay behind. A recording made before you shortened a run still shows the longer one, so the shared video has that part too.
 
 Voice-overs need a version of the app with FFmpeg, as every download has. On Linux they also need PipeWire's `pw-record` program (package `pipewire-utils` on Fedora, `pipewire-bin` on Debian and Ubuntu).
 

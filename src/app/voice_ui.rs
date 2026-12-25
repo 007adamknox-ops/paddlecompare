@@ -279,6 +279,7 @@ mod ffmpeg {
                 changes: Vec::new(),
                 picture: Vec::new(),
                 drawings: Vec::new(),
+                clips: Vec::new(),
                 clip_gone: false,
             };
             {
@@ -611,6 +612,7 @@ mod ffmpeg {
             {
                 let mut st = self.state.borrow_mut();
                 let mut project = st.project.clone();
+                project.mark_as_spoken(&talk);
                 let first = moment(&mut project, &talk, 0.0);
                 let master = st.compare.master;
                 st.compare.replay = Some(Replayed {
@@ -740,6 +742,7 @@ mod ffmpeg {
     ) -> ExportJob {
         let mut sources = project.source_paths();
         sources.push(talk.sound.clone());
+        project.mark_as_spoken(&talk);
         moment(&mut project, &talk, 0.0);
         let fps = project.master_fps().standardize();
         let rate = fps.as_f64().max(1.0);
@@ -796,6 +799,7 @@ mod ffmpeg {
     fn add(project: &mut Project, mut talk: VoiceOver) -> String {
         talk.id = project.alloc_id();
         talk.name = new_name(project);
+        talk.keep_marks(project);
         let name = talk.name.clone();
         project.voice_overs.push(talk);
         name
