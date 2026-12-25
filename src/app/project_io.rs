@@ -430,6 +430,12 @@ impl Controller {
                 path
             }
         };
+        if let Err(e) = self.bring_voices(&path).await {
+            self.set_file_error(format!(
+                "Could not save the project: its voice-overs could not be copied: {e:#}"
+            ));
+            return false;
+        }
         if self.project_no.get() != project_no {
             // The name was chosen for a project that is no longer open.
             self.set_file_error(format!(

@@ -26,6 +26,7 @@ mod sys;
 mod tracking;
 mod updates;
 mod video;
+mod voice;
 
 use anyhow::Result;
 

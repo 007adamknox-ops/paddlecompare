@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Annotation, ClipId, ComparisonLayer};
+use super::{Annotation, ClipCut, ClipId, ComparisonLayer, Timing};
 
 /// A remark at one frame of a clip's own video, so that it stays with the
 /// moment whatever the clip is lined up on.
@@ -28,14 +28,74 @@ pub struct VoiceOver {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relative_path: Option<PathBuf>,
     pub seconds: f64,
-    /// The comparison as it was, bottom-most layer first.
+    /// The comparison as it was at the start, bottom-most layer first.
     #[serde(default)]
     pub layers: Vec<ComparisonLayer>,
+    /// How it was shown then.
+    #[serde(default)]
+    pub view: TalkView,
+    /// Changes to the layers or the view while speaking, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<ViewCue>,
     /// What the picture did, in order.
     #[serde(default)]
     pub picture: Vec<PictureCue>,
     #[serde(default)]
     pub drawings: Vec<SpokenDrawing>,
+    /// A clip it shows was removed from the project since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_gone: bool,
+}
+
+/// How the comparison is shown: everything beside the layers that shapes the
+/// picture. Lists are given by position, as in the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TalkView {
+    pub layout: i32,
+    pub sync: usize,
+    pub pauses: bool,
+    pub gate_lock: bool,
+    /// Where the split-screen line is, `0..=1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wipe: Option<f32>,
+    pub wipe_vertical: bool,
+    pub zoom_inset: bool,
+    pub stabilize: bool,
+    /// Strobe ghosts: how many, and how many frames apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ghosts: Option<(u32, u32)>,
+    /// Solid boats, with their sensitivity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub solid: Option<f32>,
+    pub trails: bool,
+    pub line_gap: bool,
+    pub hull: bool,
+    pub hud: bool,
+    pub markers: bool,
+    pub gates: bool,
+    pub water: bool,
+    pub drawings: bool,
+    pub mirror_drawings: bool,
+}
+
+impl TalkView {
+    pub fn timing(&self) -> Timing {
+        Timing {
+            pauses: self.pauses,
+            gate_lock: self.gate_lock,
+            sync: self.sync.min(ClipCut::SYNC_SLOTS - 1),
+        }
+    }
+}
+
+/// The layers and view from `at` on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewCue {
+    pub at: f64,
+    pub layers: Vec<ComparisonLayer>,
+    #[serde(default)]
+    pub view: TalkView,
 }
 
 /// From `at` on, the comparison runs from `time` (seconds from the sync
@@ -86,11 +146,114 @@ impl VoiceOver {
             })
     }
 
+    /// The layers and view `at` seconds into the recording.
+    pub fn shown_at(&self, at: f64) -> (&[ComparisonLayer], &TalkView) {
+        let n = self.changes.partition_point(|c| c.at <= at);
+        match n.checked_sub(1).and_then(|i| self.changes.get(i)) {
+            Some(c) => (&c.layers, &c.view),
+            None => (&self.layers, &self.view),
+        }
+    }
+
+    /// How fast the picture runs then.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub fn speed_at(&self, at: f64) -> f64 {
+        let n = self.picture.partition_point(|c| c.at <= at);
+        n.checked_sub(1)
+            .and_then(|i| self.picture.get(i))
+            .map_or(0.0, |c| c.speed)
+    }
+
+    /// Every stack of layers it shows.
+    fn stacks(&mut self) -> impl Iterator<Item = &mut Vec<ComparisonLayer>> {
+        std::iter::once(&mut self.layers).chain(self.changes.iter_mut().map(|c| &mut c.layers))
+    }
+
+    pub(super) fn layers_mut(&mut self) -> impl Iterator<Item = &mut ComparisonLayer> {
+        self.stacks().flatten()
+    }
+
+    pub(super) fn shows_only(&self, these: impl Fn(ClipId) -> bool) -> bool {
+        let changed = self.changes.iter().flat_map(|c| &c.layers);
+        self.layers.iter().chain(changed).all(|l| these(l.clip_id))
+    }
+
     /// Leaves out clips that are gone. `false` if nothing is left to show.
     pub(super) fn keep_clips(&mut self, there: impl Fn(ClipId) -> bool) -> bool {
-        self.layers.retain(|l| there(l.clip_id));
+        let (mut left, mut gone) = (0, false);
+        for layers in self.stacks() {
+            let before = layers.len();
+            layers.retain(|l| there(l.clip_id));
+            left += layers.len();
+            gone |= layers.len() < before;
+        }
+        self.clip_gone |= gone;
         self.drawings.retain(|d| d.drawing.clip.is_none_or(&there));
-        !self.layers.is_empty()
+        left > 0
+    }
+}
+
+/// Taking notes of what happens on screen while somebody speaks. Times never
+/// go back: what is told late counts from the latest time known.
+#[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+impl VoiceOver {
+    /// The picture is at `time` and goes on at `speed`. Only noted if that is
+    /// further than `slack` from where it is expected.
+    pub fn picture_is(&mut self, at: f64, time: f64, speed: f64, slack: f64) {
+        let last = self.picture.last().copied();
+        let at = last.map_or(0.0, |c| at.max(c.at));
+        if last.is_some_and(|c| c.speed == speed && (self.picture_at(at) - time).abs() <= slack) {
+            return;
+        }
+        // The playhead dragged about: only where it was at each moment counts.
+        self.picture.pop_if(|c| c.at == at);
+        self.picture.push(PictureCue { at, time, speed });
+    }
+
+    /// The comparison is shown like this now.
+    pub fn shows(&mut self, at: f64, layers: &[ComparisonLayer], view: TalkView) {
+        /// A slider that is being moved is noted this often.
+        const EVERY: f64 = 0.1;
+        if self.picture.is_empty() {
+            (self.layers, self.view) = (layers.to_vec(), view);
+            return;
+        }
+        let latest = self.changes.last().map_or(0.0, |c| c.at);
+        let at = at.max(latest);
+        if self.shown_at(at) == (layers, &view) {
+            return;
+        }
+        let layers = layers.to_vec();
+        match self.changes.last_mut().filter(|c| at - c.at < EVERY) {
+            Some(c) => (c.layers, c.view) = (layers, view),
+            None => self.changes.push(ViewCue { at, layers, view }),
+        }
+    }
+
+    /// A drawing begun at `from` is finished at `at`.
+    pub fn drew(&mut self, from: f64, at: f64, drawing: Annotation) {
+        self.drawings.push(SpokenDrawing {
+            at: from.min(at),
+            took: (at - from).max(0.0),
+            until: None,
+            drawing,
+        });
+    }
+
+    /// The drawings that are not wiped away.
+    pub fn drawn(&self) -> Vec<Annotation> {
+        let there = self.drawings.iter().filter(|d| d.until.is_none());
+        there.map(|d| d.drawing.clone()).collect()
+    }
+
+    /// Wipes the last drawing away, or `all` of them.
+    pub fn wipe(&mut self, at: f64, all: bool) {
+        let there = self.drawings.iter_mut().filter(|d| d.until.is_none());
+        for d in there.rev().take(if all { usize::MAX } else { 1 }) {
+            d.until = Some(at);
+        }
+        // Gone again before anything was to be seen.
+        self.drawings.retain(|d| d.until.is_none_or(|u| u > d.at));
     }
 }
 
@@ -163,6 +326,9 @@ mod tests {
                 ComparisonLayer::new(ClipId(1), 1.0),
                 ComparisonLayer::new(ClipId(2), 0.5),
             ],
+            view: TalkView::default(),
+            changes: Vec::new(),
+            clip_gone: false,
             picture: vec![cue(0.0, 2.0, 1.0), cue(3.0, 5.0, 0.0), cue(8.0, 5.0, 0.5)],
             drawings: vec![
                 line(4.0, 2.0, Some(9.0), None),
@@ -251,10 +417,123 @@ mod tests {
                 .push(crate::model::ClipCut::new(ClipId(id), SourceId(3)));
         }
         p.voice_overs.push(talk());
+        assert!(!p.voice_overs[0].clip_gone);
         p.remove_clip(ClipId(2));
         assert_eq!(p.voice_overs[0].layers.len(), 1);
         assert_eq!(p.voice_overs[0].drawings.len(), 1);
+        assert!(p.voice_overs[0].clip_gone);
         p.remove_clip(ClipId(1));
         assert!(p.voice_overs.is_empty());
+    }
+
+    fn empty() -> VoiceOver {
+        VoiceOver {
+            layers: Vec::new(),
+            picture: Vec::new(),
+            drawings: Vec::new(),
+            ..talk()
+        }
+    }
+
+    /// Steady playback is one note, whatever the screen does between frames.
+    #[test]
+    fn only_what_the_coach_does_to_the_picture_is_noted() {
+        let mut v = empty();
+        let frame = |t: f64| (t * 25.0).floor() / 25.0;
+        // Plays from 1 s at half speed, is held at 4 s, dragged back and held.
+        for k in 0..=400 {
+            let at = f64::from(k) * 0.01;
+            v.picture_is(at, frame(1.0 + at * 0.5), 0.5, 0.08);
+        }
+        v.picture_is(4.003, 3.0, 0.0, 0.02);
+        v.picture_is(4.5, 3.0, 0.0, 0.02);
+        for (at, time) in [(5.0, 2.5), (5.0, 2.2), (5.1, 1.4)] {
+            v.picture_is(at, time, 0.0, 0.02);
+        }
+        // Told late: never before what is known already.
+        v.picture_is(5.05, 1.4, 1.0, 0.08);
+        let cues: Vec<_> = v.picture.iter().map(|c| (c.at, c.time, c.speed)).collect();
+        assert_eq!(
+            cues,
+            [
+                (0.0, 1.0, 0.5),
+                (4.003, 3.0, 0.0),
+                (5.0, 2.2, 0.0),
+                (5.1, 1.4, 1.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn layers_and_view_change_in_a_recording() {
+        let mut v = empty();
+        let stack = |n: u64| -> Vec<_> {
+            (1..=n)
+                .map(|id| ComparisonLayer::new(ClipId(id), 1.0))
+                .collect()
+        };
+        let side = TalkView {
+            layout: 1,
+            ..TalkView::default()
+        };
+        // Until the picture is known it is still the beginning.
+        v.shows(0.0, &stack(1), TalkView::default());
+        v.shows(0.0, &stack(2), TalkView::default());
+        v.picture_is(0.3, 0.0, 0.0, 0.1);
+        v.shows(1.0, &stack(2), TalkView::default());
+        assert_eq!((v.layers.len(), v.changes.len()), (2, 0));
+        v.shows(2.0, &stack(2), side);
+        for k in 0..10 {
+            let mut faded = stack(2);
+            faded[1].opacity = 1.0 - 0.05 * k as f32;
+            v.shows(3.0 + 0.02 * f64::from(k), &faded, side);
+        }
+        assert_eq!(v.changes.len(), 3, "{:?}", v.changes);
+        let at = |t| {
+            let (layers, view) = v.shown_at(t);
+            (
+                layers.len(),
+                view.layout,
+                (layers[1].opacity * 100.0).round(),
+            )
+        };
+        assert_eq!(at(1.9), (2, 0, 100.0));
+        assert_eq!(at(2.0), (2, 1, 100.0));
+        assert_eq!(at(9.0), (2, 1, 55.0));
+        assert!(v.shows_only(|c| c.0 < 3) && !v.shows_only(|c| c == ClipId(1)));
+        // A clip goes from all of it.
+        assert!(v.keep_clips(|c| c != ClipId(2)) && v.clip_gone);
+        assert!(v.changes.iter().all(|c| c.layers.len() == 1));
+        assert!(!v.keep_clips(|_| false));
+    }
+
+    #[test]
+    fn drawings_can_be_wiped_away_while_speaking() {
+        let mut v = empty();
+        let dot = |x: f32| Annotation {
+            shape: TelestratorShape::Point {
+                at: Pt::new(x, 0.5),
+                color: [255, 0, 0],
+            },
+            clip: None,
+        };
+        // One there before the first word, drawn away again at once.
+        v.drew(0.0, 0.0, dot(0.1));
+        v.wipe(0.0, false);
+        assert!(v.drawings.is_empty());
+        for (from, to) in [(1.0, 2.0), (3.0, 3.0), (4.0, 4.5)] {
+            v.drew(from, to, dot(from as f32 / 10.0));
+        }
+        v.wipe(5.0, false);
+        assert_eq!(v.drawn(), [dot(0.1), dot(0.3)]);
+        v.drew(6.0, 7.0, dot(0.6));
+        v.wipe(8.0, true);
+        v.wipe(9.0, true);
+        assert!(v.drawn().is_empty());
+        let count = |at| v.drawings_at(at).count();
+        assert_eq!(
+            [0.5, 1.5, 4.2, 5.5, 7.5, 8.5].map(count),
+            [0, 1, 3, 2, 3, 0]
+        );
     }
 }

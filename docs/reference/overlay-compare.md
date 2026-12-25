@@ -117,6 +117,40 @@ After a scan, frame-size strips appear for A and B (red I frames, blue P frames,
 
 Exports run in the background, with progress and **Cancel** in the status bar at the bottom of the window. They always use full-resolution video, whatever the preview quality.
 
+### Coach page: voice-over
+
+Talk a paddler through the comparison, and send it as a video. PaddleCompare keeps your voice, everything the picture does while you speak, and what you draw.
+
+**Record**
+
+1. Add the runs as layers and go to where you want to begin.
+2. Click **Record**. macOS asks once whether the app may use the microphone. The recording starts with the first sound that arrives; until then it says *Waiting for the microphone…*.
+3. Speak, and use the comparison as always: play at any speed, pause, step, drag the playhead, draw, show and hide layers, change the layout.
+4. Click **Stop**, here or in the box over the video.
+
+- The bar beside the time shows how loud you are. If the microphone stays silent, the app says so.
+- The videos make no sound while you record. You hear them again afterwards, and quietly in an exported video.
+- Drawings appear later the way you drew them, stroke by stroke. **Undo** and **Clear** wipe them away from that moment on. Drawings that were there before you began are part of the recording too. What you draw while you record belongs to the recording and does not stay on the comparison.
+- Going to another tab, opening another project or closing the window ends the recording and keeps it. If the microphone is unplugged, what you said up to then is kept.
+
+**The list of recordings**
+
+| Control | What it does |
+|---|---|
+| Name | Click it to give the recording another name. |
+| **▶ Play** · **■ Stop** | Plays the recording with the runs, layout and drawings it was made with, whatever the comparison shows now. **Stop**, or any use of the playback controls, brings the comparison back as it was. |
+| **Export video…** | Saves an MP4 at full size with your voice. Where the picture runs at normal speed, the sound of layer 1 is heard quietly under it. |
+| **For phones…** | The same as a small 720p video for WhatsApp, Instagram or email. |
+| **✕** | Removes the recording, after asking. *Undo* brings it back. |
+
+If a clip in a recording is deleted from the project, the recording plays without it and says so. When the last of its clips is deleted, the recording goes too.
+
+**Where the sound is.** The recordings are `.m4a` files in a folder beside the project, named after it: `Sunday voice-overs` for `Sunday.vcproj.json`. If you move the project yourself, move this folder with it. **Save as…** gives the new project its own copy. Until you save for the first time, the sound is in the app's own data folder. The app never deletes a file from the folder beside your project, not even when you remove a recording.
+
+*File → Share project…* puts the recordings into the shared file. If you share only the runs in Overlay & Compare, recordings that also show other runs stay behind.
+
+Voice-overs need a version of the app with FFmpeg, as every download has. On Linux they also need PipeWire's `pw-record` program (package `pipewire-utils` on Fedora, `pipewire-bin` on Debian and Ubuntu).
+
 ## The tool row
 
 ### Draw

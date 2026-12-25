@@ -6,7 +6,9 @@ pub mod audio;
 #[cfg(feature = "ffmpeg")]
 mod mp4;
 #[cfg(feature = "ffmpeg")]
-pub use mp4::Mp4Writer;
+mod spoken;
+#[cfg(feature = "ffmpeg")]
+pub use mp4::{Mp4Writer, VoiceWriter};
 pub mod pdf;
 pub mod raster;
 pub mod target;
@@ -48,6 +50,11 @@ pub struct ExportFrame {
     pub spec: CompositeSpec,
     /// Overlays and HUD for this frame, in normalised coordinates.
     pub scene: Scene,
+    /// What of a video is heard under a voice-over: the file, and how many
+    /// seconds into it. `None` while the picture is held or runs at another
+    /// speed than its own.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub heard: Option<(PathBuf, f64)>,
 }
 
 pub struct ExportJob {
@@ -67,6 +74,10 @@ pub struct ExportJob {
     /// Slow-motion factor for MP4: each frame is written this many times
     /// (1 = real time, 2 = half speed, 4 = quarter speed).
     pub slow: u32,
+    /// The sound file of a voice-over, for an MP4 of one: heard from the first
+    /// frame on, with what the frames say under it.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub voice: Option<PathBuf>,
 }
 
 pub enum ExportEvent {
@@ -212,8 +223,14 @@ fn write_mp4(
 ) -> Result<bool> {
     let total = job.count.max(1);
     let slow = job.slow.max(1);
+    let mut spoken = job.voice.as_deref().map(spoken::Mixer::new);
     // Slow motion keeps the sound, stretched to match at the same pitch.
-    let audio = base_audio(job).map(|(t, t0)| (if slow > 1 { t.stretched(slow) } else { t }, t0));
+    let own = if spoken.is_some() {
+        None
+    } else {
+        base_audio(job)
+    };
+    let audio = own.map(|(t, t0)| (if slow > 1 { t.stretched(slow) } else { t }, t0));
     let fps = job.fps.as_f64().max(1.0);
     // Audio is laid out at the rate the video is actually encoded at.
     let out_fps = job.fps.standardize().as_f64().max(1.0);
@@ -231,24 +248,20 @@ fn write_mp4(
         let frame = (job.frame)(i);
         let (w, h, pixels) = render(renderer, &frame)?;
         if writer.is_none() {
+            let sound = audio.is_some() || spoken.is_some();
             let wr = match max_side {
-                Some(side) => {
-                    mp4::Mp4Writer::create_small(path, w, h, job.fps, audio.is_some(), side)?
-                }
-                None => mp4::Mp4Writer::create(path, w, h, job.fps, audio.is_some())?,
+                Some(side) => mp4::Mp4Writer::create_small(path, w, h, job.fps, sound, side)?,
+                None => mp4::Mp4Writer::create(path, w, h, job.fps, sound)?,
             };
             writer = Some((wr, w, h));
         }
         if let Some((wr, ww, wh)) = writer.as_mut() {
-            // The canvas follows the base layer; keep the first frame's size.
+            // The canvas follows the base layer and the layout, which can change
+            // in a voice-over; the video keeps the size of its first frame.
             let pixels = if (w, h) == (*ww, *wh) {
                 pixels
             } else {
-                crate::compositor::resample_nearest(
-                    &crate::video::RgbaFrame::new(w, h, pixels),
-                    *ww,
-                    *wh,
-                )
+                fitted(crate::video::RgbaFrame::new(w, h, pixels), *ww, *wh)
             };
             for _ in 0..job.slow.max(1) {
                 wr.write(&pixels)?;
@@ -278,6 +291,13 @@ fn write_mp4(
                 wr.write_audio(&left, &right)?;
                 prev_source = source;
             }
+            if let Some(mixer) = &mut spoken {
+                left.clear();
+                right.clear();
+                let heard = frame.heard.as_ref().map(|(p, t)| (p.as_path(), *t));
+                mixer.add(per_frame(i), heard, &mut left, &mut right)?;
+                wr.write_audio(&left, &right)?;
+            }
         }
         if i % 5 == 0 {
             sink(ExportEvent::Progress(i as f32 / total as f32));
@@ -287,6 +307,24 @@ fn write_mp4(
     wr.finish()?;
     sink(ExportEvent::Progress(1.0));
     Ok(true)
+}
+
+/// The picture as large as it fits into `w` × `h`, with black around it.
+#[cfg(feature = "ffmpeg")]
+fn fitted(picture: crate::video::RgbaFrame, w: u32, h: u32) -> Vec<u8> {
+    let scale =
+        (f64::from(w) / f64::from(picture.width)).min(f64::from(h) / f64::from(picture.height));
+    let side = |n: u32, most: u32| ((f64::from(n) * scale).round() as u32).clamp(1, most);
+    let (iw, ih) = (side(picture.width, w), side(picture.height, h));
+    let inner = crate::compositor::resample_nearest(&picture, iw, ih);
+    let mut out = [0, 0, 0, 255].repeat(w as usize * h as usize);
+    let (x, y) = ((w - iw) as usize / 2, (h - ih) as usize / 2);
+    let (row, stride) = (iw as usize * 4, w as usize * 4);
+    for (k, line) in inner.chunks_exact(row).enumerate() {
+        let at = (y + k) * stride + x * 4;
+        out[at..at + row].copy_from_slice(line);
+    }
+    out
 }
 
 /// The base layer's audio over the exported range, with its start time.

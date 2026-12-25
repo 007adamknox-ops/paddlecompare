@@ -50,6 +50,7 @@ pub(super) fn keep_even(
 
 impl Controller {
     pub(super) fn add_layer(&self, clip_index: i32) {
+        self.end_replay();
         let new_opacity = crate::app::settings::current(self).layer_opacity;
         {
             let mut st = self.state.borrow_mut();
@@ -76,7 +77,12 @@ impl Controller {
         self.refresh_compare_frame();
     }
 
+    // A row of the layer list during a replay is one of the recording's: a
+    // change of it only ends the replay.
     pub(super) fn edit_layers(&self, f: impl FnOnce(&mut Vec<ComparisonLayer>)) {
+        if self.end_replay() {
+            return;
+        }
         keep_even(&mut self.state.borrow_mut().project.comparison, f);
         self.mark_dirty();
         self.refresh_compare_structure();
@@ -93,6 +99,9 @@ impl Controller {
 
     /// Changes only how a layer looks: nothing on the timeline moves.
     pub(super) fn restyle_layer(&self, index: i32, f: impl FnOnce(&mut ComparisonLayer)) {
+        if self.end_replay() {
+            return;
+        }
         {
             let mut st = self.state.borrow_mut();
             let Some(layer) = row(index).and_then(|i| st.project.comparison.get_mut(i)) else {
@@ -105,6 +114,9 @@ impl Controller {
     }
 
     pub(super) fn show_layer(&self, index: i32, visible: bool) {
+        if self.end_replay() {
+            return;
+        }
         keep_even(&mut self.state.borrow_mut().project.comparison, |layers| {
             if let Some(layer) = row(index).and_then(|i| layers.get_mut(i)) {
                 layer.visible = visible;
@@ -116,6 +128,7 @@ impl Controller {
 
     /// The "Even opacity" button.
     pub(super) fn even_layers(&self) {
+        self.end_replay();
         make_even(&mut self.state.borrow_mut().project.comparison);
         self.mark_dirty();
         self.refresh_compare_frame();
@@ -123,6 +136,7 @@ impl Controller {
 
     /// Lines the layers up on sync point `slot` and returns to `t = 0`.
     pub(super) fn set_sync_slot(&self, slot: i32) {
+        self.end_replay();
         let ok = row(slot).is_some_and(|k| self.state.borrow().project.sync_available(k));
         let Some(ui) = self.ui.upgrade() else { return };
         if !ok {

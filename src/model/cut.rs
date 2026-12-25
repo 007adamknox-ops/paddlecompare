@@ -29,8 +29,9 @@ impl Project {
             g.clips.retain(|c| keep.contains(c));
         }
         self.groups.retain(|g| !g.clips.is_empty());
+        // A voice talks about all it shows.
         self.voice_overs
-            .retain_mut(|v| v.keep_clips(|c| keep.contains(&c)));
+            .retain(|v| v.shows_only(|c| keep.contains(&c)));
         let clips = &self.clips;
         self.sources
             .retain(|s| clips.iter().any(|c| c.source_video_id == s.id));

@@ -300,6 +300,7 @@ impl Controller {
             let st = self.state.borrow();
             let mut project = st.project.clone();
             st.editor.keep_unsaved_clip(&mut project);
+            self.add_voice_so_far(&mut project);
             let recovery = Recovery {
                 path: st.path.clone(),
                 on_disk: st.on_disk,
@@ -332,12 +333,14 @@ impl Controller {
     /// Opens the recovered work the banner is about. The set-aside copy goes
     /// only once the work is in this session's own recovery file.
     pub(super) fn restore_recovery(self: &Rc<Self>) {
-        let Some((file, r)) = offered_recovery().and_then(|f| read_recovery(&f).map(|r| (f, r)))
+        let Some((file, mut r)) =
+            offered_recovery().and_then(|f| read_recovery(&f).map(|r| (f, r)))
         else {
             self.offer_recovery();
             self.set_file_error("The recovered work could not be read");
             return;
         };
+        super::voice_ui::whole_voices(&mut r.project);
         self.open_checked(
             r.project,
             r.path,
@@ -383,6 +386,7 @@ impl Controller {
 
     /// Clean exit: the recovery file is only for crashes.
     pub fn shutdown(&self) {
+        self.end_voice();
         self.stop_tracking();
         // These wait for the ffmpeg program to be gone.
         self.vmaf.borrow_mut().take();

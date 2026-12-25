@@ -378,9 +378,11 @@ impl Project {
             retimed.push(clip.id);
         }
         let ratio = fps.as_f64() / old.as_f64();
+        let spoken = self.voice_overs.iter_mut().flat_map(VoiceOver::layers_mut);
         for layer in self
             .comparison
             .iter_mut()
+            .chain(spoken)
             .filter(|l| retimed.contains(&l.clip_id))
         {
             layer.frame_offset = (layer.frame_offset as f64 * ratio).round() as i64;
@@ -453,7 +455,12 @@ impl Project {
                 clip.setup_override = Some(shared.clone().turned(by));
             }
         }
-        for a in &mut self.annotations {
+        let spoken = self.voice_overs.iter_mut().flat_map(|v| &mut v.drawings);
+        for a in self
+            .annotations
+            .iter_mut()
+            .chain(spoken.map(|d| &mut d.drawing))
+        {
             let by = match a.clip {
                 Some(id) => clips.iter().find(|c| c.0 == id).map(|c| c.1),
                 None => together,
@@ -588,20 +595,25 @@ impl Project {
         for v in &mut out.voice_overs {
             v.relative_path = relative_to(&v.sound, &folder).map(portable);
         }
-        // An older version would open the file and lose what it does not know.
-        out.version = if out.has_coaching() {
-            PROJECT_FORMAT_VERSION
-        } else {
-            BEFORE_COACHING
-        };
+        out.version = out.version_needed();
         let text = serde_json::to_string_pretty(&out)?;
         crate::sys::write_safely(path, &path.with_extension("json.tmp"), &text)
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(fnv1a(text.as_bytes()))
     }
 
+    /// The oldest version of the file format that knows everything in the
+    /// project: an older one would open the file and lose the rest.
+    pub fn version_needed(&self) -> u32 {
+        if self.has_coaching() {
+            PROJECT_FORMAT_VERSION
+        } else {
+            BEFORE_COACHING
+        }
+    }
+
     /// Whether there is anything in it that came with 0.2.0.
-    fn has_coaching(&self) -> bool {
+    pub fn has_coaching(&self) -> bool {
         !self.voice_overs.is_empty()
             || self
                 .clips
