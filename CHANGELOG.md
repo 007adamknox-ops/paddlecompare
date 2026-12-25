@@ -2,7 +2,7 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## 0.2.1 (not published yet)
+## 0.2.1 (25 December 2026)
 
 ### New
 
