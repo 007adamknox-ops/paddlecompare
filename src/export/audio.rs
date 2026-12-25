@@ -109,10 +109,11 @@ pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
     } else {
         decoder.channel_layout()
     };
+    let rate = decoder.rate();
     let mut resampler = ff::software::resampling::Context::get(
         decoder.format(),
         layout,
-        decoder.rate(),
+        rate,
         Sample::F32(SampleType::Planar),
         ChannelLayout::STEREO,
         RATE,
@@ -144,6 +145,11 @@ pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
             return Ok(true);
         }
         let delay = resampler.delay().map_or(0, |d| d.output);
+        // With room for no more than came in, sound of a lower rate than ours
+        // would pile up inside, and its end never come out.
+        let room = decoded.samples() * RATE as usize / rate.max(1) as usize;
+        let room = room + delay.max(0) as usize + 64;
+        *out = ff::frame::Audio::new(Sample::F32(SampleType::Planar), room, ChannelLayout::STEREO);
         resampler.run(decoded, out)?;
         let n = out.samples();
         let expected = ((t - t0) * f64::from(RATE)).round() as i64 - delay;
@@ -187,6 +193,33 @@ pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As many action cameras record: 44.1 kHz.
+    #[test]
+    fn sound_of_another_rate_is_there_to_the_end() {
+        crate::video::init_backend().expect("init");
+        let path = std::env::temp_dir().join(format!("rvc-rate-{}.wav", std::process::id()));
+        for rate in [16_000u32, 44_100, 96_000] {
+            let sound: Vec<u8> = (0..rate * 12)
+                .map(|k| (std::f32::consts::TAU * 440.0 * k as f32 / rate as f32).sin())
+                .flat_map(|s| ((s * 16_000.0) as i16).to_le_bytes())
+                .collect();
+            let (n, two, one) = (sound.len() as u32, 2u16.to_le_bytes(), 1u16.to_le_bytes());
+            let mut wav = [b"RIFF", &(n + 36).to_le_bytes()[..], b"WAVEfmt "].concat();
+            wav.extend([&16u32.to_le_bytes()[..], &one, &one, &rate.to_le_bytes()].concat());
+            wav.extend([&(rate * 2).to_le_bytes()[..], &two, &16u16.to_le_bytes()].concat());
+            wav.extend([b"data", &n.to_le_bytes()[..], &sound].concat());
+            std::fs::write(&path, wav).expect("write");
+            let track = decode_range(&path, 1.0, 11.5)
+                .expect("read")
+                .expect("sound");
+            for (k, tenth) in track.left.chunks(RATE as usize / 10).enumerate() {
+                let loud = tenth.iter().fold(0.0f32, |a, s| a.max(s.abs()));
+                assert!(loud > 0.3, "{rate} Hz is silent after {k} tenths");
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn stretch_keeps_pitch_and_scales_length() {

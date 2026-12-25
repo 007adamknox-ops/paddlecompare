@@ -8,12 +8,12 @@ use std::rc::Rc;
 use rfd::AsyncFileDialog;
 use slint::ComponentHandle;
 
-use super::compare::{CompareOpts, SolidOpts, build_compare_frame};
+use super::compare::{CompareOpts, SolidOpts, build_compare_frame, wipe_line};
 use super::convert::counted;
 use super::jobs::Job;
 use super::{Controller, with_controller};
 use crate::export::{self, ExportEvent, ExportFrame, ExportJob, ExportKind};
-use crate::model::{Project, Pt};
+use crate::model::Project;
 use crate::overlay::hud_scene;
 use crate::{AppWindow, CompareBridge};
 
@@ -53,7 +53,7 @@ fn export_frames(
 }
 
 /// A file-name-safe version of a run's name.
-fn file_stem(name: &str) -> String {
+pub(super) fn file_stem(name: &str) -> String {
     let s: String = name
         .chars()
         .map(|c| {
@@ -70,39 +70,15 @@ fn file_stem(name: &str) -> String {
 
 /// One export frame: composite spec plus overlays, HUD and wipe divider baked
 /// into a single scene.
-fn export_frame(project: &Project, master: i64, opts: &CompareOpts) -> ExportFrame {
+pub(super) fn export_frame(project: &Project, master: i64, opts: &CompareOpts) -> ExportFrame {
     let bundle = build_compare_frame(project, master, opts);
     let mut scene = bundle.scene;
-    if let Some(w) = opts.wipe.filter(|_| !opts.layout.is_tiled()) {
-        let (a, b) = if w.vertical {
-            (
-                Pt {
-                    x: w.position,
-                    y: 0.0,
-                },
-                Pt {
-                    x: w.position,
-                    y: 1.0,
-                },
-            )
-        } else {
-            (
-                Pt {
-                    x: 0.0,
-                    y: w.position,
-                },
-                Pt {
-                    x: 1.0,
-                    y: w.position,
-                },
-            )
-        };
-        scene.line(a, b, [255, 255, 255, 230], 2.0);
-    }
+    wipe_line(&mut scene, opts);
     scene.extend(hud_scene(&bundle.hud));
     ExportFrame {
         spec: bundle.spec,
         scene,
+        heard: None,
     }
 }
 
@@ -124,6 +100,7 @@ fn export_job(
             .map_or(0, |g| u64::from(g.count) * u64::from(g.spacing)),
         frame: Box::new(move |i| export_frame(&project, lo + i as i64, &opts)),
         slow,
+        voice: None,
     }
 }
 
@@ -135,6 +112,29 @@ enum Out {
     /// 720p MP4 for phones and messaging apps.
     Phone,
     Gif,
+}
+
+/// Asks where an export goes. The second is true if the file is there and the
+/// user was not asked about replacing it.
+pub(super) async fn export_path(
+    title: &str,
+    (filter, ext): (&str, &str),
+    name: &str,
+) -> Option<(PathBuf, bool)> {
+    let file = AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter(filter, &[ext])
+        .set_file_name(name)
+        .save_file()
+        .await?;
+    let mut path = file.path().to_path_buf();
+    // The file dialog asked about replacing the name typed, not this one.
+    let mut unasked = false;
+    if path.extension().is_none() {
+        path.set_extension(ext);
+        unasked = path.exists();
+    }
+    Some((path, unasked))
 }
 
 impl Controller {
@@ -164,22 +164,9 @@ impl Controller {
             ),
             Out::Gif => ("gif", "comparison.gif", "GIF animation", "Export GIF"),
         };
-        let Some(file) = AsyncFileDialog::new()
-            .set_title(title)
-            .add_filter(filter, &[ext])
-            .set_file_name(name)
-            .save_file()
-            .await
-        else {
+        let Some((path, unasked)) = export_path(title, (filter, ext), name).await else {
             return;
         };
-        let mut path: PathBuf = file.path().to_path_buf();
-        // The file dialog asked about replacing the name typed, not this one.
-        let mut unasked = false;
-        if path.extension().is_none() {
-            path.set_extension(ext);
-            unasked = path.exists();
-        }
 
         // Exports render every tile at full source resolution.
         let opts = self.export_opts();
@@ -209,7 +196,7 @@ impl Controller {
 
     /// Runs `jobs` one after another. Refuses to write over the project's
     /// videos, and with `ask` checks before replacing other files.
-    async fn start_exports(self: Rc<Self>, mut jobs: Vec<ExportJob>, ask: bool) {
+    pub(super) async fn start_exports(self: Rc<Self>, mut jobs: Vec<ExportJob>, ask: bool) {
         for job in &jobs {
             if let Err(e) = export::target::refuse_sources(job.kind.path(), &job.sources) {
                 self.set_error(format!("Nothing was exported: {e}"));
@@ -260,7 +247,7 @@ impl Controller {
 
     /// The comparison as shown, at full resolution and with nothing left to
     /// learn in the background.
-    fn export_opts(&self) -> CompareOpts {
+    pub(super) fn export_opts(&self) -> CompareOpts {
         let opts = self.compare_opts();
         CompareOpts {
             max_width: None,
@@ -305,6 +292,7 @@ impl Controller {
 
     /// Sets the export In (or Out) point at the playhead.
     fn set_export_point(&self, is_in: bool) {
+        self.end_replay();
         {
             let mut st = self.state.borrow_mut();
             let m = st.compare.master;
@@ -491,6 +479,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::model::Pt;
     use crate::model::{
         Annotation, ClipCut, ComparisonLayer, FrameRate, HullKeyFrame, SourceId, SourceVideo,
         TelestratorShape,

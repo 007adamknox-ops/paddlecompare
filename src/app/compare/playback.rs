@@ -12,17 +12,26 @@ impl Controller {
     // Transport entry points shared by the compare tab, theatre mode and the
     // pop-out viewer.
     pub(in crate::app) fn compare_scrub(&self, p: f32) {
+        if self.end_replay() {
+            return;
+        }
         let (lo, hi) = self.compare_range();
         self.seek_master(lo + (f64::from(p) * (hi - lo) as f64).round() as i64);
     }
 
     pub(in crate::app) fn compare_step(&self, d: i32) {
+        if self.end_replay() {
+            return;
+        }
         self.pause_compare();
         let master = self.state.borrow().compare.master;
         self.seek_master(master + i64::from(d));
     }
 
     pub(in crate::app) fn compare_toggle_play(self: &Rc<Self>) {
+        if self.end_replay() {
+            return;
+        }
         let next = if self.state.borrow().compare.shuttle != 0 {
             0
         } else {
@@ -32,27 +41,52 @@ impl Controller {
     }
 
     pub(in crate::app) fn compare_shuttle_key(self: &Rc<Self>, k: i32) {
+        if self.end_replay() {
+            return;
+        }
         let next = next_shuttle(self.state.borrow().compare.shuttle, k);
         self.set_compare_shuttle(next);
     }
 
     pub(in crate::app) fn compare_range(&self) -> (i64, i64) {
         let timing = self.compare_opts().timing;
-        self.state.borrow().project.comparison_range(timing)
+        self.state.borrow().shown().comparison_range(timing)
+    }
+
+    /// The speed chosen for playback.
+    fn chosen_speed(&self) -> f64 {
+        let index = self
+            .ui
+            .upgrade()
+            .map_or(3, |ui| ui.global::<CompareBridge>().get_speed_index());
+        row(index)
+            .and_then(|i| SPEEDS.get(i))
+            .copied()
+            .unwrap_or(1.0)
+    }
+
+    /// How fast the picture runs now: seconds of the comparison per second,
+    /// negative backwards and 0 when it is held.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub(in crate::app) fn compare_speed(&self) -> f64 {
+        f64::from(self.state.borrow().compare.shuttle) * self.chosen_speed()
     }
 
     pub(in crate::app) fn seek_master(&self, frame: i64) {
+        self.end_replay();
         let (lo, hi) = self.compare_range();
         self.state.borrow_mut().compare.master = frame.clamp(lo, hi);
         self.refresh_compare_frame();
     }
 
     pub(in crate::app) fn pause_compare(&self) {
+        self.end_replay();
         self.compare_timer.stop();
         self.sound_stop(Owner::Compare);
         self.show_waiting_step();
         self.state.borrow_mut().compare.shuttle = 0;
         self.with_ui(|ui| ui.global::<CompareBridge>().set_playing(false));
+        self.note_for_voice();
     }
 
     /// Playback / J-K-L shuttle at the chosen speed, against a real clock: a
@@ -74,14 +108,7 @@ impl Controller {
             }
         }
         self.state.borrow_mut().compare.shuttle = shuttle;
-        let speed_index = self
-            .ui
-            .upgrade()
-            .map_or(3, |ui| ui.global::<CompareBridge>().get_speed_index());
-        let speed = row(speed_index)
-            .and_then(|i| SPEEDS.get(i))
-            .copied()
-            .unwrap_or(1.0);
+        let speed = self.chosen_speed();
         let fps = self.state.borrow().project.master_fps().as_f64().max(1.0);
         let interval = Duration::from_secs_f64(1.0 / (fps * speed));
 
@@ -119,6 +146,7 @@ impl Controller {
                 c.compare_sound();
             });
         self.with_ui(|ui| ui.global::<CompareBridge>().set_playing(true));
+        self.note_for_voice();
         self.compare_sound();
     }
 
@@ -137,13 +165,7 @@ impl Controller {
     #[cfg(feature = "ffmpeg")]
     fn compare_sound(&self) {
         use crate::sound::{Plan, spans};
-        let speed = self
-            .ui
-            .upgrade()
-            .map_or(3, |ui| ui.global::<CompareBridge>().get_speed_index());
-        let slow = row(speed)
-            .and_then(|i| SPEEDS.get(i))
-            .map_or(1, |s| (1.0 / s).round() as u32);
+        let slow = (1.0 / self.chosen_speed()).round() as u32;
         let (timing, range, looped) = (
             self.compare_opts().timing,
             self.compare_range(),
@@ -203,7 +225,7 @@ impl Controller {
 
     /// Starts (or ends) the looped section at the playhead and turns looping on.
     pub(super) fn mark_loop(&self, start: bool) {
-        if self.state.borrow().project.comparison.is_empty() {
+        if self.end_replay() || self.state.borrow().project.comparison.is_empty() {
             return;
         }
         {
@@ -229,6 +251,7 @@ impl Controller {
 
     /// Loops the stretch between the two gates of layer 1 around the playhead.
     pub(super) fn loop_gate(&self) {
+        self.end_replay();
         let timing = self.compare_opts().timing;
         let found = {
             let st = self.state.borrow();

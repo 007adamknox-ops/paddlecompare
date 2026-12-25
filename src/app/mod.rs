@@ -217,6 +217,11 @@ struct CompareSession {
     worst_seen: usize,
     /// Timing the timeline and graphs were last worked out for.
     shown_timing: Option<crate::model::Timing>,
+    /// The voice-over being replayed, shown instead of the project.
+    replay: Option<voice_ui::Replayed>,
+    /// The drawings of a voice-over being recorded, shown instead of the
+    /// project's.
+    drawings: Option<Vec<crate::model::Annotation>>,
 }
 
 /// Rows of an overlay on screen, updated in place from frame to frame.
@@ -248,6 +253,24 @@ struct AppState {
     compare: CompareSession,
     leaderboard_sort: (usize, bool),
     leaderboard_order: Vec<ClipId>,
+}
+
+impl AppState {
+    /// What the comparison shows: the project, or a voice-over being replayed.
+    fn shown(&self) -> &Project {
+        self.compare
+            .replay
+            .as_ref()
+            .map_or(&self.project, |r| &r.project)
+    }
+
+    /// The drawings on the comparison: while a voice-over is recorded, its own.
+    fn drawings(&self) -> &[crate::model::Annotation] {
+        self.compare
+            .drawings
+            .as_deref()
+            .unwrap_or(&self.shown().annotations)
+    }
 }
 
 pub struct Controller {
@@ -321,6 +344,8 @@ pub struct Controller {
     compare_timer: Timer,
     /// Sound of the view that is playing.
     sound: RefCell<Option<sound_ui::Playing>>,
+    #[cfg(feature = "ffmpeg")]
+    voice: voice_ui::Voice,
     updates: RefCell<updates_ui::Updates>,
     /// What is in the open "Official times" window.
     results: RefCell<Option<results_ui::Session>>,
@@ -387,6 +412,8 @@ impl Controller {
             editor_timer: Timer::default(),
             compare_timer: Timer::default(),
             sound: RefCell::new(None),
+            #[cfg(feature = "ffmpeg")]
+            voice: voice_ui::Voice::default(),
             updates: RefCell::default(),
             results: RefCell::default(),
         });
@@ -480,6 +507,8 @@ impl Controller {
     }
 
     fn mark_dirty(&self) {
+        // What a voice-over shows is not what was changed.
+        self.end_replay();
         self.state.borrow_mut().dirty = true;
         self.refresh_title();
     }
@@ -503,6 +532,7 @@ impl Controller {
         self.refresh_compare_structure();
         self.refresh_compare_frame();
         self.refresh_leaderboard();
+        self.refresh_voices();
     }
 }
 

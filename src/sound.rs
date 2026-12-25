@@ -7,6 +7,7 @@
 #[cfg_attr(target_os = "linux", path = "sound/pipewire.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "sound/device.rs")]
 mod output;
+pub mod spoken;
 
 use std::io::Write;
 use std::path::PathBuf;

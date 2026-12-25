@@ -4,7 +4,7 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
-use crate::model::{CameraSetup, NormRect};
+use crate::model::{CameraSetup, NormRect, TalkView};
 use crate::render::BoatFinder;
 use crate::solid::RiverKey;
 
@@ -55,6 +55,81 @@ pub struct CompareOpts {
     pub max_width: Option<u32>,
 }
 
+/// What a voice-over keeps of them, and brings back.
+impl CompareOpts {
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub fn view(&self) -> TalkView {
+        TalkView {
+            layout: self.layout.index(),
+            sync: self.timing.sync,
+            pauses: self.timing.pauses,
+            gate_lock: self.timing.gate_lock,
+            wipe: self.wipe.map(|w| w.position),
+            wipe_vertical: self.wipe.is_some_and(|w| w.vertical),
+            zoom_inset: self.zoom_inset,
+            stabilize: self.stabilize,
+            ghosts: self.ghosts.map(|g| (g.count, g.spacing)),
+            solid: self.solid.map(|s| s.sensitivity),
+            trails: self.trails,
+            line_gap: self.line_gap,
+            hull: self.hull,
+            hud: self.hud,
+            markers: self.markers,
+            gates: self.gates,
+            water: self.water,
+            drawings: self.annotations,
+            mirror_drawings: self.mirror_drawings,
+        }
+    }
+
+    pub fn with_view(self, v: &TalkView) -> Self {
+        Self {
+            timing: v.timing(),
+            layout: Layout::from_index(v.layout),
+            water: v.water,
+            gates: v.gates,
+            markers: v.markers,
+            zoom_inset: v.zoom_inset,
+            trails: v.trails,
+            line_gap: v.line_gap,
+            hull: v.hull,
+            hud: v.hud,
+            annotations: v.drawings,
+            mirror_drawings: v.mirror_drawings,
+            stabilize: v.stabilize,
+            wipe: v.wipe.map(|position| Wipe {
+                vertical: v.wipe_vertical,
+                position: position.clamp(0.0, 1.0),
+            }),
+            // Within what the window offers, whatever a project file says.
+            ghosts: v.ghosts.map(|(count, spacing)| GhostOpts {
+                count: count.clamp(1, 12),
+                spacing: spacing.clamp(1, 30),
+            }),
+            solid: v.solid.map(|sensitivity| SolidOpts {
+                sensitivity: sensitivity.clamp(0.0, 1.0),
+                wait: self.solid.is_some_and(|s| s.wait),
+            }),
+            // Belong to this window.
+            line_scale: self.line_scale,
+            max_width: self.max_width,
+        }
+    }
+}
+
+/// Draws the split-screen line into `scene`.
+pub fn wipe_line(scene: &mut Scene, opts: &CompareOpts) {
+    let Some(w) = opts.wipe.filter(|_| !opts.layout.is_tiled()) else {
+        return;
+    };
+    let (a, b) = if w.vertical {
+        (Pt::new(w.position, 0.0), Pt::new(w.position, 1.0))
+    } else {
+        (Pt::new(0.0, w.position), Pt::new(1.0, w.position))
+    };
+    scene.line(a, b, [255, 255, 255, 230], 2.0);
+}
+
 /// Everything needed to show (or export) one master-clock position.
 pub struct FrameBundle {
     pub spec: CompositeSpec,
@@ -86,7 +161,7 @@ pub(super) fn solid_blocked(project: &Project, opts: &CompareOpts) -> Option<&'s
 /// Deterministic, UI-independent frame description: shared by the live view,
 /// pop-out viewer, PNG stills, MP4 export and the PDF report so they always agree.
 pub fn build_compare_frame(project: &Project, master: i64, opts: &CompareOpts) -> FrameBundle {
-    build_compare_frame_with(project, master, opts, None)
+    build_compare_frame_with(project, master, opts, project.annotations.iter().collect())
 }
 
 /// Tile slot of each layer: visible layers that have something to show get
@@ -127,12 +202,12 @@ fn pair_opacity(opacity: f32, below: usize) -> f32 {
     }
 }
 
-/// Like [`build_compare_frame`], plus a drawing still in progress.
+/// Like [`build_compare_frame`], with these drawings instead of the project's.
 pub(super) fn build_compare_frame_with(
     project: &Project,
     master: i64,
     opts: &CompareOpts,
-    draft: Option<&Annotation>,
+    drawings: Vec<&Annotation>,
 ) -> FrameBundle {
     let mut samples = project.layer_samples(master, opts.timing);
     // Picture-in-picture: the zoom goes in a corner window and the layers
@@ -158,7 +233,6 @@ pub(super) fn build_compare_frame_with(
     let paired = (0..slots.len()).find(|&i| {
         pairs && slots[i].is_none() && project.comparison[i].visible && samples[i].is_some()
     });
-    let drawings: Vec<&Annotation> = project.annotations.iter().chain(draft).collect();
 
     let solid = opts
         .solid

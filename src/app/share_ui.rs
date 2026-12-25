@@ -75,12 +75,13 @@ impl Controller {
             )
         });
         let text = format!(
-            "One file with {} and what you marked, named and noted in them. Whoever gets it opens it in PaddleCompare 0.1.2 or newer.",
+            "One file with {} and what you marked, named and noted in them. Whoever gets it opens it in PaddleCompare {} or newer.",
             if p.clips.is_empty() {
                 counted(p.sources.len(), "video")
             } else {
                 counted(p.clips.len(), "run")
-            }
+            },
+            if p.has_coaching() { "0.2.0" } else { "0.1.2" }
         );
         let whole = format!(
             "Whole original videos ({})",

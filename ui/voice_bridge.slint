@@ -8,5 +8,30 @@ export struct VoiceItem {
 }
 
 export global VoiceBridge {
+    // Recordings need FFmpeg.
+    in property <bool> available: true;
     in property <[VoiceItem]> recordings;
+
+    in property <bool> recording;
+    // No sound has come yet.
+    in property <bool> waiting;
+    // The microphone gives nothing that could be a voice.
+    in property <bool> silent;
+    // How loud it is just now, 0 to 1.
+    in property <float> level;
+
+    // The recording being played (-1 = none).
+    in property <int> playing: -1;
+    in property <string> title;
+    // How far the recording or the replay is.
+    in property <string> time;
+
+    callback record();
+    // Ends the recording or the replay.
+    callback stop();
+    callback play(int);
+    callback rename(int, string);
+    callback remove(int);
+    // The second is true for a small video for phones.
+    callback export-video(int, bool);
 }

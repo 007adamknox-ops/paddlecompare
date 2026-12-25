@@ -1,0 +1,74 @@
+// Over the video while a voice-over is recorded or played: that it is, how
+// long, and the button that ends it.
+
+import { VoiceBridge } from "../voice_bridge.slint";
+import { ToolButton } from "tool_bar.slint";
+
+// How loud the microphone is.
+export component LevelMeter inherits Rectangle {
+    in property <float> level;
+    in property <color> ground: #ffffff30;
+    accessible-role: progress-indicator;
+    accessible-label: "Microphone level";
+    accessible-value: "\{round(level * 100)}";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    min-width: 40px;
+    height: 6px;
+    border-radius: 3px;
+    background: ground;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(level, 0, 1);
+        // Louder than this the sound is cut off at the top.
+        background: level > 0.98 ? #ff4d4d : #46c35f;
+    }
+}
+
+export component VoicePill inherits Rectangle {
+    callback refocus();
+
+    visible: VoiceBridge.recording || VoiceBridge.playing >= 0;
+    y: 10px;
+    width: row.preferred-width;
+    height: row.preferred-height;
+    border-radius: 8px;
+    background: #000000c0;
+
+    if root.visible: TouchArea { }
+    row := HorizontalLayout {
+        padding: 6px;
+        padding-left: 12px;
+        spacing: 10px;
+        Rectangle {
+            width: 10px;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: VoiceBridge.recording ? #ff4d4d : #46c35f;
+            }
+        }
+        Text {
+            text: !VoiceBridge.recording ? VoiceBridge.title + "  " + VoiceBridge.time
+                : VoiceBridge.waiting ? "Waiting for the microphone…"
+                : VoiceBridge.silent ? "Recording " + VoiceBridge.time + ", but the microphone is silent"
+                : "Recording " + VoiceBridge.time;
+            color: VoiceBridge.recording && VoiceBridge.silent ? #ffb000 : #ffffff;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        if VoiceBridge.recording && !VoiceBridge.waiting: VerticalLayout {
+            alignment: center;
+            LevelMeter { width: 60px; level: VoiceBridge.level; }
+        }
+        if root.visible: ToolButton {
+            icon: "■";
+            text: "Stop";
+            label: VoiceBridge.recording ? "Stop recording" : "Stop playing";
+            tip: VoiceBridge.recording ? "End the recording and keep it" : "Back to the comparison as it was";
+            clicked => { VoiceBridge.stop(); root.refocus(); }
+        }
+    }
+}

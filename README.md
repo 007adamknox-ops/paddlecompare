@@ -118,7 +118,8 @@ packaging/install.sh
 
 While the app runs it uses two programs, both part of a normal Fedora desktop
 or installed with the RPM: `ffmpeg` (GIF export and VMAF) and `pw-cat` from
-`pipewire-utils` (sound during playback).
+`pipewire-utils` (sound during playback, and recording a voice-over as
+`pw-record`).
 
 ## Check a change
 

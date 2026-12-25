@@ -20,7 +20,7 @@ use crate::model::{HullKeyFrame, Project, Pt};
 use crate::updates::Update;
 use crate::{
     AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, ResultsBridge,
-    SettingsBridge,
+    SettingsBridge, TeleTool, VoiceBridge,
 };
 
 const DIR: &str = "RVC_TEST_DIR";
@@ -83,6 +83,14 @@ fn run_apart(name: &str, prepare: impl FnOnce(&Path) -> bool) {
     fs::create_dir_all(dir.join("bin")).expect("dir");
     if !prepare(&dir) {
         return; // no ffmpeg program here
+    }
+    // Never the speakers or the microphone of this computer: a test that has
+    // no stand-ins of its own is silent.
+    for (name, script) in [("pw-cat", "exec cat > /dev/null"), ("pw-record", "exit 1")] {
+        let own = dir.join("bin").join(name);
+        if !own.exists() {
+            program(&own, script);
+        }
     }
     let path = env::join_paths(
         std::iter::once(dir.join("bin"))
@@ -282,6 +290,29 @@ fn official_times_come_beside_the_measured_ones() {
         fs::write(dir.join("results.pdf"), &list).expect("list");
         fs::write(dir.join("half.pdf"), &list[..list.len() / 2]).expect("half");
         video(&dir.join("run.mp4"), "320x180", 25, 4, 440)
+    });
+}
+
+/// The microphone is a stand-in with a tone of 440 Hz, or gives nothing once
+/// there is a file `broken`; the file dialog one that chooses what is written
+/// in `answer`.
+#[test]
+fn a_coach_talks_over_the_comparison() {
+    run_apart("speaking", |dir| {
+        let at = dir.display();
+        program(
+            &dir.join("bin/pw-cat"),
+            &format!("exec cat > '{at}'/sound-$$.raw"),
+        );
+        program(
+            &dir.join("bin/pw-record"),
+            &format!(
+                "test -e '{at}/broken' && exit 1\nexec ffmpeg -v error -re -f lavfi -i 'sine=frequency=440:sample_rate=48000:samples_per_frame=480' -af volume=12dB -ac 1 -f f32le -flush_packets 1 -"
+            ),
+        );
+        program(&dir.join("bin/zenity"), &format!("cat '{at}/answer'"));
+        video(&dir.join("a.mp4"), "320x180", 25, 6, 880)
+            && video(&dir.join("b.mp4"), "320x180", 25, 6, 880)
     });
 }
 
@@ -872,6 +903,214 @@ async fn official_script(dir: &Path) {
     app.c.state.borrow_mut().dirty = false;
     app.c.shutdown();
     app.ui.hide().expect("hide");
+}
+
+#[test]
+#[ignore = "run by a_coach_talks_over_the_comparison"]
+fn speaking() {
+    play(|dir| async move { speaking_script(&dir).await });
+}
+
+async fn speaking_script(dir: &Path) {
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let k = app.ui.global::<CompareBridge>();
+    let v = app.ui.global::<VoiceBridge>();
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "Ann", [0, 10, 140]);
+    app.cut(1, "Bea", [0, 10, 140]);
+    app.show_tab(1);
+    k.set_side_tab(4);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    until("the picture", || k.get_frame().size().width > 0).await;
+    let line = async |y: f32, ms: u64| {
+        k.invoke_canvas_pressed(0.2, y);
+        for step in 1..=4 {
+            wait(ms / 4).await;
+            k.invoke_canvas_dragged(0.2 + 0.1 * step as f32, y);
+        }
+        k.invoke_canvas_released(0.6, y);
+    };
+    k.invoke_select_tele_tool(TeleTool::Line);
+    line(0.1, 0).await;
+    let shown = || app.c.state.borrow().drawings().len();
+    let sounds = || {
+        fs::read_dir(dir)
+            .expect("dir")
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().starts_with("sound-"))
+            .count()
+    };
+
+    // The coach speaks, plays, draws, wipes and changes the layout.
+    press(&app, "Record a voice-over");
+    assert!(v.get_recording() && v.get_waiting());
+    until("the first sound", || !v.get_waiting()).await;
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    k.set_speed_index(2);
+    k.invoke_toggle_play();
+    wait(600).await;
+    assert!(k.get_playing() && v.get_level() > 0.5 && !v.get_silent());
+    k.invoke_toggle_play();
+    let held = app.c.state.borrow().compare.master;
+    line(0.3, 300).await;
+    assert_eq!((shown(), app.project().annotations.len()), (2, 1));
+    line(0.5, 100).await;
+    a.invoke_undo();
+    assert_eq!(shown(), 2, "undo wipes the last drawing");
+    let stacked = k.get_frame().size();
+    k.set_layout(1);
+    k.invoke_toggles_changed();
+    until("side by side", || k.get_frame().size() != stacked).await;
+    let tiled = k.get_frame().size();
+    // A crash now would lose nothing of it.
+    let kept = || {
+        let file = fs::read_to_string(dir.join("data/paddlecompare/recovery.json"));
+        file.is_ok_and(|t| t.contains("Voice-over 1"))
+    };
+    assert!(app.c.autosave() && kept());
+    wait(300).await;
+    assert_eq!(sounds(), 0, "the microphone would hear the video");
+    press(&app, "Stop the recording");
+    assert!(!v.get_recording());
+    assert_eq!(a.get_error(), "");
+    let p = app.project();
+    assert_eq!((p.voice_overs.len(), p.annotations.len()), (1, 1));
+    let talk = &p.voice_overs[0];
+    assert_eq!((talk.name.as_str(), talk.layers.len()), ("Voice-over 1", 2));
+    assert!((1.2..4.0).contains(&talk.seconds), "{}", talk.seconds);
+    assert!(talk.sound.starts_with(dir.join("data")) && talk.sound.is_file());
+    let fps = p.master_fps();
+    let ends = fps.seconds_to_frame(talk.picture_at(talk.seconds));
+    assert_eq!(ends, held, "{:?}", talk.picture);
+    let speeds: Vec<f64> = talk.picture.iter().map(|c| c.speed).collect();
+    assert_eq!(speeds, [0.0, 0.5, 0.0], "{:?}", talk.picture);
+    // The line there before, the one kept and the one wiped away.
+    let drawings: Vec<_> = talk.drawings.iter().map(|d| d.until.is_some()).collect();
+    assert_eq!(drawings, [false, false, true]);
+    let took = talk.drawings[1].took;
+    assert!((0.25..0.8).contains(&took), "{took}");
+    assert_eq!((talk.view.layout, talk.changes.len()), (0, 1));
+    assert_eq!(shown(), 1, "the drawings of the recording are gone");
+
+    // Undo takes the recording out, and leaves its sound for redo.
+    wait(1000).await;
+    a.invoke_undo();
+    assert!(app.project().voice_overs.is_empty() && talk.sound.is_file());
+    assert_eq!(v.get_recordings().row_count(), 0);
+    a.invoke_redo();
+    assert_eq!(v.get_recordings().row_count(), 1);
+
+    // Saved, the sound is beside the project; the copy has its own.
+    let path = || app.c.state.borrow().path.clone();
+    let answer = |name: &str| {
+        fs::write(dir.join("answer"), dir.join(name).display().to_string()).expect("answer");
+    };
+    for name in ["day", "copy"] {
+        let file = dir.join(format!("{name}.json"));
+        answer(&format!("{name}.json"));
+        a.invoke_save_project_as();
+        until("save", || path().as_ref() == Some(&file)).await;
+        let sound = app.project().voice_overs[0].sound.clone();
+        assert!(sound.starts_with(dir.join(format!("{name} voice-overs"))));
+        assert!(sound.is_file());
+    }
+    let day = Project::load(&dir.join("day.json")).expect("load");
+    assert!(
+        day.voice_overs[0]
+            .sound
+            .starts_with(dir.join("day voice-overs"))
+    );
+    // The new place of the sound is nothing to undo.
+    wait(400).await;
+    assert!(!app.c.state.borrow().dirty);
+
+    // Everything is different by the time it is played.
+    k.set_layout(0);
+    k.invoke_toggles_changed();
+    k.invoke_remove_layer(1);
+    app.c.seek_master(60);
+    app.c.state.borrow_mut().dirty = false;
+    let before = app.project();
+    press(&app, "Play Voice-over 1");
+    assert!(v.get_playing() >= 0 && k.get_playing());
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    until("the layers of the recording", || {
+        k.get_layers().row_count() == 2
+    })
+    .await;
+    until("its picture", || {
+        app.c.state.borrow().compare.master == held
+    })
+    .await;
+    until("the drawing growing", || shown() == 2).await;
+    until("the other layout", || k.get_frame().size() == tiled).await;
+    assert_eq!(app.c.compare_opts().view().layout, 1);
+    until("the end", || v.get_playing() < 0).await;
+    until("the sound", || heard(dir)).await;
+    assert_eq!(k.get_layers().row_count(), 1);
+    assert_eq!(app.c.state.borrow().compare.master, 60);
+    assert!(app.project() == before && !app.c.state.borrow().dirty);
+    // Any use of the transport ends it too, and does nothing else.
+    press(&app, "Play Voice-over 1");
+    wait(200).await;
+    k.invoke_toggle_play();
+    assert!(v.get_playing() < 0 && !k.get_playing());
+    assert_eq!(app.c.state.borrow().compare.master, 60);
+    assert_eq!(a.get_error(), "");
+
+    // As a video for phones.
+    answer("talk.mp4");
+    press(&app, "Export Voice-over 1 for phones");
+    let out = dir.join("talk.mp4");
+    until("the video", || out.exists()).await;
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    assert_eq!(a.get_error(), "");
+    let info = crate::video::probe(&out).expect("probe");
+    let seconds = info.total_frames as f64 / info.fps.as_f64();
+    assert!((seconds - talk.seconds).abs() < 0.1, "{seconds}");
+    let sound = crate::export::audio::decode_range(&out, 0.0, seconds)
+        .expect("read")
+        .expect("sound");
+    let loud = sound.left.iter().filter(|s| s.abs() > 0.2).count();
+    assert!(loud * 3 > sound.left.len(), "{loud}");
+
+    // A microphone that does not work, one that is not there.
+    fs::write(dir.join("broken"), "").expect("write");
+    press(&app, "Record a voice-over");
+    until("the error", || !a.get_error().is_empty()).await;
+    let error = a.get_error();
+    assert!(error.starts_with("Nothing was recorded"), "{error}");
+    assert!(!v.get_recording());
+    assert_eq!(app.project().voice_overs.len(), 1);
+    fs::remove_file(dir.join("broken")).expect("remove");
+
+    // Another workspace ends a recording, and so does closing the window.
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    app.show_tab(2);
+    assert!(!v.get_recording());
+    assert_eq!(app.project().voice_overs.len(), 2);
+    app.show_tab(1);
+    app.c.state.borrow_mut().dirty = false;
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    app.ui.window().dispatch_event(WindowEvent::CloseRequested);
+    assert!(!a.get_unsaved_prompt().is_empty());
+    assert_eq!(app.project().voice_overs[2].name, "Voice-over 3");
+    a.invoke_unsaved_cancel();
+
+    // One is removed after a question.
+    press(&app, "Remove Voice-over 3");
+    assert_eq!(a.get_confirm_title(), "Remove \"Voice-over 3\"?");
+    a.invoke_confirm_yes();
+    assert_eq!(v.get_recordings().row_count(), 2);
 }
 
 async fn sharing_script(dir: &Path) {
@@ -1557,8 +1796,10 @@ async fn jobs_script(dir: &Path) {
             ExportFrame {
                 spec: spec.clone(),
                 scene: crate::overlay::Scene::default(),
+                heard: None,
             }
         }),
+        voice: None,
     };
     let (told, events) = std::sync::mpsc::channel();
     let sink = move |event| {

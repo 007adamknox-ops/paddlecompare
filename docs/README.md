@@ -60,6 +60,7 @@ Nothing filmed yet? **File ▾ → Open the example project** has three runs tha
 | Settings | `~/.config/paddlecompare/settings.json` |
 | Recent projects list | `~/.config/paddlecompare/recent.json` |
 | Crash-recovery copy of unsaved work | `~/.local/share/paddlecompare/recovery.json` (`recovered-….json` while it waits for *Restore* or *Discard*). A second copy of the app running at the same time uses `recovery-2.json`, and so on. |
+| Sound of voice-overs in a project that is not saved yet. What nothing needs any more goes after a week | `~/.local/share/paddlecompare/voice-overs/` |
 | Saved camera setups | `~/.local/share/paddlecompare/setups/` |
 | Where you were in each project (tab, clip, frame) | `~/.local/share/paddlecompare/positions.json` |
 | Video of the example project | `~/.local/share/paddlecompare/example/` |
