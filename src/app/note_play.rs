@@ -20,6 +20,7 @@ struct Line {
     /// The video waits until it is over.
     waits: bool,
     /// Seconds into it to go on from.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
     from: f64,
     /// How often in a row it broke off.
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]

@@ -503,6 +503,8 @@ mod ffmpeg {
 
         /// Stops whatever goes on: a recording is kept, a replay is over.
         pub(in crate::app) fn end_voice(&self) {
+            // That of a note stays in its field.
+            self.finish_note_voice(None);
             self.keep_voice(None);
             self.end_replay();
         }

@@ -1778,6 +1778,19 @@ async fn freezing_script(dir: &Path) {
     n.invoke_choose_run(1);
     app.key(Key::Escape);
     assert!(voice.sound.is_file(), "it is still the first run's");
+    // The settings cover the field: what was said so far stays in it.
+    let settings = app.ui.global::<SettingsBridge>();
+    field().await;
+    click(&app, "Record a voice for this note");
+    until("sound", || !n.get_waiting()).await;
+    wait(500).await;
+    settings.set_open(true);
+    until("the end of the recording", || !n.get_recording()).await;
+    settings.set_open(false);
+    wait(20).await;
+    assert!(n.get_writing() == 1 && n.get_voice_seconds() > 0.3);
+    app.key(Key::Escape);
+    assert_eq!(sounds(), 1);
     // A microphone that does not work says so.
     fs::write(dir.join("broken"), "").expect("write");
     field().await;
