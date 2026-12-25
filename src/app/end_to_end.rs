@@ -1381,6 +1381,45 @@ async fn speaking_script(dir: &Path) {
     assert_eq!(app.c.state.borrow().compare.master, 60);
     assert_eq!(a.get_error(), "");
 
+    // What goes on in the background does not end it: tracking, and videos
+    // being added. Nor does a new name.
+    let e = app.ui.global::<EditorBridge>();
+    let keys = || -> Vec<usize> {
+        let clips = app.project().clips;
+        clips.iter().map(|c| c.hull_keys.len()).collect()
+    };
+    for clip in 0..2 {
+        e.invoke_select_clip(clip);
+        app.c.edit_draft(|ed| {
+            let boat = HullKeyFrame::manual(10, Pt::new(0.45, 0.5), Pt::new(0.3, 0.5));
+            ed.draft.hull_keys = vec![boat];
+        });
+    }
+    e.invoke_track_all();
+    let more = vec![dir.join("c.mp4")];
+    fs::copy(dir.join("a.mp4"), &more[0]).expect("another video");
+    app.c.spawn(move |c| c.import_paths(more));
+    app.c.state.borrow_mut().dirty = false;
+    let id = v.get_recordings().row_data(0).expect("one").id;
+    let done = || app.project().sources.len() == 3 && keys().iter().all(|n| *n > 1);
+    for round in 0.. {
+        assert!(round < 10, "{:?}: {}", keys(), app.status());
+        v.invoke_play(id);
+        let began = Instant::now();
+        wait(100).await;
+        let name = ["Gate 3", "Voice-over 1"][round % 2];
+        v.invoke_rename(id, name.into());
+        until("the end", || v.get_playing() < 0).await;
+        let went = began.elapsed().as_secs_f64();
+        assert!(went > talk.seconds - 0.1, "{went} of {}", talk.seconds);
+        assert!(app.c.state.borrow().dirty);
+        assert_eq!(app.project().voice_overs[0].name, name);
+        if round % 2 == 1 && done() {
+            break;
+        }
+    }
+    until("the end of tracking", || !e.get_tracking()).await;
+
     // As a video for phones.
     answer("talk.mp4");
     press(&app, "Export Voice-over 1 for phones");

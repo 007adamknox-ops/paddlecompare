@@ -529,6 +529,12 @@ impl Controller {
     fn mark_dirty(&self) {
         // What a voice-over shows is not what was changed.
         self.end_replay();
+        self.mark_changed();
+    }
+
+    /// The same for changes nobody makes by hand at that moment, such as those
+    /// of a job in the background: a voice-over being played goes on.
+    fn mark_changed(&self) {
         self.state.borrow_mut().dirty = true;
         self.refresh_title();
     }

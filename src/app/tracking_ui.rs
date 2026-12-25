@@ -429,11 +429,11 @@ impl Controller {
             change(to);
             shown
         };
+        if !shown || self.store_draft() {
+            self.mark_changed();
+        }
         if shown {
-            self.commit_draft();
             self.refresh_editor();
-        } else {
-            self.mark_dirty();
         }
         true
     }

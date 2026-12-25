@@ -231,7 +231,7 @@ impl Controller {
             }
         }
         if !added.is_empty() {
-            self.mark_dirty();
+            self.mark_changed();
         }
         self.refresh_sources();
         if !added.is_empty() {

@@ -524,7 +524,7 @@ mod ffmpeg {
                 }
                 name.clone_into(&mut v.name);
             }
-            self.mark_dirty();
+            self.mark_changed();
             self.refresh_voices();
         }
 
