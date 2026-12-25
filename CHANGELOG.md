@@ -25,6 +25,18 @@ official times beside your own.
 
 - Sound recorded at less than 48 kHz could lose its end in exported videos, during
   playback and in shared projects.
+- The sound of some camera files (`.ts`, `.mts`, `.m2ts`) came more than a second
+  late. If you lined such a video up with **Sync by sound**, please do that once more.
+- Videos that say they are longer than they are, for example after cutting them
+  without encoding again, can be exported and shared to their end.
+- The PDF report shows names such as *Šárka* or *Łukasz* readably, no longer with a
+  question mark.
+- An export takes the comparison as it is when you click, also if something changes
+  while you choose where to save it.
+- A new name of a marker or gate is kept when you click somewhere else, not only
+  after Enter.
+- *Share project* with only the runs in the comparison leaves out drawings on the
+  other runs.
 
 Projects that use none of this can still be opened with 0.1.x. Those that do need
 0.2.0.
