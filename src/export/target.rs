@@ -19,8 +19,13 @@ impl PartFile {
     /// is one of `protected`.
     pub fn new(dest: &Path, extension: &str, protected: &[PathBuf]) -> Result<Self> {
         refuse_sources(dest, protected)?;
-        // Through a link, the file it points to is the one replaced.
-        let dest = dest.canonicalize().unwrap_or_else(|_| dest.to_path_buf());
+        // Through a link, the file it points to is the one replaced. Any other
+        // path stays as it was chosen: the user is told it, and Windows would
+        // resolve it to `\\?\C:\…`.
+        let dest = match dest.canonicalize() {
+            Ok(file) if dest.is_symlink() => file,
+            _ => dest.to_path_buf(),
+        };
         let Some(name) = dest.file_name() else {
             bail!("{} is not a file name", dest.display())
         };
