@@ -1456,6 +1456,24 @@ async fn speaking_script(dir: &Path) {
     assert!(!v.get_recording());
     assert_eq!(app.project().voice_overs.len(), 2);
     app.show_tab(1);
+    // The settings cover the comparison: the same, and for a replay.
+    let settings = app.ui.global::<SettingsBridge>();
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    settings.set_open(true);
+    until("the end of the recording", || !v.get_recording()).await;
+    settings.set_open(false);
+    wait(20).await;
+    assert_eq!(app.project().voice_overs.len(), 3);
+    press(&app, "Play Voice-over 3");
+    settings.set_open(true);
+    until("the end of the replay", || v.get_playing() < 0).await;
+    settings.set_open(false);
+    wait(20).await;
+    press(&app, "Remove Voice-over 3");
+    a.invoke_confirm_yes();
+    assert_eq!(app.project().voice_overs.len(), 2);
     app.c.state.borrow_mut().dirty = false;
     press(&app, "Record a voice-over");
     until("sound", || !v.get_waiting()).await;
