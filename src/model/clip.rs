@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{CameraSetup, FrameRate, MomentNote, Pt, RunMetadata, SourceId, ZoomPath};
 
-fn no_extra_syncs(syncs: &[Option<u64>; 2]) -> bool {
+pub(super) fn no_extra_syncs(syncs: &[Option<u64>; 2]) -> bool {
     syncs.iter().all(Option::is_none)
 }
 

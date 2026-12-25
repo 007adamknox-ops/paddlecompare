@@ -17,6 +17,11 @@ use crate::voice::AS_RECORDED;
 /// Between two reports from the output, the voice goes on by itself for this
 /// long at most.
 const BETWEEN: f64 = 0.1;
+/// A write that takes this long, in seconds, had to wait for the output.
+const WAITED: f64 = 0.001;
+/// How much a sound card may be ahead of the clock for each such write: far
+/// more than any is, and so little that a wrong guess does no harm.
+const CATCH_UP: f64 = 0.0001;
 
 /// How far the voice is, in seconds from where it was started.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -169,6 +174,8 @@ fn speak(
     tell: impl Fn(Heard),
 ) -> bool {
     let seconds = |samples: usize| samples as f64 / f64::from(RATE);
+    // What was heard of that many samples if the output is full.
+    let arrived = |written: usize| seconds(written.saturating_sub(buffered)) - OUTPUT_DELAY;
     let mut queue = first;
     let mut written = 0;
     // When the voice would have begun if it had never been held up.
@@ -187,8 +194,7 @@ fn speak(
         // while the computer was busy or asleep.
         began = began.max(clock() - seconds(written));
         // Nor what still waits on the way there.
-        let on_the_way = seconds(written.saturating_sub(buffered)) - OUTPUT_DELAY;
-        let heard = (clock() - began).min(on_the_way).max(0.0);
+        let heard = (clock() - began).min(arrived(written)).max(0.0);
         if queue.is_empty() {
             tell(Heard {
                 seconds: heard,
@@ -210,10 +216,17 @@ fn speak(
             .drain(..n * 2)
             .flat_map(|s: f32| (s * AS_RECORDED).clamp(-1.0, 1.0).to_ne_bytes())
             .collect();
+        let before = clock();
         if out.write_all(&bytes).is_err() {
             return !stop.load(Ordering::Relaxed);
         }
         written += n;
+        let now = clock();
+        if now - before > WAITED {
+            // It is full. A card that plays a little faster than the clock
+            // runs would otherwise leave the picture behind in a long talk.
+            began -= (arrived(written) - (now - began)).clamp(0.0, CATCH_UP);
+        }
     }
 }
 
@@ -223,12 +236,14 @@ mod tests {
 
     use super::*;
 
-    /// A sound card with a made-up clock that takes `wakes` seconds to begin
-    /// and holds 2048 samples. The level of the sound is a tenth of its time.
+    /// A sound card with a made-up clock that holds 2048 samples. The level of
+    /// the sound is a hundredth of its time.
     struct Card<'a> {
         now: &'a Cell<f64>,
         /// When everything written so far has been played.
         ends: f64,
+        /// How much faster it plays than the clock runs.
+        fast: f64,
         /// When the computer sleeps, and for how long.
         sleeps: Option<(f64, f64)>,
         /// When each piece is heard, and what time it says.
@@ -237,8 +252,9 @@ mod tests {
 
     impl Write for Card<'_> {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            let length = bytes.len() as f64 / 8.0 / f64::from(RATE);
-            let holds = 2048.0 / f64::from(RATE);
+            let rate = f64::from(RATE) * self.fast;
+            let length = bytes.len() as f64 / 8.0 / rate;
+            let holds = 2048.0 / rate;
             let mut now = self.now.get().max(self.ends + length - holds);
             if let Some((_, long)) = self.sleeps.take_if(|(at, _)| now >= *at) {
                 now += long;
@@ -247,7 +263,7 @@ mod tests {
             let plays_at = self.ends.max(now);
             let says = f32::from_ne_bytes(bytes.as_chunks::<4>().0[0]);
             self.said
-                .push((plays_at + OUTPUT_DELAY, f64::from(says) * 10.0));
+                .push((plays_at + OUTPUT_DELAY, f64::from(says) * 100.0));
             self.ends = plays_at + length;
             Ok(bytes.len())
         }
@@ -258,12 +274,18 @@ mod tests {
 
     #[test]
     fn the_picture_is_told_what_is_being_heard() {
-        for sleeps in [None, Some((1.0, 30.0))] {
-            let (tx, rx) = bounded(100);
-            for piece in 0..30u32 {
+        // One that takes a moment to begin, one that takes half a minute, and
+        // one that gains 0.15 seconds.
+        for (wakes, sleeps, fast, long) in [
+            (0.25, None, 1.0, 3u32),
+            (0.25, Some((1.0, 30.0)), 1.0, 3),
+            (0.0, None, 1.005, 30),
+        ] {
+            let (tx, rx) = bounded(1000);
+            for piece in 0..long * 10 {
                 let sound = (0..4800u32)
                     .flat_map(|k| [f64::from(piece * 4800 + k) / f64::from(RATE); 2])
-                    .map(|t| t as f32 / 10.0 / AS_RECORDED)
+                    .map(|t| t as f32 / 100.0 / AS_RECORDED)
                     .collect();
                 tx.send(sound).expect("room");
             }
@@ -272,7 +294,8 @@ mod tests {
             let now = Cell::new(100.0);
             let mut card = Card {
                 now: &now,
-                ends: 100.25,
+                ends: 100.0 + wakes,
+                fast,
                 sleeps,
                 said: Vec::new(),
             };
@@ -290,7 +313,12 @@ mod tests {
             assert!(!broke_off);
             // Every word is said, in order and without a gap.
             let words: Vec<f64> = card.said.iter().map(|s| s.1).collect();
-            assert!(words.is_sorted() && words.len() > 280, "{}", words.len());
+            let pieces = long as usize * RATE as usize / SLICE;
+            assert!(
+                words.is_sorted() && words.len() >= pieces,
+                "{}",
+                words.len()
+            );
             assert!(words.windows(2).all(|w| w[1] - w[0] < 0.011), "{words:?}");
             // What is told is what is heard at that moment.
             let told = told.into_inner();
@@ -302,9 +330,10 @@ mod tests {
             assert!(told.is_sorted_by(|a, b| a.1.seconds <= b.1.seconds));
             // Then it runs to the end by itself.
             let last = told.last().expect("told").1;
-            assert_eq!(last.to, Some(3.0));
+            let end = f64::from(long);
+            assert_eq!(last.to, Some(end));
             assert!((now_heard(last, 0.05) - last.seconds - 0.05).abs() < 1e-9);
-            assert_eq!(now_heard(last, 60.0), 3.0);
+            assert_eq!(now_heard(last, 60.0), end);
         }
     }
 

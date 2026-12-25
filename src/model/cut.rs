@@ -49,16 +49,21 @@ impl Project {
     /// The new videos still have to be made and their paths and sizes set.
     pub fn cut_videos(&mut self, spare_s: f64) -> Vec<VideoPart> {
         let mut parts = Vec::new();
+        let used: Vec<(ClipId, SourceId, (u64, u64))> = self
+            .clips
+            .iter()
+            .map(|c| (c.id, c.source_video_id, self.frames_seen(c)))
+            .collect();
         for old in std::mem::take(&mut self.sources) {
             let spare = (spare_s * old.fps.as_f64()).round() as u64;
-            let mut ranges: Vec<(u64, u64)> = self
-                .clips
-                .iter()
-                .filter(|c| c.source_video_id == old.id)
-                .map(ClipCut::frames_used)
-                .map(|(a, b)| {
+            let of_this = || used.iter().filter(|u| u.1 == old.id);
+            let mut ranges: Vec<(u64, u64)> = of_this()
+                .map(|&(_, _, (a, b))| {
                     let last = old.last_frame();
-                    (a.saturating_sub(spare).min(last), (b + spare).min(last))
+                    (
+                        a.saturating_sub(spare).min(last),
+                        b.saturating_add(spare).min(last),
+                    )
                 })
                 .collect();
             ranges.sort_unstable();
@@ -77,14 +82,19 @@ impl Project {
                 if several {
                     new.display_name = format!("{} (part {})", old.display_name, n + 1);
                 }
-                for c in &mut self.clips {
-                    let (from, _) = c.frames_used();
-                    if c.source_video_id == old.id && (first..=last).contains(&from) {
-                        c.source_video_id = id;
-                        c.move_back(first);
-                        c.fit(last - first);
-                    }
+                let inside: Vec<ClipId> = of_this()
+                    .filter(|(_, _, (from, _))| (first..=last).contains(from))
+                    .map(|u| u.0)
+                    .collect();
+                let move_along = |c: &mut ClipCut| {
+                    c.move_back(first);
+                    c.fit(last - first);
+                };
+                for c in self.clips.iter_mut().filter(|c| inside.contains(&c.id)) {
+                    c.source_video_id = id;
+                    move_along(c);
                 }
+                self.change_spoken(&inside, move_along);
                 self.sources.push(new);
                 parts.push(VideoPart {
                     source: id,
@@ -95,6 +105,19 @@ impl Project {
             }
         }
         parts
+    }
+
+    /// The frames of `clip` that are shown, also by voice-overs from before its
+    /// marks were moved.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    fn frames_seen(&self, clip: &ClipCut) -> (u64, u64) {
+        let spoken = self.voice_overs.iter().flat_map(|v| &v.clips);
+        spoken
+            .filter(|s| s.clip == clip.id)
+            .map(|s| s.as_clip().frames_used())
+            .fold(clip.frames_used(), |(a, b), (from, to)| {
+                (a.min(from), b.max(to))
+            })
     }
 }
 
@@ -224,6 +247,35 @@ mod tests {
         assert_eq!((parts[0].first, parts[0].last), (900, 1500));
         assert_eq!(p.clips[0].gate_frames[&8], 0);
         assert_eq!(p.sources[0].display_name, "long.mp4");
+    }
+
+    /// A run is made shorter after somebody talked about it.
+    #[test]
+    fn a_voice_over_keeps_its_pictures() {
+        let mut p = project(&[(1000, 1500), (5000, 5500)]);
+        let mut talk = crate::model::coaching::tests::empty();
+        talk.layers = p.comparison.clone();
+        talk.view.pauses = true;
+        talk.keep_marks(&p);
+        p.voice_overs = vec![talk];
+        let c = &mut p.clips[0];
+        (c.in_frame, c.out_frame, c.sync_frame) = (1200, 1300, 1250);
+        let seen = |p: &Project, first: [u64; 2]| -> Vec<[u64; 2]> {
+            let mut shown = p.clone();
+            shown.mark_as_spoken(&p.voice_overs[0]);
+            let timing = p.voice_overs[0].view.timing();
+            let frame = |i: usize, m| {
+                let sample = shown.layer_sample(&shown.comparison[i], m, timing);
+                sample.expect("shown").frame + first[i]
+            };
+            (-20..700).map(|m| [frame(0, m), frame(1, m)]).collect()
+        };
+        let before = seen(&p, [0, 0]);
+        let parts = p.cut_videos(1.0);
+        let ranges: Vec<_> = parts.iter().map(|p| (p.first, p.last)).collect();
+        assert_eq!(ranges, [(950, 1550), (4950, 5550)]);
+        assert_eq!(seen(&p, [950, 4950]), before);
+        assert_eq!(p.clips[0].in_frame + 950, 1200);
     }
 
     #[test]

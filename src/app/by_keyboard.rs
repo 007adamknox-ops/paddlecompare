@@ -38,6 +38,24 @@ slint::slint! {
     }
 }
 
+slint::slint! {
+    #[edition = "1.19"]
+    import { NameEdit } from "../../ui/editor/rows.slint";
+
+    export component Names inherits Window {
+        in property <int> opened;
+        callback renamed(string);
+        public function edit() { field.focus(); }
+        public function leave() { view.focus(); }
+        width: 300px;
+        height: 100px;
+        VerticalLayout {
+            field := NameEdit { text: "Gate 1"; owner: root.opened; renamed(t) => { root.renamed(t); } }
+            view := FocusScope { }
+        }
+    }
+}
+
 /// Presses the keys one after the other; what they did.
 fn press(ui: &Controls, did: &Rc<RefCell<Vec<String>>>, keys: &[SharedString]) -> Vec<String> {
     did.borrow_mut().clear();
@@ -104,5 +122,52 @@ fn buttons_tabs_and_dialogs_work_from_the_keyboard() {
             "{all:?}"
         );
     }
+    ui.hide().expect("hide");
+}
+
+#[test]
+fn a_new_name_is_kept_without_enter() {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Names::new().expect("window");
+    let names = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&names);
+    ui.on_renamed(move |t| log.borrow_mut().push(t.to_string()));
+    ui.show().expect("show");
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let rest = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    let type_key = |text: SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        rest();
+    };
+    // Looked at only; then changed, once by clicking elsewhere and once with
+    // Enter; then changed when another clip is opened by that click.
+    for (typed, enter, other_clip, told) in [
+        ("", false, false, 0),
+        ("a", false, false, 1),
+        ("b", true, false, 2),
+        ("c", false, true, 2),
+    ] {
+        ui.invoke_edit();
+        rest();
+        if !typed.is_empty() {
+            type_key(typed.into());
+        }
+        if enter {
+            type_key(Key::Return.into());
+        }
+        ui.set_opened(i32::from(other_clip));
+        ui.invoke_leave();
+        rest();
+        assert_eq!(names.borrow().len(), told, "{typed}: {names:?}");
+    }
+    let names = names.borrow();
+    assert!(
+        names[0].contains('a') && names[1].contains('b'),
+        "{names:?}"
+    );
     ui.hide().expect("hide");
 }

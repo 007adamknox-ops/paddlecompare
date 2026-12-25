@@ -724,6 +724,7 @@ mod tests {
             changes: Vec::new(),
             picture: Vec::new(),
             drawings: Vec::new(),
+            clips: Vec::new(),
             clip_gone: false,
         }
     }

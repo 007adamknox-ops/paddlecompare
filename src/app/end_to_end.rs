@@ -1614,7 +1614,12 @@ async fn speaking_script(dir: &Path) {
     assert!(app.c.autosave() && kept());
     wait(300).await;
     assert_eq!(sounds(), 0, "the microphone would hear the video");
+    // The line in progress is nobody's: it is in neither afterwards.
+    k.invoke_canvas_pressed(0.2, 0.7);
+    k.invoke_canvas_dragged(0.4, 0.7);
     press(&app, "Stop the recording");
+    k.invoke_canvas_dragged(0.6, 0.7);
+    k.invoke_canvas_released(0.6, 0.7);
     assert!(!v.get_recording());
     assert_eq!(a.get_error(), "");
     let p = app.project();
@@ -1672,10 +1677,12 @@ async fn speaking_script(dir: &Path) {
     k.set_layout(0);
     k.invoke_toggles_changed();
     k.invoke_remove_layer(1);
+    app.c.state.borrow_mut().project.clips[0].sync_frame = 30;
     app.c.seek_master(60);
     app.c.state.borrow_mut().dirty = false;
     let before = app.project();
     press(&app, "Play Voice-over 1");
+    assert_eq!(app.c.state.borrow().shown().clips[0].sync_frame, 10);
     assert!(v.get_playing() >= 0 && k.get_playing());
     assert_eq!(app.unnamed_controls(), [""; 0]);
     until("the layers of the recording", || {
@@ -1721,7 +1728,57 @@ async fn speaking_script(dir: &Path) {
     app.ui.global::<NotesBridge>().invoke_step(-1);
     assert!(v.get_playing() < 0 && !noted());
     assert_eq!(app.c.state.borrow().compare.master, 60);
+    // And quality numbers, which are about the comparison as it is now.
+    for vmaf in [false, true] {
+        press(&app, "Play Voice-over 1");
+        wait(50).await;
+        if vmaf {
+            k.invoke_run_vmaf();
+        } else {
+            k.invoke_compute_metrics();
+        }
+        assert!(v.get_playing() < 0);
+    }
     assert_eq!(a.get_error(), "");
+
+    // What goes on in the background does not end it: tracking, and videos
+    // being added. Nor does a new name.
+    let e = app.ui.global::<EditorBridge>();
+    let keys = || -> Vec<usize> {
+        let clips = app.project().clips;
+        clips.iter().map(|c| c.hull_keys.len()).collect()
+    };
+    for clip in 0..2 {
+        e.invoke_select_clip(clip);
+        app.c.edit_draft(|ed| {
+            let boat = HullKeyFrame::manual(10, Pt::new(0.45, 0.5), Pt::new(0.3, 0.5));
+            ed.draft.hull_keys = vec![boat];
+        });
+    }
+    e.invoke_track_all();
+    let more = vec![dir.join("c.mp4")];
+    fs::copy(dir.join("a.mp4"), &more[0]).expect("another video");
+    app.c.spawn(move |c| c.import_paths(more));
+    app.c.state.borrow_mut().dirty = false;
+    let id = v.get_recordings().row_data(0).expect("one").id;
+    let done = || app.project().sources.len() == 3 && keys().iter().all(|n| *n > 1);
+    for round in 0.. {
+        assert!(round < 10, "{:?}: {}", keys(), app.status());
+        v.invoke_play(id);
+        let began = Instant::now();
+        wait(100).await;
+        let name = ["Gate 3", "Voice-over 1"][round % 2];
+        v.invoke_rename(id, name.into());
+        until("the end", || v.get_playing() < 0).await;
+        let went = began.elapsed().as_secs_f64();
+        assert!(went > talk.seconds - 0.1, "{went} of {}", talk.seconds);
+        assert!(app.c.state.borrow().dirty);
+        assert_eq!(app.project().voice_overs[0].name, name);
+        if round % 2 == 1 && done() {
+            break;
+        }
+    }
+    until("the end of tracking", || !e.get_tracking()).await;
 
     // As a video for phones.
     answer("talk.mp4");
@@ -1757,6 +1814,24 @@ async fn speaking_script(dir: &Path) {
     assert!(!v.get_recording());
     assert_eq!(app.project().voice_overs.len(), 2);
     app.show_tab(1);
+    // The settings cover the comparison: the same, and for a replay.
+    let settings = app.ui.global::<SettingsBridge>();
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    settings.set_open(true);
+    until("the end of the recording", || !v.get_recording()).await;
+    settings.set_open(false);
+    wait(20).await;
+    assert_eq!(app.project().voice_overs.len(), 3);
+    press(&app, "Play Voice-over 3");
+    settings.set_open(true);
+    until("the end of the replay", || v.get_playing() < 0).await;
+    settings.set_open(false);
+    wait(20).await;
+    press(&app, "Remove Voice-over 3");
+    a.invoke_confirm_yes();
+    assert_eq!(app.project().voice_overs.len(), 2);
     app.c.state.borrow_mut().dirty = false;
     press(&app, "Record a voice-over");
     until("sound", || !v.get_waiting()).await;

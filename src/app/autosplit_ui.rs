@@ -103,7 +103,7 @@ impl Controller {
                                 st.project.upsert_clip(clip);
                             }
                         }
-                        self.mark_dirty();
+                        self.mark_changed();
                         self.refresh_clips();
                         self.refresh_compare_structure();
                         self.refresh_leaderboard();

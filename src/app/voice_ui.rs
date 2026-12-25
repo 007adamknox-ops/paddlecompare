@@ -131,7 +131,7 @@ mod ffmpeg {
     use crate::app::export_ui::{export_frame, export_path, file_stem};
     use crate::app::{Controller, with_controller};
     use crate::export::{ExportFrame, ExportJob, ExportKind};
-    use crate::model::{Annotation, Project, TalkView, VoiceOver};
+    use crate::model::{Annotation, FrameRate, Project, TalkView, VoiceOver};
     use crate::sound::spoken::{End, Spoken};
     use crate::voice::{Recorder, files, microphone};
     use crate::{AppWindow, SettingsBridge, VoiceBridge, VoiceItem};
@@ -221,6 +221,8 @@ mod ffmpeg {
     pub struct Moment {
         pub view: TalkView,
         pub master: i64,
+        /// The runs are over, or not on yet: the picture waits at their end.
+        pub held: bool,
     }
 
     /// Gives `project` the layers and drawings that `talk` shows `at` seconds
@@ -237,9 +239,11 @@ mod ffmpeg {
             clip: d.clip,
         });
         project.annotations = drawings.collect();
+        let there = master.clamp(lo, hi);
         Moment {
             view: *view,
-            master: master.clamp(lo, hi),
+            master: there,
+            held: there != master,
         }
     }
 
@@ -279,6 +283,7 @@ mod ffmpeg {
                 changes: Vec::new(),
                 picture: Vec::new(),
                 drawings: Vec::new(),
+                clips: Vec::new(),
                 clip_gone: false,
             };
             {
@@ -291,6 +296,7 @@ mod ffmpeg {
                 }
                 st.compare.drawings = Some(there);
             }
+            self.drop_unfinished_drawing();
             *self.voice.recording.borrow_mut() = Some(Recording {
                 recorder: Recorder::start(microphone, sound),
                 talk,
@@ -454,6 +460,8 @@ mod ffmpeg {
                 b.set_level(0.0);
             });
             self.state.borrow_mut().compare.drawings = None;
+            // Finished later it would be one of the comparison's own.
+            self.drop_unfinished_drawing();
             if ended.seconds < TOO_SHORT {
                 let _ = std::fs::remove_file(&talk.sound);
                 match ended.why {
@@ -471,6 +479,15 @@ mod ffmpeg {
             }
             self.refresh_voices();
             self.refresh_compare_frame();
+        }
+
+        fn drop_unfinished_drawing(&self) {
+            {
+                let c = &mut self.state.borrow_mut().compare;
+                c.tele_points.clear();
+                c.tele_draft = None;
+            }
+            self.update_tele_hint();
         }
 
         /// Stops whatever goes on: a recording is kept, a replay is over.
@@ -524,7 +541,7 @@ mod ffmpeg {
                 }
                 name.clone_into(&mut v.name);
             }
-            self.mark_dirty();
+            self.mark_changed();
             self.refresh_voices();
         }
 
@@ -612,6 +629,7 @@ mod ffmpeg {
             {
                 let mut st = self.state.borrow_mut();
                 let mut project = st.project.clone();
+                project.mark_as_spoken(&talk);
                 let first = moment(&mut project, &talk, 0.0);
                 let master = st.compare.master;
                 st.compare.replay = Some(Replayed {
@@ -620,8 +638,6 @@ mod ffmpeg {
                     moving: false,
                 });
                 st.compare.master = first.master;
-                st.compare.tele_points.clear();
-                st.compare.tele_draft = None;
                 *self.voice.replay.borrow_mut() = Some(Replay {
                     run,
                     talk: talk.clone(),
@@ -631,6 +647,7 @@ mod ffmpeg {
                     master,
                 });
             }
+            self.drop_unfinished_drawing();
             self.with_ui(|ui| {
                 let b = ui.global::<VoiceBridge>();
                 b.set_playing(id);
@@ -741,8 +758,13 @@ mod ffmpeg {
     ) -> ExportJob {
         let mut sources = project.source_paths();
         sources.push(talk.sound.clone());
+        project.mark_as_spoken(&talk);
         moment(&mut project, &talk, 0.0);
-        let fps = project.master_fps().standardize();
+        let mut fps = project.master_fps().standardize();
+        // More pictures than a screen shows would only make the file bigger.
+        while fps.as_f64() > 60.5 {
+            fps = FrameRate::new(fps.num, fps.den * 2).standardize();
+        }
         let rate = fps.as_f64().max(1.0);
         let views = std::iter::once(&talk.view).chain(talk.changes.iter().map(|c| &c.view));
         ExportJob {
@@ -786,7 +808,8 @@ mod ffmpeg {
             let time = video.fps.frame_to_seconds(sample.frame as i64);
             Some((video.file_path.clone(), time))
         };
-        let heard = (talk.speed_at(at) == 1.0).then(heard).flatten();
+        let runs = talk.speed_at(at) == 1.0 && !now.held;
+        let heard = runs.then(heard).flatten();
         ExportFrame {
             heard,
             ..export_frame(project, now.master, &opts)
@@ -797,6 +820,7 @@ mod ffmpeg {
     fn add(project: &mut Project, mut talk: VoiceOver) -> String {
         talk.id = project.alloc_id();
         talk.name = new_name(project);
+        talk.keep_marks(project);
         let name = talk.name.clone();
         project.voice_overs.push(talk);
         name
@@ -825,6 +849,86 @@ mod ffmpeg {
             assert_eq!(meter(1.0), 1.0);
             assert!((meter(0.1) - 0.667).abs() < 0.01);
             assert!(meter(0.003) > 0.1);
+        }
+
+        /// A run of four seconds with its sync point after one, and a
+        /// recording in which it plays from there on.
+        fn a_talk(fps: FrameRate) -> (Project, VoiceOver) {
+            let mut p = Project::new();
+            let second = fps.as_f64().round() as u64;
+            let source = p.add_source(crate::model::SourceVideo {
+                id: crate::model::SourceId(0),
+                file_path: "/v/run.mp4".into(),
+                display_name: "run.mp4".into(),
+                total_frames: 4 * second,
+                fps,
+                width: 640,
+                height: 360,
+                rotation: 0,
+                relative_path: None,
+            });
+            let mut c = crate::model::ClipCut::new(p.new_clip_id(), source);
+            (c.out_frame, c.sync_frame) = (4 * second - 1, second);
+            p.comparison
+                .push(crate::model::ComparisonLayer::new(c.id, 1.0));
+            p.upsert_clip(c);
+            let mut talk = crate::model::coaching::tests::empty();
+            talk.layers = p.comparison.clone();
+            talk.picture_is(0.0, 0.0, 1.0, 0.0);
+            talk.seconds = 10.0;
+            add(&mut p, talk);
+            let talk = p.voice_overs[0].clone();
+            (p, talk)
+        }
+
+        fn as_video(p: &Project, talk: VoiceOver) -> ExportJob {
+            let kind = ExportKind::Mp4("/v/talk.mp4".into());
+            talk_job(kind, p.clone(), talk, CompareOpts::default())
+        }
+
+        #[test]
+        fn a_video_has_no_more_pictures_than_a_screen_shows() {
+            for (from, to) in [
+                ((25, 1), (25, 1)),
+                ((60, 1), (60, 1)),
+                ((100, 1), (50, 1)),
+                ((120000, 1001), (60000, 1001)),
+                ((240, 1), (60, 1)),
+            ] {
+                let (p, talk) = a_talk(FrameRate::new(from.0, from.1));
+                let job = as_video(&p, talk);
+                assert_eq!(job.fps, FrameRate::new(to.0, to.1), "{from:?}");
+                let seconds = job.count as f64 / job.fps.as_f64();
+                assert!((10.0..10.1).contains(&seconds), "{from:?}: {seconds}");
+                // The picture still runs at its own speed.
+                let two = (2.0 * job.fps.as_f64()).round() as usize;
+                let frame = (job.frame)(two).spec.layers[0].frame as f64;
+                let time = frame / p.sources[0].fps.as_f64();
+                assert!((time - 3.0).abs() < 0.03, "{from:?}: {time}");
+            }
+        }
+
+        #[test]
+        fn the_video_is_silent_once_the_run_is_over() {
+            let (p, talk) = a_talk(FrameRate::new(25, 1));
+            let job = as_video(&p, talk);
+            let heard = |at: f64| (job.frame)((at * 25.0) as usize).heard.map(|h| h.1);
+            assert_eq!(heard(0.0), Some(1.0));
+            assert_eq!(heard(2.0), Some(3.0));
+            for at in [3.0, 5.0, 9.0] {
+                assert_eq!(heard(at), None, "{at}");
+            }
+        }
+
+        /// The clip's marks are moved after the recording was made.
+        #[test]
+        fn a_video_shows_the_pictures_that_were_spoken_about() {
+            let (mut p, talk) = a_talk(FrameRate::new(25, 1));
+            let frame = |p: &Project| (as_video(p, talk.clone()).frame)(25).spec.layers[0].frame;
+            assert_eq!(frame(&p), 50);
+            let c = &mut p.clips[0];
+            (c.in_frame, c.out_frame, c.sync_frame) = (60, 80, 70);
+            assert_eq!(frame(&p), 50);
         }
 
         #[test]

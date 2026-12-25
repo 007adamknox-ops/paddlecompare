@@ -43,7 +43,7 @@ impl Controller {
     }
 
     /// `true` if that changed the clip.
-    fn store_draft(&self) -> bool {
+    pub(in crate::app) fn store_draft(&self) -> bool {
         let mut st = self.state.borrow_mut();
         let (Some(id), Some(source)) = (st.editor.editing, st.editor.active) else {
             return false;

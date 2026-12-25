@@ -285,6 +285,10 @@ pub struct Project {
     /// Spoken comments on the comparison.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub voice_overs: Vec<VoiceOver>,
+    /// The gates gate-lock goes by, in a copy that shows a voice-over. Else
+    /// they are those of the course.
+    #[serde(skip)]
+    pub(super) locked_gates: Option<Vec<u64>>,
     next_id: u64,
     #[serde(default, skip_serializing)]
     global_trigger: Option<LegacyTrigger>,
@@ -342,8 +346,7 @@ impl Project {
                 f.min(last)
             }
         };
-        let mut retimed = Vec::new();
-        for clip in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
+        let retime = |clip: &mut ClipCut| {
             clip.in_frame = remap(clip.in_frame);
             // An out point on the old last frame meant "to the end of the video".
             let to_end = clip.out_frame >= old_last;
@@ -381,8 +384,13 @@ impl Project {
                 k.frame = remap(k.frame);
             }
             clip.hull_keys.dedup_by_key(|k| k.frame);
+        };
+        let mut retimed = Vec::new();
+        for clip in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
+            retime(clip);
             retimed.push(clip.id);
         }
+        self.change_spoken(&retimed, retime);
         let ratio = fps.as_f64() / old.as_f64();
         let spoken = self.voice_overs.iter_mut().flat_map(VoiceOver::layers_mut);
         for layer in self
@@ -401,11 +409,15 @@ impl Project {
 
     /// Keeps the clips of a video before its end. Returns how many changed.
     fn fit_clips(&mut self, id: SourceId, last: u64) -> usize {
-        self.clips
-            .iter_mut()
-            .filter(|c| c.source_video_id == id)
-            .map(|c| usize::from(c.fit(last)))
-            .sum()
+        let (mut fitted, mut changed) = (Vec::new(), 0);
+        for c in self.clips.iter_mut().filter(|c| c.source_video_id == id) {
+            changed += usize::from(c.fit(last));
+            fitted.push(c.id);
+        }
+        self.change_spoken(&fitted, |c| {
+            c.fit(last);
+        });
+        changed
     }
 
     /// Takes over how pictures are turned and sized when shown, given as
@@ -542,6 +554,11 @@ impl Project {
 
     /// Puts right clips whose marks contradict each other. Returns how many.
     pub fn repair(&mut self) -> usize {
+        for c in self.voice_overs.iter_mut().flat_map(|v| &mut v.clips) {
+            c.change(|c| {
+                c.repair();
+            });
+        }
         self.clips.iter_mut().map(|c| usize::from(c.repair())).sum()
     }
 
@@ -966,14 +983,17 @@ impl Project {
         let Some(base_clip) = self.clip(base.clip_id) else {
             return Vec::new();
         };
-        let mut pairs: Vec<(f64, f64)> = self
-            .setup_for(base_clip)
-            .gates
-            .iter()
-            .filter_map(|g| {
+        let of_course = || {
+            let gates = &self.setup_for(base_clip).gates;
+            gates.iter().map(|g| g.id).collect()
+        };
+        let gates = self.locked_gates.clone().unwrap_or_else(of_course);
+        let mut pairs: Vec<(f64, f64)> = gates
+            .into_iter()
+            .filter_map(|id| {
                 Some((
-                    self.own_crossing(base, g.id, timing)?,
-                    self.own_crossing(layer, g.id, timing)?,
+                    self.own_crossing(base, id, timing)?,
+                    self.own_crossing(layer, id, timing)?,
                 ))
             })
             .collect();
