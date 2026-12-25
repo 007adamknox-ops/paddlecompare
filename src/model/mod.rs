@@ -6,6 +6,7 @@ mod calibration;
 mod clip;
 mod geometry;
 pub mod kinematics;
+pub mod perfect;
 mod project;
 mod run;
 mod setup;

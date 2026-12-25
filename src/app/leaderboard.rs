@@ -12,7 +12,8 @@ use rfd::AsyncFileDialog;
 use super::convert::{counted, path_commands, rgb};
 use super::{Controller, row};
 use crate::model::kinematics::{SplitTime, summarize_with};
-use crate::model::{BoatClass, ClipId, Discipline, Pt};
+use crate::model::perfect::{PerfectRun, perfect_run};
+use crate::model::{BoatClass, ClipId, Discipline, GateKind, Project, Pt};
 use crate::overlay::layer_color;
 use crate::{AppWindow, GraphSeries, LeaderboardBridge};
 
@@ -241,6 +242,141 @@ pub(super) fn gate_gap_curves(rows: &[(String, Vec<SplitTime>)]) -> GateGaps {
     (curves, labels, max_gap)
 }
 
+/// The perfect run of one paddler on one course.
+struct Perfect {
+    paddler: String,
+    discipline: Discipline,
+    class: BoatClass,
+    /// The clips it is from.
+    clips: Vec<String>,
+    /// Names of the gates after the start.
+    gates: Vec<String>,
+    run: PerfectRun,
+}
+
+impl Perfect {
+    /// Where the time is to be gained, the most first.
+    fn gains(&self) -> String {
+        let mut legs: Vec<_> = self
+            .run
+            .legs
+            .iter()
+            .filter(|l| l.run != self.run.best.0)
+            .collect();
+        legs.sort_by(|a, b| b.gain.unwrap_or(0.0).total_cmp(&a.gain.unwrap_or(0.0)));
+        let text: Vec<String> = legs
+            .iter()
+            .map(|l| {
+                let from = l.from.map_or("Start", |g| self.gates[g].as_str());
+                let gain = l.gain.map_or_else(String::new, |g| format!(" {g:.2} s"));
+                format!(
+                    "{from} → {}:{gain} (as in {})",
+                    self.gates[l.to], self.clips[l.run]
+                )
+            })
+            .collect();
+        if text.is_empty() {
+            "The best run was the fastest everywhere".to_owned()
+        } else {
+            text.join(" · ")
+        }
+    }
+
+    fn cells(&self) -> [String; 8] {
+        [
+            self.paddler.clone(),
+            self.discipline.label().to_owned(),
+            self.class.label().to_owned(),
+            self.clips.len().to_string(),
+            format!("{:.2}", self.run.best.1),
+            format!("{:.2}", self.run.seconds),
+            format!("{:.2}", self.run.to_gain()),
+            self.gains(),
+        ]
+    }
+}
+
+/// The perfect run of everyone with two or more finished runs of the same
+/// discipline and class on the same course, among the clips `shown`.
+fn perfect_runs(p: &Project, shown: &[ClipId]) -> Vec<Perfect> {
+    type Same = (String, Discipline, BoatClass, Vec<String>);
+    /// The clip's name and its time at every gate.
+    type Run = (String, Vec<Option<f64>>);
+    let mut groups: Vec<(Same, Vec<Run>)> = Vec::new();
+    // In the project's order, whatever the table is sorted on.
+    for clip in p.clips.iter().filter(|c| shown.contains(&c.id)) {
+        let name = clip.run.paddler_name.trim();
+        let (Some(src), setup) = (p.clip_source(clip), p.setup_for(clip)) else {
+            continue;
+        };
+        let Some(start) = setup.start_gate().and_then(|g| clip.crossing(g.id)) else {
+            continue;
+        };
+        let gates: Vec<_> = setup
+            .gates
+            .iter()
+            .filter(|g| g.kind != GateKind::Start)
+            .collect();
+        let times: Vec<Option<f64>> = gates
+            .iter()
+            .map(|g| Some(src.fps.exact_seconds(clip.crossing(g.id)? - start)))
+            .collect();
+        let finished = gates.last().is_some_and(|g| g.kind == GateKind::Finish)
+            && times.last().is_some_and(|t| t.is_some_and(|t| t > 0.0));
+        if name.is_empty() || !finished {
+            continue;
+        }
+        let same = (
+            name.to_lowercase(),
+            clip.run.discipline,
+            clip.run.boat_class,
+            gates.iter().map(|g| g.name.clone()).collect(),
+        );
+        let run = (clip.name.clone(), times);
+        match groups.iter_mut().find(|(s, _)| *s == same) {
+            Some((_, runs)) => runs.push(run),
+            None => groups.push((same, vec![run])),
+        }
+    }
+    let mut found: Vec<Perfect> = groups
+        .into_iter()
+        .filter(|(_, runs)| runs.len() > 1)
+        .filter_map(|((name, discipline, class, gates), runs)| {
+            let (clips, times): (Vec<_>, Vec<_>) = runs.into_iter().unzip();
+            // As it was typed first.
+            let paddler = p
+                .clips
+                .iter()
+                .map(|c| c.run.paddler_name.trim())
+                .find(|n| n.to_lowercase() == name)?
+                .to_owned();
+            Some(Perfect {
+                paddler,
+                discipline,
+                class,
+                clips,
+                gates,
+                run: perfect_run(&times)?,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        let event = |p: &Perfect| (p.discipline.label(), p.class.label());
+        event(a)
+            .cmp(&event(b))
+            .then(a.run.seconds.total_cmp(&b.run.seconds))
+    });
+    found
+}
+
+fn list_row(cells: impl IntoIterator<Item = String>) -> ModelRc<StandardListViewItem> {
+    let items: Vec<StandardListViewItem> = cells
+        .into_iter()
+        .map(|c| StandardListViewItem::from(c.as_str()))
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
 impl Controller {
     async fn export_leaderboard_csv(self: Rc<Self>) {
         let rows = self.leaderboard_rows();
@@ -395,16 +531,14 @@ impl Controller {
             let gaps = gate_gap_curves(&named);
             let rows: Vec<ModelRc<StandardListViewItem>> = rows
                 .into_iter()
-                .map(|(_, cells, _)| {
-                    let items: Vec<StandardListViewItem> = cells
-                        .iter()
-                        .map(|c| StandardListViewItem::from(c.display()))
-                        .collect();
-                    ModelRc::new(VecModel::from(items))
-                })
+                .map(|(_, cells, _)| list_row(cells.iter().map(|c| c.display().to_owned())))
                 .collect();
             (rows, order, summary, gaps)
         };
+        let perfect: Vec<_> = perfect_runs(&self.state.borrow().project, &order)
+            .iter()
+            .map(|p| list_row(p.cells()))
+            .collect();
         self.state.borrow_mut().leaderboard_order = order;
         let (curves, gates, max_gap) = gaps;
         let top = if max_gap > 0.0 { max_gap * 1.1 } else { 1.0 };
@@ -440,6 +574,7 @@ impl Controller {
             )));
             b.set_gap_max_label(format!("+{top:.2} s").into());
             b.set_gap_note(note.into());
+            b.set_perfect_rows(ModelRc::new(VecModel::from(perfect)));
         });
     }
 }
@@ -551,6 +686,73 @@ mod tests {
         );
         assert!(lines[1].contains(",-0.500,"), "numbers stay numbers");
         assert!(lines[2].starts_with("Jo = 1,Jo = 1,"));
+    }
+
+    #[test]
+    fn a_perfect_run_is_for_one_paddler_on_one_course() {
+        use crate::model::{ClipCut, FrameRate, LineSeg, SourceId, SourceVideo, TriggerGate};
+        let mut p = Project::new();
+        let source = p.add_source(SourceVideo {
+            id: SourceId(0),
+            file_path: "/nowhere/a.mp4".into(),
+            display_name: "a.mp4".into(),
+            total_frames: 5000,
+            fps: FrameRate::new(100, 1),
+            width: 320,
+            height: 180,
+            rotation: 0,
+            relative_path: None,
+        });
+        let kinds = [GateKind::Start, GateKind::Split, GateKind::Finish];
+        for (i, (name, kind)) in ["Start", "Bridge", "Finish"]
+            .into_iter()
+            .zip(kinds)
+            .enumerate()
+        {
+            p.setup.gates.push(TriggerGate {
+                id: i as u64 + 1,
+                name: name.into(),
+                kind,
+                line: LineSeg::default(),
+                distance_m: None,
+            });
+        }
+        let mut add = |name: &str, clip: &str, class, marks: [u64; 3]| {
+            let mut c = ClipCut::new(p.new_clip_id(), source);
+            (c.name, c.out_frame) = (clip.into(), 4999);
+            (c.run.paddler_name, c.run.boat_class) = (name.into(), class);
+            for (gate, frame) in marks.into_iter().enumerate().filter(|(_, f)| *f > 0) {
+                c.gate_frames.insert(gate as u64 + 1, frame);
+            }
+            p.clips.push(c);
+        };
+        let (k1, c1) = (BoatClass::K1, BoatClass::C1);
+        add("Ann", "Run 1", k1, [100, 1100, 3100]);
+        add(" ann ", "Run 2", k1, [200, 1300, 3150]);
+        add("Ann", "In the C1", c1, [100, 900, 2000]);
+        add("Ann", "No finish", k1, [100, 200, 0]);
+        add("Bea", "Only one", k1, [100, 1000, 2900]);
+        add("", "Nobody 1", k1, [100, 1000, 2900]);
+        add("", "Nobody 2", k1, [100, 1000, 2900]);
+        let all: Vec<ClipId> = p.clips.iter().map(|c| c.id).collect();
+        let found = perfect_runs(&p, &all);
+        assert_eq!(found.len(), 1);
+        // 10.00 + 18.50 against 30.00 and 29.50.
+        assert_eq!(
+            found[0].cells(),
+            [
+                "Ann",
+                "Slalom",
+                "K1",
+                "2",
+                "29.50",
+                "28.50",
+                "1.00",
+                "Start → Bridge: 1.00 s (as in Run 1)"
+            ]
+        );
+        // The filters count.
+        assert!(perfect_runs(&p, &all[1..]).is_empty());
     }
 
     #[test]

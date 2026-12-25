@@ -659,4 +659,8 @@ export global LeaderboardBridge {
     in property <[string]> gap-gates;
     in property <string> gap-max-label;
     in property <string> gap-note;
+    // What is under the table: the chart (0) or the perfect runs (1).
+    in-out property <int> page;
+    // One row per paddler with two or more timed runs on a course.
+    in property <[[StandardListViewItem]]> perfect-rows;
 }

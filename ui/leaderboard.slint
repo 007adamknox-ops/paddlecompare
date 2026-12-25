@@ -4,6 +4,7 @@ import { Button, ComboBox, LineEdit, StandardTableView } from "std-widgets.slint
 import { LeaderboardBridge } from "bridge.slint";
 import { Shortcut, ViewKeys } from "widgets/keys.slint";
 import { SpeedGraph } from "widgets/speed_graph.slint";
+import { TabStrip } from "widgets/tab_strip.slint";
 import { Theme } from "theme.slint";
 
 export component Leaderboard inherits ViewKeys {
@@ -82,8 +83,52 @@ export component Leaderboard inherits ViewKeys {
             }
         }
         Text { text: "Click a column header to sort · " + Shortcut.ctrl("click") + " a row to open the clip in the editor"; color: Theme.faint; font-size: 11px; }
-        Text { text: "Time lost at each gate: seconds behind the best split at that gate (lower is better; 0 = fastest there)"; color: Theme.subtle; font-size: 12px; }
-        SpeedGraph {
+        HorizontalLayout {
+            spacing: 10px;
+            TabStrip {
+                horizontal-stretch: 0;
+                tabs: ["Time lost at each gate", "Perfect run"];
+                current: LeaderboardBridge.page;
+                selected(i) => { LeaderboardBridge.page = i; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: LeaderboardBridge.page == 0
+                    ? "Seconds behind the best split at that gate (lower is better; 0 = fastest there)"
+                    : "Every paddler's best time on each part of the course, added up. Penalties are not counted";
+                color: Theme.subtle;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if LeaderboardBridge.page == 1: Rectangle {
+            height: 200px;
+            StandardTableView {
+                width: 100%;
+                height: 100%;
+                columns: [
+                    { title: "Paddler", min-width: 92px, horizontal-stretch: 1 },
+                    { title: "Discipline", min-width: 105px, horizontal-stretch: 1 },
+                    { title: "Class", min-width: 75px, horizontal-stretch: 1 },
+                    { title: "Runs", min-width: 70px, horizontal-stretch: 0 },
+                    { title: "Best run (s)", min-width: 118px, horizontal-stretch: 1 },
+                    { title: "Perfect run (s)", min-width: 138px, horizontal-stretch: 1 },
+                    { title: "To gain (s)", min-width: 112px, horizontal-stretch: 1 },
+                    { title: "Where", min-width: 200px, horizontal-stretch: 12 },
+                ];
+                rows: LeaderboardBridge.perfect-rows;
+            }
+            if LeaderboardBridge.perfect-rows.length == 0: Text {
+                width: parent.width - 40px;
+                text: "Needs two or more timed runs of the same paddler on the same course: give their clips the same paddler name, discipline and class";
+                color: Theme.muted;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if LeaderboardBridge.page == 0: SpeedGraph {
             height: 200px;
             series: LeaderboardBridge.gap-series;
             x-labels: LeaderboardBridge.gap-gates;
