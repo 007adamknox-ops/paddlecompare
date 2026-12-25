@@ -1,6 +1,7 @@
 //! Official times: reading a results list and pairing it with the runs. The
 //! list is let go of when its window closes.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
@@ -11,8 +12,10 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::convert::{counted, model, strings, sync_model};
 use super::{Controller, row, to_i32};
 use crate::model::kinematics::summarize_with;
-use crate::model::{BoatClass, ClipCut, ClipId, OfficialResult, OfficialStatus, Project};
-use crate::results::{self, Entry, List, Mine, Run, words};
+use crate::model::{
+    BoatClass, ClipCut, ClipId, Discipline, OfficialResult, OfficialStatus, Project,
+};
+use crate::results::{self, Doubt, Entry, Kept, List, Mine, Run, words};
 use crate::{AppWindow, ResultClip, ResultRow, ResultRun, ResultsBridge};
 
 /// What is in the open window.
@@ -35,6 +38,7 @@ struct Clip {
     name: String,
     paddler: String,
     class: BoatClass,
+    slalom: bool,
     /// Start to finish in the video.
     measured: Option<f64>,
     had: Option<OfficialResult>,
@@ -43,6 +47,10 @@ struct Clip {
     whose: String,
     /// The run in the list.
     from: Option<(usize, usize)>,
+    /// Why the app was not sure of it, until the user chooses.
+    doubt: Option<Doubt>,
+    /// The list has this time for somebody else.
+    not_theirs: bool,
 }
 
 pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
@@ -98,6 +106,16 @@ pub(super) fn official_text(r: &OfficialResult, measured: Option<f64>) -> String
     }
 }
 
+/// What to look at in a time that was only proposed.
+fn check_text(doubt: Doubt) -> &'static str {
+    match doubt {
+        Doubt::Name => "Check the name: in the list it is not quite the same",
+        Doubt::Class => "Check the class: the list does not make it clear",
+        Doubt::Run => "Check which run this is",
+        Doubt::Penalties => "Check the penalties: the list has none for this run",
+    }
+}
+
 /// What a result is from: "MK1, run 2, place 3 of 14".
 fn origin(r: &OfficialResult) -> String {
     let mut parts = Vec::new();
@@ -124,11 +142,14 @@ impl Clip {
             name: c.name.clone(),
             paddler: c.run.paddler_name.trim().to_owned(),
             class: c.run.boat_class,
+            slalom: c.run.discipline == Discipline::Slalom,
             measured: measured(p, c),
             had: c.run.official.clone(),
             now: c.run.official.clone(),
             whose: String::new(),
             from: None,
+            doubt: None,
+            not_theirs: false,
         }
     }
 
@@ -162,6 +183,11 @@ impl Clip {
                 None => SharedString::default(),
             },
             source: source.into(),
+            check: if self.not_theirs {
+                format!("Check: this list has no such time for {}", self.paddler).into()
+            } else {
+                self.doubt.map_or("", check_text).into()
+            },
         }
     }
 }
@@ -171,7 +197,12 @@ impl Session {
     /// an official time already keep it.
     fn propose(&mut self, list: List) {
         for clip in &mut self.clips {
-            clip.from = clip.now.as_ref().and_then(|r| list.find(r));
+            let kept = clip.now.as_ref().map(|r| list.find(r, &clip.paddler));
+            clip.from = match kept {
+                Some(Kept::Here(run)) => Some(run),
+                _ => None,
+            };
+            clip.not_theirs = kept == Some(Kept::NotTheirs);
         }
         let mine: Vec<Mine> = self
             .clips
@@ -185,6 +216,7 @@ impl Session {
                 },
                 class: c.class,
                 seconds: c.measured,
+                slalom: c.slalom,
                 has: c.from,
             })
             .collect();
@@ -196,8 +228,9 @@ impl Session {
             .collect();
         self.list = list;
         for (i, found) in found.into_iter().enumerate() {
-            if let Some(run) = found.filter(|_| self.clips[i].now.is_none()) {
-                self.give(i, run);
+            if let Some(offer) = found.filter(|_| self.clips[i].now.is_none()) {
+                self.give(i, offer.run);
+                self.clips[i].doubt = offer.doubt;
             }
         }
     }
@@ -209,6 +242,7 @@ impl Session {
             clip.now = Some(result);
             clip.whose = self.list.entries[boat].crew();
             clip.from = Some((boat, run));
+            (clip.doubt, clip.not_theirs) = (None, false);
         }
     }
 
@@ -230,16 +264,12 @@ impl Session {
 
     /// The classes in the order of the list.
     fn classes(&self) -> Vec<String> {
-        let mut classes: Vec<String> = Vec::new();
-        for e in &self.list.entries {
-            if classes.last() != Some(&e.class)
-                && !e.class.is_empty()
-                && !classes.contains(&e.class)
-            {
-                classes.push(e.class.clone());
-            }
-        }
+        let mut seen = HashSet::new();
+        let classes = self.list.entries.iter().map(|e| &e.class);
         classes
+            .filter(|c| !c.is_empty() && seen.insert(*c))
+            .cloned()
+            .collect()
     }
 }
 
@@ -463,6 +493,7 @@ impl Controller {
             && let Some(clip) = row(clip).and_then(|i| s.clips.get_mut(i))
         {
             (clip.now, clip.from) = (None, None);
+            (clip.doubt, clip.not_theirs) = (None, false);
         }
         self.show_choices();
     }

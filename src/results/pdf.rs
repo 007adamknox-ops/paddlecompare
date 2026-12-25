@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 use anyhow::{Result, bail, ensure};
 
+use super::font::{Encoding, Font, UNKNOWN};
+
 /// Far more than a results list needs of everything.
 const MAX_VALUES: usize = 1_000_000;
 const MAX_UNPACKED: usize = 16 << 20;
@@ -16,6 +18,8 @@ const MAX_PAGES: usize = 300;
 const MAX_PIECES: usize = 200_000;
 const MAX_DEPTH: usize = 32;
 const MAX_FONTS: usize = 1000;
+/// Widths and signs of all fonts together.
+const MAX_FONT_PARTS: usize = 300_000;
 const MAX_SAVED: usize = 1000;
 
 const DAMAGED: &str = "The PDF is damaged or not complete. Download it again.";
@@ -29,17 +33,20 @@ pub struct Piece {
     pub y: f64,
     pub size: f64,
     pub text: String,
+    /// It goes on with the one before: "9" and "8.45", put a little nearer.
+    pub follows: bool,
 }
 
 /// The text of every page.
 pub fn pages(data: &[u8]) -> Result<Vec<Vec<Piece>>> {
     let file = File::read(data)?;
     let mut room = MAX_UNPACKED;
+    let mut fonts = Fonts::default();
     let mut pages = Vec::new();
     let (mut count, mut hidden) = (0, false);
     for page in file.pages()? {
         let content = file.content(page.dict, &mut room)?;
-        let mut text = Text::new(file.fonts(page.resources));
+        let mut text = Text::new(file.fonts(page.resources, &mut fonts, &mut room)?);
         text.read(&content, MAX_PIECES - count)?;
         count += text.pieces.len();
         hidden |= text.hidden;
@@ -58,22 +65,8 @@ pub fn pages(data: &[u8]) -> Result<Vec<Vec<Piece>>> {
     Ok(pages)
 }
 
-/// Windows-1252, the "WinAnsi" of PDFs. Signs that the app never shows itself
-/// stand here by number: its symbol font need not have them.
-pub fn win_ansi(byte: u8) -> char {
-    const FROM_80: [char; 32] = [
-        '€', '\u{81}', '\u{201a}', 'ƒ', '\u{201e}', '…', '\u{2020}', '\u{2021}', 'ˆ', '\u{2030}',
-        'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜',
-        '\u{2122}', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
-    ];
-    match byte {
-        0x80..=0x9f => FROM_80[usize::from(byte - 0x80)],
-        _ => char::from(byte),
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
-enum Value<'a> {
+pub(super) enum Value<'a> {
     Number(f64),
     Name(&'a [u8]),
     Text(Vec<u8>),
@@ -85,7 +78,7 @@ enum Value<'a> {
     Word(&'a [u8]),
 }
 
-type Dict<'a> = Vec<(&'a [u8], Value<'a>)>;
+pub(super) type Dict<'a> = Vec<(&'a [u8], Value<'a>)>;
 
 fn get<'v, 'a>(dict: &'v Dict<'a>, name: &str) -> Option<&'v Value<'a>> {
     dict.iter()
@@ -95,7 +88,7 @@ fn get<'v, 'a>(dict: &'v Dict<'a>, name: &str) -> Option<&'v Value<'a>> {
 
 /// Takes a file or a page's content apart. It only ever goes forwards, so it
 /// always comes to an end.
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
     data: &'a [u8],
     at: usize,
     /// How many more values it may keep.
@@ -111,7 +104,7 @@ fn is_sign(b: u8) -> bool {
 }
 
 impl<'a> Reader<'a> {
-    fn new(data: &'a [u8]) -> Self {
+    pub(super) fn new(data: &'a [u8]) -> Self {
         Self {
             data,
             at: 0,
@@ -147,7 +140,7 @@ impl<'a> Reader<'a> {
 
     /// The next value; `None` at the end, or where something is not finished
     /// or too much.
-    fn next(&mut self, depth: usize) -> Option<Value<'a>> {
+    pub(super) fn next(&mut self, depth: usize) -> Option<Value<'a>> {
         self.skip_space();
         let first = self.peek()?;
         self.left = self.left.checked_sub(1)?;
@@ -417,108 +410,180 @@ impl<'a> File<'a> {
             _ => std::slice::from_ref(contents),
         };
         for part in parts {
-            let Value::Object(id) = part else {
-                bail!(DAMAGED);
-            };
-            let Some((Value::Dict(dict), Some(packed))) = self.objects.get(id) else {
-                bail!(DAMAGED);
-            };
-            let filter = match get(dict, "Filter").and_then(|f| self.at(f)) {
-                Some(Value::List(all)) if all.len() < 2 => all.first(),
-                other => other,
-            };
-            let from = content.len();
-            // One more than there is room for, to notice it.
-            let limit = *room as u64 + 1;
-            let read = match filter {
-                None => packed.take(limit).read_to_end(&mut content),
-                Some(Value::Name(b"FlateDecode")) => flate2::read::ZlibDecoder::new(*packed)
-                    .take(limit)
-                    .read_to_end(&mut content),
-                Some(_) => bail!(
-                    "The text of this PDF is packed in a way the app doesn't know. If the results are also there as a spreadsheet or CSV file, use that."
-                ),
-            };
-            ensure!(read.is_ok(), DAMAGED);
-            match room.checked_sub(content.len() - from) {
-                Some(left) => *room = left,
-                None => bail!("This PDF is too big to be a results list."),
-            }
+            self.unpack(part, &mut content, room)?;
             content.push(b'\n');
         }
         Ok(content)
     }
 
-    fn fonts(&self, resources: Option<&Value<'a>>) -> HashMap<&'a [u8], Rc<Font>> {
+    /// Adds what belongs to the object `part` to `content`.
+    fn unpack(&self, part: &Value<'a>, content: &mut Vec<u8>, room: &mut usize) -> Result<()> {
+        let Value::Object(id) = part else {
+            bail!(DAMAGED);
+        };
+        let Some((Value::Dict(dict), Some(packed))) = self.objects.get(id) else {
+            bail!(DAMAGED);
+        };
+        let filter = match get(dict, "Filter").and_then(|f| self.at(f)) {
+            Some(Value::List(all)) if all.len() < 2 => all.first(),
+            other => other,
+        };
+        let from = content.len();
+        // One more than there is room for, to notice it.
+        let limit = *room as u64 + 1;
+        let read = match filter {
+            None => packed.take(limit).read_to_end(content),
+            Some(Value::Name(b"FlateDecode")) => flate2::read::ZlibDecoder::new(*packed)
+                .take(limit)
+                .read_to_end(content),
+            Some(_) => bail!(
+                "The text of this PDF is packed in a way the app doesn't know. If the results are also there as a spreadsheet or CSV file, use that."
+            ),
+        };
+        let left = room.checked_sub(content.len() - from);
+        *room = left.unwrap_or(0);
+        ensure!(left.is_some(), "This PDF is too big to be a results list.");
+        ensure!(read.is_ok(), DAMAGED);
+        Ok(())
+    }
+
+    /// The fonts of a page by their names there.
+    fn fonts(
+        &self,
+        resources: Option<&Value<'a>>,
+        known: &mut Fonts,
+        room: &mut usize,
+    ) -> Result<HashMap<&'a [u8], Rc<Font>>> {
         let fonts = resources
             .and_then(|r| self.dict(r))
             .and_then(|r| get(r, "Font"))
             .and_then(|f| self.dict(f));
-        fonts
-            .into_iter()
-            .flatten()
-            .take(MAX_FONTS)
-            .map(|(name, font)| (*name, Rc::new(self.font(font))))
-            .collect()
+        let mut all = HashMap::new();
+        for (name, font) in fonts.into_iter().flatten().take(MAX_FONTS) {
+            let Some(dict) = self.dict(font) else {
+                continue;
+            };
+            // Most pages have the same ones.
+            let at = std::ptr::from_ref(dict) as usize;
+            let font = match known.fonts.get(&at) {
+                Some(font) => Rc::clone(font),
+                None => {
+                    ensure!(
+                        known.fonts.len() < MAX_FONTS,
+                        "This PDF is too big to be a results list."
+                    );
+                    let font = Rc::new(self.font(dict, &mut known.parts, room));
+                    known.fonts.insert(at, Rc::clone(&font));
+                    font
+                }
+            };
+            all.insert(*name, font);
+        }
+        Ok(all)
     }
 
-    fn font(&self, font: &Value<'a>) -> Font {
-        let Some(dict) = self.dict(font) else {
-            return Font::default();
-        };
-        let value = |name| get(dict, name).and_then(|v| self.at(v));
-        let first = match value("FirstChar") {
-            Some(Value::Number(n)) => *n as usize,
-            _ => 0,
-        };
-        let widths = match value("Widths") {
-            Some(Value::List(all)) => all
-                .iter()
-                .take(256)
-                .map(|w| match self.at(w) {
-                    Some(Value::Number(w)) => *w,
-                    _ => 0.0,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        Font {
-            // Its codes are numbers of glyphs, not letters.
-            hidden: value("Subtype") == Some(&Value::Name(b"Type0")),
-            first,
-            widths,
+    fn font(&self, dict: &Dict<'a>, parts: &mut usize, room: &mut usize) -> Font {
+        fn value<'f, 'a>(
+            file: &'f File<'a>,
+            dict: &'f Dict<'a>,
+            name: &str,
+        ) -> Option<&'f Value<'a>> {
+            get(dict, name).and_then(|v| file.at(v))
         }
+        let number = |v: Option<&Value<'a>>| match v.and_then(|v| self.at(v)) {
+            Some(Value::Number(n)) => Some(*n),
+            _ => None,
+        };
+        let wide = value(self, dict, "Subtype") == Some(&Value::Name(b"Type0"));
+        let mut font = Font::new(wide);
+        if let Some(map @ Value::Object(_)) = get(dict, "ToUnicode") {
+            let mut text = Vec::new();
+            // Without it the font is just less known. What is too big is seen
+            // again at the next page.
+            if self.unpack(map, &mut text, room).is_ok() {
+                font.read_signs(&text, parts);
+            }
+        }
+        let named = |v| match v {
+            Some(&Value::Name(b"WinAnsiEncoding")) => Some(Encoding::Windows),
+            Some(&Value::Name(b"MacRomanEncoding")) => Some(Encoding::Mac),
+            _ => None,
+        };
+        let encoding = value(self, dict, "Encoding");
+        if font.wide {
+            // Every two bytes are a glyph, or else it is not known what they are.
+            if encoding != Some(&Value::Name(b"Identity-H")) {
+                font = Font::new(true);
+            }
+            let below = match value(self, dict, "DescendantFonts") {
+                Some(Value::List(all)) => all.first().and_then(|f| self.dict(f)),
+                _ => None,
+            };
+            if let Some(below) = below {
+                let mut widths = Vec::new();
+                let mut all = match value(self, below, "W") {
+                    Some(Value::List(all)) => all.iter(),
+                    _ => [].iter(),
+                };
+                while let (Some(first), Some(next)) = (number(all.next()), all.next()) {
+                    let first = first as u32;
+                    if let Some(Value::List(each)) = self.at(next) {
+                        for (width, code) in each.iter().take(*parts).zip(first..) {
+                            widths.push((code, code, number(Some(width)).unwrap_or(0.0)));
+                        }
+                    } else if let (Some(last), Some(width)) =
+                        (number(Some(next)), number(all.next()))
+                    {
+                        widths.push((first, last as u32, width));
+                    }
+                    *parts = parts.saturating_sub(widths.len().max(1));
+                    if *parts == 0 {
+                        break;
+                    }
+                }
+                font.set_widths(widths, number(get(below, "DW")).unwrap_or(1000.0));
+            }
+            return font;
+        }
+        let first = number(get(dict, "FirstChar")).unwrap_or(0.0) as u32;
+        if let Some(Value::List(all)) = value(self, dict, "Widths") {
+            let widths = (first..).zip(all.iter().take(256));
+            let widths = widths.map(|(code, w)| (code, code, number(Some(w)).unwrap_or(0.0)));
+            font.set_widths(widths.collect(), 0.0);
+        }
+        let own = match encoding {
+            Some(Value::Dict(own)) => {
+                if let Some(Value::List(names)) = value(self, own, "Differences")
+                    && !font.has_signs()
+                {
+                    font.read_names(names);
+                }
+                value(self, own, "BaseEncoding")
+            }
+            other => other,
+        };
+        font.encoding = named(own).unwrap_or(if font.has_signs() && encoding.is_none() {
+            Encoding::Own
+        } else {
+            Encoding::Windows
+        });
+        font
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Font {
-    hidden: bool,
-    first: usize,
-    /// In thousandths of the text size, from the character `first` on. Empty
-    /// for the fonts every PDF program has.
-    widths: Vec<f64>,
+/// The fonts of the pages so far, by where they are in the memory.
+struct Fonts {
+    fonts: HashMap<usize, Rc<Font>>,
+    /// How many widths and signs there is still room for.
+    parts: usize,
 }
 
-impl Font {
-    pub fn width(&self, byte: u8) -> f64 {
-        /// Times, from the space to the tilde. Helvetica is a little wider,
-        /// which does not matter for finding the column.
-        const TIMES: [u16; 95] = [
-            250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250, 278, 500,
-            500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564, 564, 444, 921, 722,
-            667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611, 889, 722, 722, 556, 722, 667,
-            556, 611, 722, 722, 944, 722, 722, 611, 333, 278, 333, 469, 500, 333, 444, 500, 444,
-            500, 444, 333, 500, 500, 278, 278, 500, 278, 778, 500, 500, 500, 500, 333, 389, 278,
-            500, 500, 722, 500, 500, 444, 480, 200, 480, 541,
-        ];
-        let byte = usize::from(byte);
-        if self.widths.is_empty() {
-            let width = byte.checked_sub(32).and_then(|i| TIMES.get(i));
-            return f64::from(width.copied().unwrap_or(500));
+impl Default for Fonts {
+    fn default() -> Self {
+        Self {
+            fonts: HashMap::new(),
+            parts: MAX_FONT_PARTS,
         }
-        let at = byte.checked_sub(self.first);
-        at.and_then(|i| self.widths.get(i)).copied().unwrap_or(0.0)
     }
 }
 
@@ -683,23 +748,29 @@ impl<'a> Text<'a> {
     /// Texts, with numbers between them that move the pen back.
     fn write(&mut self, parts: &[Value]) {
         let font = Rc::clone(&self.state.font);
+        let mut follows = false;
         for part in parts {
             let mut forward = 0.0;
             match part {
                 Value::Number(back) => forward = -back / 1000.0 * self.state.size,
-                Value::Text(bytes) if font.hidden => self.hidden |= !bytes.is_empty(),
                 Value::Text(bytes) => {
-                    for &b in bytes {
-                        forward += font.width(b) / 1000.0 * self.state.size
+                    let mut text = String::new();
+                    for code in font.codes(bytes) {
+                        // Longer than any cell.
+                        if text.len() < 1000 {
+                            font.write(code, &mut text);
+                        }
+                        forward += font.width(code) / 1000.0 * self.state.size
                             + self.state.letter_space
-                            + if b == b' ' {
+                            + if code == u32::from(b' ') && !font.wide {
                                 self.state.word_space
                             } else {
                                 0.0
                             };
                     }
                     let end = Matrix::moved(forward * self.state.stretch, 0.0);
-                    self.keep(bytes, end.then(self.pen));
+                    self.keep(text, end.then(self.pen), follows);
+                    follows = true;
                 }
                 _ => {}
             }
@@ -708,12 +779,16 @@ impl<'a> Text<'a> {
     }
 
     /// Text from the pen to `end`.
-    fn keep(&mut self, bytes: &[u8], end: Matrix) {
+    fn keep(&mut self, text: String, end: Matrix, follows: bool) {
         let (start, end) = (
             self.pen.then(self.state.page).0,
             end.then(self.state.page).0,
         );
-        let text: String = bytes.iter().map(|&b| win_ansi(b)).collect();
+        // Nothing of it can be read.
+        if !text.is_empty() && text.chars().all(|c| c == UNKNOWN) {
+            self.hidden = true;
+            return;
+        }
         let size = (self.state.size * start[3]).abs();
         let level = start[1].abs() < 1e-3 * start[0].abs();
         let known = [start[4], end[4], start[5], size]
@@ -726,6 +801,7 @@ impl<'a> Text<'a> {
                 y: start[5],
                 size,
                 text,
+                follows,
             });
         }
     }

@@ -1,8 +1,8 @@
 //! Which line of a results list belongs to which clip, as far as names,
 //! classes and times tell.
 
-use super::{Entry, List};
-use crate::model::{BoatClass, OfficialStatus};
+use super::{Entry, List, Run};
+use crate::model::{BoatClass, OfficialResult, OfficialStatus};
 
 /// What is known about a clip.
 pub struct Mine<'a> {
@@ -11,8 +11,42 @@ pub struct Mine<'a> {
     pub class: BoatClass,
     /// Start to finish, measured in the video.
     pub seconds: Option<f64>,
+    /// The race gives penalties.
+    pub slalom: bool,
     /// The run of the list it has already, which stays.
     pub has: Option<(usize, usize)>,
+}
+
+/// A run of the list for a clip: the place of the boat among the entries, and
+/// of the run there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Offer {
+    pub run: (usize, usize),
+    /// What the user should look at before keeping it.
+    pub doubt: Option<Doubt>,
+}
+
+/// Why an offer may be wrong, the most important first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Doubt {
+    /// The name in the list is not quite the same.
+    Name,
+    /// The list does not say what class this is.
+    Class,
+    /// It can be another run of the same boat.
+    Run,
+    /// A slalom run without a word about penalties.
+    Penalties,
+}
+
+/// Where a result that a clip has already is in a list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kept {
+    Here((usize, usize)),
+    /// It is from this race, but not one of this paddler.
+    NotTheirs,
+    /// It is from another race.
+    Elsewhere,
 }
 
 /// The words of `text` in lower case and without accents, so that "EXAMPLE,
@@ -64,72 +98,88 @@ pub fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// The kind of boat of a class such as "MK1", "K1 Women U18" or "WC2". `None`
-/// if its name does not tell.
-fn boat(class: &str) -> Option<BoatClass> {
-    let words = words(class);
-    if words
-        .iter()
-        .any(|w| w == "cross" || w.ends_with("x1") || w.ends_with("kx"))
-    {
-        return Some(BoatClass::KayakCross);
-    }
-    let letters: Vec<char> = words.concat().chars().collect();
-    letters.windows(2).find_map(|w| match w {
-        ['k', '1'] => Some(BoatClass::K1),
-        ['c', '1'] => Some(BoatClass::C1),
-        ['k' | 'c', '2' | '4'] => Some(BoatClass::Other),
-        _ => None,
-    })
+/// A boat with this many lines in the list is not one boat.
+const MAX_LINES: usize = 20;
+
+/// The words of everyone's name in a boat, without what is in brackets.
+fn crew(entry: &Entry) -> Vec<Vec<String>> {
+    let names = entry.names.iter().map(|name| {
+        let mut inside = 0;
+        let outside = |c: &char| {
+            match c {
+                '(' => inside += 1,
+                ')' => inside -= 1,
+                _ => return inside <= 0,
+            }
+            false
+        };
+        words(&name.chars().filter(outside).collect::<String>())
+    });
+    names.filter(|n| !n.is_empty()).collect()
 }
 
-/// A short text with the name of a class in it, and not a race or a date.
-pub(super) fn is_class(text: &str) -> bool {
-    boat(text).is_some() && words(text).len() <= 3
+/// The names in what a clip is called, "Ann / Bea" or "Ann and Bea".
+fn people(name: &str) -> Vec<Vec<String>> {
+    let parts = name.split(['/', '&', '+']);
+    let parts = parts.flat_map(|p| p.split(" and "));
+    parts.map(words).filter(|p| !p.is_empty()).collect()
 }
 
-/// One person a boat, and not three of them in a team.
-pub(super) fn is_single(class: &str) -> bool {
-    boat(class).is_some_and(|b| b != BoatClass::Other)
-        && !words(class)
-            .iter()
-            .any(|w| w.starts_with('3') || w.starts_with("team"))
-}
-
-/// How well a boat's crew fits a name: 2 = the same names, 1 = one has more
-/// names than the other, 0 = not at all.
-fn fit(entry: &Entry, name: &[String]) -> u8 {
+/// How well a boat's crew fits a name: 3 = it is the whole crew, 2 = one or
+/// some of them, 1 = only a part of a name, 0 = not at all. Names of two people
+/// are never mixed.
+fn fit(crew: &[Vec<String>], name: &[Vec<String>]) -> u8 {
     let has = |all: &[String], some: &[String]| some.iter().all(|w| all.contains(w));
     let same = |a: &[String], b: &[String]| has(a, b) && has(b, a);
-    let each: Vec<Vec<String>> = entry.names.iter().map(|n| words(n)).collect();
-    let crew = each.concat();
-    if name.is_empty() || crew.is_empty() {
+    let in_one = |by: &dyn Fn(&[String], &[String]) -> bool| {
+        !name.is_empty() && name.iter().all(|n| crew.iter().any(|m| by(m, n)))
+    };
+    if crew.is_empty() || name.is_empty() {
         0
-    } else if same(&crew, name) || each.iter().any(|n| same(n, name)) {
+    } else if in_one(&same) && crew.iter().all(|m| name.iter().any(|n| same(m, n)))
+        || name.len() == 1 && same(&crew.concat(), &name[0])
+    {
+        3
+    } else if in_one(&same) {
         2
-    } else if has(&crew, name) || each.iter().any(|n| n.len() > 1 && has(name, n)) {
+    } else if in_one(&has)
+        || crew
+            .iter()
+            .any(|m| m.len() > 1 && name.iter().any(|n| has(n, m)))
+    {
         1
     } else {
         0
     }
 }
 
-/// The boat with this clip's paddler, if there is no doubt who is meant.
-fn find(list: &List, clip: &Mine) -> Option<usize> {
-    let name = words(clip.name);
-    let fits: Vec<(usize, u8)> = list
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| boat(&e.class).is_none_or(|b| b == clip.class))
-        .map(|(i, e)| (i, fit(e, &name)))
-        .filter(|(_, fit)| *fit > 0)
-        .collect();
-    let best = fits.iter().map(|(_, fit)| *fit).max()?;
-    let mut found = fits.iter().filter(|(_, fit)| *fit == best).map(|(i, _)| *i);
-    let first = found.next()?;
-    let crew = |i: usize| words(&list.entries[i].crew());
-    found.all(|i| crew(i) == crew(first)).then_some(first)
+/// The lines of the list with this clip's paddler, and how well they fit. None
+/// if there is a doubt who is meant.
+fn find(list: &List, crews: &[Vec<Vec<String>>], clip: &Mine) -> (Vec<usize>, u8) {
+    let name = people(clip.name);
+    let mut best = 0;
+    let mut found: Vec<usize> = Vec::new();
+    for (i, (entry, crew)) in list.entries.iter().zip(crews).enumerate() {
+        if entry.boat.is_some_and(|b| b != clip.class) {
+            continue;
+        }
+        let fit = fit(crew, &name);
+        if fit > best {
+            best = fit;
+            found.clear();
+        }
+        if fit > 0 && fit == best {
+            found.push(i);
+        }
+    }
+    let one = |i: &usize| {
+        let (a, b) = (&crews[*i], &crews[found[0]]);
+        fit(a, b) == 3
+    };
+    if best < 3 && !found.iter().all(one) || found.len() > MAX_LINES {
+        found.clear();
+    }
+    (found, best)
 }
 
 /// How far a measured time may be from the one in the list, in seconds: a
@@ -190,45 +240,215 @@ fn together(clips: &[(usize, f64)], runs: &[(usize, f64)]) -> Vec<Option<usize>>
     before.pop().unwrap_or(none).1
 }
 
-/// Proposes a run of the list for every clip: its place among the entries, and
-/// among the runs there.
-pub fn propose(list: &List, clips: &[Mine]) -> Vec<Option<(usize, usize)>> {
-    let boats: Vec<Option<usize>> = clips.iter().map(|c| find(list, c)).collect();
+/// What is known of a run besides its time in the list.
+struct Line<'l> {
+    at: (usize, usize),
+    run: &'l Run,
+    /// The class of the boat is not sure.
+    vague: bool,
+}
+
+/// Gives the clips `these`, which are all of the same boat, runs of the lines
+/// `boats`. `found` has what other clips have.
+fn by_time(
+    lines: &[Line],
+    clips: &[Mine],
+    these: &[usize],
+    found: &mut [Option<(usize, usize)>],
+    unsure: &mut [bool],
+) -> bool {
+    let sorted = |mut times: Vec<(usize, f64)>| {
+        times.sort_by(|a, b| a.1.total_cmp(&b.1));
+        times
+    };
+    let taken: Vec<(usize, usize)> = found.iter().flatten().copied().collect();
+    let mine = these.iter().filter(|i| clips[**i].has.is_none());
+    let mine = sorted(
+        mine.filter_map(|i| Some((*i, clips[*i].seconds?)))
+            .collect(),
+    );
+    let free = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !taken.contains(&l.at));
+    let free = sorted(
+        free.filter_map(|(i, l)| Some((i, l.run.seconds?)))
+            .collect(),
+    );
+    for ((clip, _), line) in mine.iter().zip(together(&mine, &free)) {
+        found[*clip] = line.map(|l| lines[l].at);
+    }
+    let time_of = |at| lines.iter().find(|l| l.at == at)?.run.seconds;
+    // A second camera of a run that another clip has already.
+    for (clip, seconds) in &mine {
+        let off = |at: (usize, usize)| Some((time_of(at)? - seconds).powi(2));
+        let other = these
+            .iter()
+            .filter(|i| {
+                let close = |t: f64| (t - seconds).abs() <= SAME_RUN;
+                clips[**i].has.is_some() && clips[**i].seconds.is_some_and(close)
+            })
+            .find_map(|i| clips[*i].has);
+        if let Some(run) = other
+            && let Some(more) = off(run)
+            && more.sqrt() <= near(*seconds)
+            && found[*clip]
+                .and_then(off)
+                .is_none_or(|now| more + 1.0 < now)
+        {
+            found[*clip] = Some(run);
+        }
+    }
+    // Take back what is not sure.
+    let given = found.to_vec();
+    let mut all_sure = true;
+    for (clip, seconds) in &mine {
+        let Some(at) = given[*clip] else { continue };
+        let Some(time) = time_of(at) else { continue };
+        let off = (time - seconds).abs();
+        let others = || lines.iter().filter(|l| l.at != at);
+        let as_near = others().any(|l| {
+            let near = |t: f64| (t - seconds).abs() < 2.0 * off + 0.3;
+            !given.contains(&Some(l.at)) && l.run.seconds.is_some_and(near)
+        });
+        let odd = lines.iter().any(|l| l.at == at && l.run.odd);
+        if as_near || odd {
+            found[*clip] = None;
+            all_sure = false;
+        }
+        // One without a time in the list can be the one that was filmed.
+        unsure[*clip] = others().any(|l| {
+            let twin = |t: f64| (t - time).abs() < 0.3;
+            l.run.seconds.is_some_and(twin)
+                || l.run.seconds.is_none()
+                    && l.run.status != OfficialStatus::DidNotStart
+                    && off > 0.5
+                    && !given.contains(&Some(l.at))
+        });
+    }
+    all_sure
+}
+
+/// Gives the other clips the other runs, one after the other, if there are as
+/// many of both.
+fn in_order(
+    lines: &[Line],
+    clips: &[Mine],
+    these: &[usize],
+    found: &mut [Option<(usize, usize)>],
+    unsure: &mut [bool],
+) {
+    let one_boat = lines.iter().all(|l| l.at.0 == lines[0].at.0 && !l.vague);
+    let all_there = lines.iter().zip(1..).all(|(l, n)| l.run.number == n);
+    let runs: Vec<&Line> = lines
+        .iter()
+        .filter(|l| l.run.status != OfficialStatus::DidNotStart && !found.contains(&Some(l.at)))
+        .collect();
+    let left: Vec<usize> = these
+        .iter()
+        .copied()
+        .filter(|i| found[*i].is_none())
+        .collect();
+    let too_long = |(clip, line): (&usize, &&Line)| {
+        let times = clips[*clip].seconds.zip(line.run.seconds);
+        times.is_some_and(|(measured, t)| measured > t + near(measured))
+    };
+    if !one_boat || !all_there || runs.len() != left.len() || left.iter().zip(&runs).any(too_long) {
+        return;
+    }
+    for (clip, line) in left.iter().zip(runs) {
+        let ended = line.run.status != OfficialStatus::Finished;
+        if !line.run.odd && (ended || line.run.seconds.is_some()) {
+            found[*clip] = Some(line.at);
+            unsure[*clip] = true;
+        }
+    }
+}
+
+/// Proposes a run of the list for every clip, but only where little speaks
+/// against it.
+pub fn propose(list: &List, clips: &[Mine]) -> Vec<Option<Offer>> {
+    let crews: Vec<_> = list.entries.iter().map(crew).collect();
+    let boats: Vec<(Vec<usize>, u8)> = clips.iter().map(|c| find(list, &crews, c)).collect();
     let mut found: Vec<Option<(usize, usize)>> = clips.iter().map(|c| c.has).collect();
-    // By the time first.
-    for (boat, entry) in list.entries.iter().enumerate() {
-        let sorted = |mut times: Vec<(usize, f64)>| {
-            times.sort_by(|a, b| a.1.total_cmp(&b.1));
-            times
-        };
-        let mine = clips.iter().zip(&boats).enumerate();
-        let mine = sorted(
-            mine.filter(|(_, (c, b))| c.has.is_none() && **b == Some(boat))
-                .filter_map(|(i, (c, _))| Some((i, c.seconds?)))
-                .collect(),
-        );
-        if mine.is_empty() {
+    let mut unsure = vec![false; clips.len()];
+    let some_told = list.entries.iter().any(|e| e.boat.is_some());
+    let vague = |boats: &[usize], i: usize| match list.entries[i].boat {
+        Some(BoatClass::K1 | BoatClass::C1) => crews[i].len() > 1,
+        Some(_) => false,
+        None => some_told || boats.len() > 1,
+    };
+    for (first, (boat, _)) in boats.iter().enumerate() {
+        if boat.is_empty() || boats[..first].iter().any(|(b, _)| b == boat) {
             continue;
         }
-        let runs = entry.runs.iter().enumerate();
-        let runs = sorted(
-            runs.filter(|(run, _)| !found.contains(&Some((boat, *run))))
-                .filter_map(|(run, r)| Some((run, r.seconds?)))
-                .collect(),
-        );
-        for ((clip, _), run) in mine.iter().zip(together(&mine, &runs)) {
-            found[*clip] = run.map(|run| (boat, run));
+        let these: Vec<usize> = (first..clips.len())
+            .filter(|i| boats[*i].0 == *boat)
+            .collect();
+        let lines: Vec<Line> = boat
+            .iter()
+            .flat_map(|&i| {
+                let vague = vague(boat, i);
+                let runs = list.entries[i].runs.iter().enumerate();
+                runs.map(move |(n, run)| Line {
+                    at: (i, n),
+                    run,
+                    vague,
+                })
+            })
+            .collect();
+        if !lines.is_empty() && by_time(&lines, clips, &these, &mut found, &mut unsure) {
+            in_order(&lines, clips, &these, &mut found, &mut unsure);
         }
     }
-    // The other clips are the other runs, one after the other.
-    for (i, boat) in boats.iter().enumerate() {
-        if let (None, Some(boat)) = (found[i], *boat) {
-            let runs = list.entries[boat].runs.iter().enumerate();
-            found[i] = runs
-                .filter(|(_, r)| r.status != OfficialStatus::DidNotStart)
-                .map(|(run, _)| (boat, run))
-                .find(|run| !found.contains(&Some(*run)));
+    let offer = |(i, run): (usize, Option<(usize, usize)>)| {
+        let (boat, r) = run?;
+        let (lines, fit) = &boats[i];
+        let of = list.entries.get(boat)?.runs.get(r)?;
+        let finished = of.status == OfficialStatus::Finished;
+        let doubts = [
+            (*fit < 2, Doubt::Name),
+            (vague(lines, boat), Doubt::Class),
+            (unsure[i], Doubt::Run),
+            (
+                clips[i].slalom && finished && of.penalty.is_none(),
+                Doubt::Penalties,
+            ),
+        ];
+        let doubt = doubts.into_iter().find(|(is, _)| *is).map(|(_, d)| d);
+        Some(Offer {
+            run: (boat, r),
+            doubt: doubt.filter(|_| clips[i].has.is_none()),
+        })
+    };
+    found.into_iter().enumerate().map(offer).collect()
+}
+
+/// Looks for the run that the clip of `name` got `result` from.
+pub(super) fn kept(list: &List, result: &OfficialResult, name: &str) -> Kept {
+    let name = people(name);
+    let close = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() < 0.005,
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    let same = |e: &Entry, r: &Run| {
+        (&e.class, r.number, r.status) == (&result.class, result.run, result.status)
+            && close(r.seconds, result.seconds)
+    };
+    let mut found: Vec<((usize, usize), u8)> = Vec::new();
+    if result.event == list.event {
+        for (i, e) in list.entries.iter().enumerate() {
+            let runs = e.runs.iter().enumerate().filter(|(_, r)| same(e, r));
+            found.extend(runs.map(|(n, _)| ((i, n), fit(&crew(e), &name))));
         }
     }
-    found
+    let best = found.iter().max_by_key(|(_, fit)| *fit).copied();
+    match best {
+        _ if result.event != list.event => Kept::Elsewhere,
+        // A clip that does not say whose it is.
+        Some((at, _)) if name.is_empty() && found.len() == 1 => Kept::Here(at),
+        Some((at, 1..)) => Kept::Here(at),
+        _ if name.is_empty() => Kept::Elsewhere,
+        _ => Kept::NotTheirs,
+    }
 }
