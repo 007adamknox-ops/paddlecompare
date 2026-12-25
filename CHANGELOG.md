@@ -16,10 +16,11 @@ official times beside your own.
 - **Voice-over with drawing.** *Overlay & Compare → Coach → Record*: speak while
   you play, pause, go back and draw. PaddleCompare plays it back just like that,
   with every line drawn as you drew it, and makes a video of it to send.
-- **Official times.** *File → Official times…* reads the results list of a race, a
-  PDF or CSV file, and finds your runs in it. The leaderboard and the PDF report
-  show the official time beside the one you measured. Other people's names and
-  times are not kept.
+- **Official times.** *File → Official times…* reads the results list of a slalom or
+  wildwater race, a PDF or CSV file, and finds your runs in it. The leaderboard and
+  the PDF report show the official time and its penalties beside the time you
+  measured. Where the app is not sure it says what to check. Other people's names
+  and times are not kept.
 
 ### Fixed
 
