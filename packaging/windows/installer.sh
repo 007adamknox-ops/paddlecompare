@@ -6,4 +6,4 @@ set -euo pipefail
 # The name is also that of the folder it is installed to, in %LOCALAPPDATA%.
 vpk pack --packId PaddleCompare --packVersion "$2" --packDir "$1" --mainExe paddlecompare.exe \
   --packTitle PaddleCompare --packAuthors "Adam Knox" --icon packaging/paddlecompare.ico \
-  --shortcuts Desktop,StartMenuRoot --outputDir "$3"
+  --shortcuts Desktop,StartMenuRoot --noPortable --outputDir "$3"

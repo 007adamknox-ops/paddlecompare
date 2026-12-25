@@ -1,6 +1,5 @@
-# Builds an installable Fedora 45 RPM (and a plain binary archive), the AppImage
-# for other Linux systems and the installers for Windows and macOS, the last
-# three with their update files. Runs when a version tag is pushed:
+# Builds an installable Fedora 45 RPM, the AppImage for other Linux systems and
+# the installers for Windows and macOS, the last three with their update files. Runs when a version tag is pushed:
 #   git tag v0.2.0 && git push origin v0.2.0
 # Give the changelog a heading with the version and the date first: that part of
 # it, after packaging/release-notes.md, is what the release says.
@@ -71,18 +70,10 @@ jobs:
           cargo generate-rpm
           ls -l target/generate-rpm
 
-      - name: Binary archive
-        run: |
-          mkdir -p dist/paddlecompare
-          cp target/release/paddlecompare packaging/paddlecompare.desktop packaging/paddlecompare.xml packaging/paddlecompare.metainfo.xml packaging/paddlecompare.svg README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE dist/paddlecompare/
-          tar -C dist -czf "dist/paddlecompare-${GITHUB_REF_NAME##*/}-x86_64-linux.tar.gz" paddlecompare
-
       - uses: actions/upload-artifact@v7
         with:
           name: paddlecompare-rpm
-          path: |
-            target/generate-rpm/*.rpm
-            dist/*.tar.gz
+          path: target/generate-rpm/*.rpm
 
   # The AppImage's contents. Built on an old system: it needs one at least as
   # new to run (Ubuntu 22.04, Debian 12, Fedora 36).
@@ -363,16 +354,20 @@ jobs:
             ~/.dotnet/tools/vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" \
               --channel "$channel" --outputDir "$folder" --tag "$GITHUB_REF_NAME" --releaseName "PaddleCompare ${GITHUB_REF_NAME#v}" --merge
           done
-          find linux -name '*.rpm' -o -name '*.tar.gz' | xargs gh release upload "$GITHUB_REF_NAME" --clobber
+          gh release upload "$GITHUB_REF_NAME" linux/*.rpm --clobber
+          # vpk adds this list for an older kind of updater, which this app never had.
+          gh release delete-asset "$GITHUB_REF_NAME" RELEASES --yes || echo "::warning::RELEASES stays in the list of downloads"
           # Installed copies follow this release from the moment it is public.
           gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' > there.txt
           for file in releases.{win,linux,osx-arm64,osx-x64}.json PaddleCompare-win-Setup.exe PaddleCompare.AppImage \
             PaddleCompare-osx-{arm64,x64}-Setup.pkg "paddlecompare-${GITHUB_REF_NAME#v}-1.x86_64.rpm"; do
             grep -qxF "$file" there.txt || { echo "$file is missing: the release stays a draft" >&2; cat there.txt >&2; exit 1; }
           done
+          # Only for people who read the list: without them the release is still good.
+          packaging/label-downloads.sh "$GITHUB_REF_NAME" || echo "::warning::Some downloads are shown by their file names"
           # Which file to take, then this version's part of the changelog.
           {
-            cat packaging/release-notes.md
+            sed "s/TAG/$GITHUB_REF_NAME/g; s/VERSION/${GITHUB_REF_NAME#v}/g" packaging/release-notes.md
             awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md |
               sed "s|](docs/|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/|g"
           } > notes.md
