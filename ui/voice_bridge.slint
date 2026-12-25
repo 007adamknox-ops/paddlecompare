@@ -1,0 +1,12 @@
+// Between the window and src/app/voice_ui.rs: spoken comments on the
+// comparison, with the drawings made meanwhile.
+
+export struct VoiceItem {
+    id: int,
+    name: string,
+    length: string,
+}
+
+export global VoiceBridge {
+    in property <[VoiceItem]> recordings;
+}

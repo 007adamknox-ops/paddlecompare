@@ -31,12 +31,14 @@ mod handles;
 mod history;
 mod jobs;
 mod leaderboard;
+mod notes_ui;
 pub mod problem;
 mod project_io;
 mod proxies_ui;
 #[cfg(test)]
 mod readable;
 mod report;
+mod results_ui;
 pub mod session;
 pub mod settings;
 mod setups;
@@ -51,6 +53,7 @@ mod tracking_ui;
 mod unsaved;
 mod updates_ui;
 mod view;
+mod voice_ui;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -419,6 +422,9 @@ impl Controller {
         unsaved::watch_sign_out(&this);
         telemetry_ui::bind(&this, ui);
         updates_ui::bind(&this, ui);
+        notes_ui::bind(&this, ui);
+        voice_ui::bind(&this, ui);
+        results_ui::bind(&this, ui);
         this.refresh_all();
         project_io::open_arguments(&this);
         Ok(this)

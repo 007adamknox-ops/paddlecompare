@@ -1,0 +1,19 @@
+// Between the window and src/app/notes_ui.rs: remarks at moments of a run.
+
+export struct NoteItem {
+    // Clip it belongs to, and the frame of that clip's video.
+    clip: int,
+    frame: int,
+    // Paddler or clip, and the time as shown.
+    who: string,
+    time: string,
+    text: string,
+}
+
+export global NotesBridge {
+    // The notes of the clip in the Clip Editor, and of all compared clips.
+    in property <[NoteItem]> clip-notes;
+    in property <[NoteItem]> compared-notes;
+    // Goes to the moment of a note.
+    callback go(NoteItem);
+}

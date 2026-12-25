@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CameraSetup, FrameRate, Pt, RunMetadata, SourceId, ZoomPath};
+use super::{CameraSetup, FrameRate, MomentNote, Pt, RunMetadata, SourceId, ZoomPath};
 
 fn no_extra_syncs(syncs: &[Option<u64>; 2]) -> bool {
     syncs.iter().all(Option::is_none)
@@ -91,6 +91,9 @@ pub struct ClipCut {
     /// counts), marked by hand; gives the stroke rate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strokes: Vec<u64>,
+    /// Remarks at moments of the run, sorted by frame, one per frame.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moment_notes: Vec<MomentNote>,
 }
 
 /// What to copy from one clip to others.
@@ -192,6 +195,7 @@ impl ClipCut {
             setup_override: None,
             zoom: None,
             strokes: Vec::new(),
+            moment_notes: Vec::new(),
         }
     }
 
@@ -252,6 +256,8 @@ impl ClipCut {
             frames.sort_unstable();
             frames.dedup();
         }
+        self.moment_notes.sort_by_key(|n| n.frame);
+        self.moment_notes.dedup_by_key(|n| n.frame);
         *self != before
     }
 
@@ -270,6 +276,7 @@ impl ClipCut {
         self.clamp_extra_syncs();
         self.pause_frames.retain(|f| *f <= last);
         self.strokes.retain(|f| *f <= last);
+        self.moment_notes.retain(|n| n.frame <= last);
         self.hull_keys.retain(|k| k.frame <= last);
         self.gate_frames.retain(|_, f| *f <= last);
         self.gate_exact
@@ -311,6 +318,28 @@ impl ClipCut {
                 self.strokes.insert(i, frame);
                 true
             }
+        }
+    }
+
+    /// Writes a remark at `frame` in place of the one there; an empty one
+    /// takes it away.
+    #[allow(dead_code)] // until the three parts of 0.2.0 are together
+    pub fn set_note(&mut self, frame: u64, text: &str) {
+        let text = text.trim();
+        let at = self.moment_notes.binary_search_by_key(&frame, |n| n.frame);
+        match (at, text.is_empty()) {
+            (Ok(i), true) => {
+                self.moment_notes.remove(i);
+            }
+            (Ok(i), false) => text.clone_into(&mut self.moment_notes[i].text),
+            (Err(_), true) => {}
+            (Err(i), false) => self.moment_notes.insert(
+                i,
+                MomentNote {
+                    frame,
+                    text: text.to_owned(),
+                },
+            ),
         }
     }
 

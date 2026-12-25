@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 use super::timeline::{clip_to_master, master_to_clip};
 use super::{
     Annotation, CameraSetup, ClipCut, ClipId, FrameRate, GateKind, LineSeg, NormRect, Pt, SourceId,
-    SourceVideo, TriggerGate, TriggerMarker, zoom_rect,
+    SourceVideo, TriggerGate, TriggerMarker, VoiceOver, zoom_rect,
 };
 
 /// v2: camera setups, run metadata, pauses. v3: point/line trigger markers,
 /// gate distances, line/point telestrator shapes (older builds can't read them).
-pub const PROJECT_FORMAT_VERSION: u32 = 3;
+pub const PROJECT_FORMAT_VERSION: u32 = 4;
+/// The newest one that versions before 0.2.0 open.
+const BEFORE_COACHING: u32 = 3;
 
 /// How the master clock maps onto each layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -101,6 +103,25 @@ pub fn video_file_name(path: &Path) -> Option<PathBuf> {
         .unwrap_or_else(|| path.to_path_buf())
         .file_name()
         .map(PathBuf::from)
+}
+
+/// Points `file`, if it is not there, at its copy in or around `folder`.
+/// `true` if there is one.
+fn look_beside(file: &mut PathBuf, relative: Option<PathBuf>, folder: &Path) -> bool {
+    if file.exists() {
+        return false;
+    }
+    let other = relative.as_deref().and_then(from_windows);
+    let here = [relative, other, video_file_name(file)]
+        .into_iter()
+        .flatten()
+        .map(|p| tidy(&folder.join(p)))
+        .find(|p| p.exists());
+    let found = here.is_some();
+    if let Some(path) = here {
+        *file = path;
+    }
+    found
 }
 
 /// `path` with its `..` parts worked out.
@@ -261,6 +282,9 @@ pub struct Project {
     /// Named sets of clips for quickly swapping the comparison layers.
     #[serde(default)]
     pub groups: Vec<ClipGroup>,
+    /// Spoken comments on the comparison.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voice_overs: Vec<VoiceOver>,
     next_id: u64,
     #[serde(default, skip_serializing)]
     global_trigger: Option<LegacyTrigger>,
@@ -343,6 +367,10 @@ impl Project {
                 *f = remap(*f);
             }
             clip.strokes.dedup();
+            for n in &mut clip.moment_notes {
+                n.frame = remap(n.frame);
+            }
+            clip.moment_notes.dedup_by_key(|n| n.frame);
             for k in &mut clip.hull_keys {
                 k.frame = remap(k.frame);
             }
@@ -477,6 +505,7 @@ impl Project {
             .chain(self.clips.iter().map(|c| c.id.0))
             .chain(self.all_setups().flat_map(CameraSetup::trigger_ids))
             .chain(self.groups.iter().map(|g| g.id))
+            .chain(self.voice_overs.iter().map(|v| v.id))
             .max()
             .unwrap_or(0);
         self.next_id = self.next_id.max(max_id + 1);
@@ -533,19 +562,11 @@ impl Project {
         let mut found = 0;
         for s in &mut self.sources {
             let relative = s.relative_path.take();
-            if s.file_path.exists() {
-                continue;
-            }
-            let other = relative.as_deref().and_then(from_windows);
-            let here = [relative, other, video_file_name(&s.file_path)]
-                .into_iter()
-                .flatten()
-                .map(|p| tidy(&folder.join(p)))
-                .find(|p| p.exists());
-            if let Some(path) = here {
-                s.file_path = path;
-                found += 1;
-            }
+            found += usize::from(look_beside(&mut s.file_path, relative, folder));
+        }
+        for v in &mut self.voice_overs {
+            let relative = v.relative_path.take();
+            look_beside(&mut v.sound, relative, folder);
         }
         found
     }
@@ -564,10 +585,28 @@ impl Project {
         for s in &mut out.sources {
             s.relative_path = relative_to(&s.file_path, &folder).map(portable);
         }
+        for v in &mut out.voice_overs {
+            v.relative_path = relative_to(&v.sound, &folder).map(portable);
+        }
+        // An older version would open the file and lose what it does not know.
+        out.version = if out.has_coaching() {
+            PROJECT_FORMAT_VERSION
+        } else {
+            BEFORE_COACHING
+        };
         let text = serde_json::to_string_pretty(&out)?;
         crate::sys::write_safely(path, &path.with_extension("json.tmp"), &text)
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(fnv1a(text.as_bytes()))
+    }
+
+    /// Whether there is anything in it that came with 0.2.0.
+    fn has_coaching(&self) -> bool {
+        !self.voice_overs.is_empty()
+            || self
+                .clips
+                .iter()
+                .any(|c| !c.moment_notes.is_empty() || c.run.official.is_some())
     }
 
     /// Tells one content of a project file from another. The time of the last
@@ -667,6 +706,7 @@ impl Project {
             group.clips.retain(|c| *c != id);
         }
         self.annotations.retain(|a| a.clip != Some(id));
+        self.voice_overs.retain_mut(|v| v.keep_clips(|c| c != id));
         Some(self.clips.remove(index))
     }
 

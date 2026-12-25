@@ -433,13 +433,14 @@ impl Controller {
     fn run_edited(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let b = ui.global::<EditorBridge>();
+        let old = self.state.borrow().editor.draft.run.clone();
         let run = RunMetadata {
             paddler_name: b.get_paddler().to_string(),
             discipline: Discipline::from_index(b.get_discipline()),
             boat_class: BoatClass::from_index(b.get_boat_class()),
             penalty_status: PenaltyStatus::from_index(b.get_penalty()),
-            gate_penalties: self.state.borrow().editor.draft.run.gate_penalties.clone(),
             notes: b.get_notes().to_string(),
+            ..old
         };
         let name = b.get_clip_name().trim().to_owned();
         {

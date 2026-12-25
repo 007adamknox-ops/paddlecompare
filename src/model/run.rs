@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::OfficialResult;
+
 macro_rules! labelled_enum {
     ($name:ident { $($variant:ident => $label:expr),+ $(,)? }) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -91,6 +93,9 @@ pub struct RunMetadata {
     /// Per-gate penalties, sorted by gate number.
     pub gate_penalties: Vec<GatePenalty>,
     pub notes: String,
+    /// The time the race gave this run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub official: Option<OfficialResult>,
 }
 
 impl RunMetadata {

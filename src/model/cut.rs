@@ -29,6 +29,8 @@ impl Project {
             g.clips.retain(|c| keep.contains(c));
         }
         self.groups.retain(|g| !g.clips.is_empty());
+        self.voice_overs
+            .retain_mut(|v| v.keep_clips(|c| keep.contains(&c)));
         let clips = &self.clips;
         self.sources
             .retain(|s| clips.iter().any(|c| c.source_video_id == s.id));
@@ -117,6 +119,8 @@ impl ClipCut {
             list.retain(|f| *f >= by);
             list.iter_mut().for_each(|f| *f -= by);
         }
+        self.moment_notes.retain(|n| n.frame >= by);
+        self.moment_notes.iter_mut().for_each(|n| n.frame -= by);
         self.hull_keys.retain(|k| k.frame >= by);
         self.hull_keys.iter_mut().for_each(|k| k.frame -= by);
         self.gate_frames.retain(|_, f| *f >= by);

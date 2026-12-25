@@ -14,6 +14,8 @@ import { AppKeys } from "widgets/keys.slint";
 import { Toolbar } from "toolbar.slint";
 import { ProblemDialog } from "problem_dialog.slint";
 import { ShareDialog } from "share_dialog.slint";
+import { ResultsBridge } from "results_bridge.slint";
+import { ResultsDialog } from "results_dialog.slint";
 export { ViewerWindow } from "viewer_window.slint";
 
 export {
@@ -21,6 +23,9 @@ export {
     MarkerItem, EditorTool, TeleTool,
     OverlayPath, OverlayLabel, TimelineTick, HudLine, GraphSeries
 } from "bridge.slint";
+export { NotesBridge, NoteItem } from "notes_bridge.slint";
+export { VoiceBridge, VoiceItem } from "voice_bridge.slint";
+export { ResultsBridge } from "results_bridge.slint";
 
 export component AppWindow inherits Window {
     title: "PaddleCompare — \{AppBridge.project-name}";
@@ -44,7 +49,7 @@ export component AppWindow inherits Window {
     // Hands the keyboard to the view on screen: after a dialog, a menu or a
     // change of workspace.
     function focus-view() { AppBridge.focus-request += 1; }
-    property <bool> dialog-open: AppBridge.opening != "" || AppBridge.confirm-text != "" || AppBridge.unsaved-prompt != "" || AppBridge.show-shortcuts || EditorBridge.copy-open || AppBridge.share-open || AppBridge.problem-open;
+    property <bool> dialog-open: AppBridge.opening != "" || AppBridge.confirm-text != "" || AppBridge.unsaved-prompt != "" || AppBridge.show-shortcuts || EditorBridge.copy-open || AppBridge.share-open || AppBridge.problem-open || ResultsBridge.open;
     changed dialog-open => { if !dialog-open { root.focus-view(); } }
     changed current-tab => { AppBridge.tab-changed(root.current-tab); }
 
@@ -142,6 +147,8 @@ export component AppWindow inherits Window {
     if AppBridge.share-open: ShareDialog { }
 
     if AppBridge.problem-open: ProblemDialog { }
+
+    if ResultsBridge.open: ResultsDialog { }
 
     if AppBridge.opening != "": Dialog {
         cancelled => { AppBridge.cancel-open(); }

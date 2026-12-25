@@ -8,6 +8,7 @@ import { LayersPage } from "layers_page.slint";
 import { SyncPage } from "sync_page.slint";
 import { QualityPage } from "quality_page.slint";
 import { ExportPage } from "export_page.slint";
+import { CoachPage } from "coach_page.slint";
 
 export component CompareSidePanel inherits VerticalLayout {
     // Gives keyboard focus back to the comparison after a click.
@@ -18,14 +19,15 @@ export component CompareSidePanel inherits VerticalLayout {
 
     TabStrip {
         even: true;
-        tabs: ["Layers", "Sync", "Quality", "Export"];
+        tabs: ["Layers", "Sync", "Quality", "Export", "Coach"];
         tips: [
             "Clips to compare, their order, opacity and blend, and clip groups",
             "Line runs up on a sync point, a sound or every gate; 2 s pauses",
             "PSNR, SSIM and VMAF, worst frames and frame types",
             "Still, PDF report, videos and GIF",
+            "Notes at moments of the runs, and spoken comments with drawings",
         ];
-        marks: [false, CompareBridge.gate-lock || CompareBridge.pauses-enabled, false, CompareBridge.export-range-set];
+        marks: [false, CompareBridge.gate-lock || CompareBridge.pauses-enabled, false, CompareBridge.export-range-set, false];
         current: CompareBridge.side-tab;
         selected(i) => { CompareBridge.side-tab = i; root.refocus(); }
     }
@@ -39,6 +41,7 @@ export component CompareSidePanel inherits VerticalLayout {
             if CompareBridge.side-tab == 1: SyncPage { refocus => { root.refocus(); } }
             if CompareBridge.side-tab == 2: QualityPage { refocus => { root.refocus(); } }
             if CompareBridge.side-tab == 3: ExportPage { refocus => { root.refocus(); } }
+            if CompareBridge.side-tab == 4: CoachPage { refocus => { root.refocus(); } }
         }
     }
 }

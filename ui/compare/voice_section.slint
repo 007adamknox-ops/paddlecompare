@@ -1,0 +1,7 @@
+import { GroupBox } from "std-widgets.slint";
+
+export component VoiceSection inherits VerticalLayout {
+    // Gives keyboard focus back to the comparison after a click.
+    callback refocus();
+    GroupBox { title: "Voice-over"; }
+}
