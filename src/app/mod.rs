@@ -252,6 +252,8 @@ pub struct Controller {
     /// Batch export: jobs still to run after the current one, and how many
     /// the batch had in total.
     export_queue: RefCell<(Vec<crate::export::ExportJob>, usize)>,
+    /// Exports of the running batch that got another name than asked for.
+    renamed_exports: RefCell<Vec<String>>,
     /// Where this copy of the app keeps its unsaved work.
     recovery: RefCell<Option<session::RecoverySlot>>,
     /// What to do after the "Save changes?" question is answered.
@@ -324,6 +326,7 @@ impl Controller {
             metrics,
             export: RefCell::new(None),
             export_queue: RefCell::default(),
+            renamed_exports: RefCell::default(),
             recovery: RefCell::new(None),
             pending: RefCell::new(None),
             let_go: RefCell::new(None),
@@ -399,6 +402,8 @@ impl Controller {
         sound_ui::bind(&this, ui);
         soundsync_ui::bind(&this, ui);
         unsaved::bind(&this, ui);
+        #[cfg(windows)]
+        unsaved::watch_sign_out(&this);
         telemetry_ui::bind(&this, ui);
         updates_ui::bind(&this, ui);
         this.refresh_all();

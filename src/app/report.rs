@@ -618,18 +618,17 @@ impl Controller {
         };
         self.job_running(Job::Report, "Writing the report", None);
         let (tx, rx) = futures_channel::oneshot::channel();
-        let file = path.clone();
         std::thread::spawn(move || {
             let _ = tx.send(save_document(
                 &build(&project, &title, frame, &today),
-                &file,
+                &path,
                 &project.source_paths(),
             ));
         });
         let saved = rx.await;
         self.job_ended(Job::Report);
         match saved {
-            Ok(Ok(())) => self.set_status(format!("Report saved to {}", path.display())),
+            Ok(Ok(written)) => self.written("Report saved to", &written),
             Ok(Err(e)) => self.set_error(format!("Could not save the report: {e:#}")),
             Err(_) => self.set_error("Could not save the report"),
         }

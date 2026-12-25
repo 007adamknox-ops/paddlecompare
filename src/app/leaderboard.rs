@@ -269,7 +269,7 @@ impl Controller {
         let text = format!("\u{feff}{}", leaderboard_csv(&rows));
         let sources = self.state.borrow().project.source_paths();
         match crate::export::target::write_file(&path, &sources, text) {
-            Ok(()) => self.set_status(format!("Leaderboard saved to {}", path.display())),
+            Ok(written) => self.written("Leaderboard saved to", &written),
             Err(e) => self.set_error(format!("Could not save the leaderboard: {e:#}")),
         }
     }

@@ -4,14 +4,19 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
 };
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
 };
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
+use windows::core::HSTRING;
 
 use super::Memory;
 
@@ -49,6 +54,68 @@ pub fn use_terminal() {
 /// Here the system closes windows and gives files as arguments.
 pub fn answer_the_system(_may_quit: fn() -> bool, _open: fn(Vec<PathBuf>)) {}
 
+/// What the app does when Windows wants to sign out or shut down.
+pub struct SignOut {
+    /// What would be lost, in words for Windows' own screen; `None` = nothing.
+    /// Puts it where it is found again, too: Windows may not wait.
+    pub at_risk: fn() -> Option<String>,
+    /// The sign-out was held up: ask about it in the window.
+    pub ask: fn(),
+    /// The app is about to be ended.
+    pub ending: fn(),
+}
+
+/// Holds up signing out and shutting down while something would be lost.
+/// Windows then names the app and the reason, and lets the user go back to it
+/// or go on. Without this it ends the app without a word. `window` is the
+/// app's window, on the thread it was made on; `false` if it is not one.
+pub fn watch_sign_out(window: isize, answers: SignOut) -> bool {
+    // As long as the window: until the app ends.
+    let answers = Box::leak(Box::new(answers));
+    // SAFETY: the function has the form Windows asks for, and what it is given
+    // stays for good.
+    unsafe {
+        SetWindowSubclass(
+            HWND(window as *mut _),
+            Some(on_window_message),
+            1,
+            std::ptr::from_ref(answers) as usize,
+        )
+    }
+    .as_bool()
+}
+
+unsafe extern "system" fn on_window_message(
+    window: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _id: usize,
+    answers: usize,
+) -> LRESULT {
+    // SAFETY: `watch_sign_out` gave the address of something that stays.
+    let answers = unsafe { &*(answers as *const SignOut) };
+    // SAFETY: called by Windows with a window of this thread.
+    unsafe {
+        match message {
+            WM_QUERYENDSESSION => {
+                if let Some(reason) = (answers.at_risk)() {
+                    let _ = ShutdownBlockReasonCreate(window, &HSTRING::from(reason));
+                    (answers.ask)();
+                    return LRESULT(0);
+                }
+            }
+            WM_ENDSESSION if w.0 != 0 => (answers.ending)(),
+            // The user went back to the app.
+            WM_ENDSESSION => {
+                let _ = ShutdownBlockReasonDestroy(window);
+            }
+            _ => {}
+        }
+        DefSubclassProc(window, message, w, l)
+    }
+}
+
 pub fn memory() -> Memory {
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -82,4 +149,64 @@ pub fn has_gpu() -> bool {
 /// The driver always brings the decoder on Windows.
 pub fn lacks_nvidia_decoder() -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SendMessageW, WINDOW_EX_STYLE, WS_POPUP,
+    };
+    use windows::core::w;
+
+    use super::*;
+
+    static UNSAVED: AtomicBool = AtomicBool::new(true);
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    static ENDED: AtomicU32 = AtomicU32::new(0);
+
+    #[test]
+    fn signing_out_waits_for_unsaved_work() {
+        let answers = SignOut {
+            at_risk: || UNSAVED.load(Ordering::Relaxed).then(|| "Not saved".into()),
+            ask: || {
+                ASKED.fetch_add(1, Ordering::Relaxed);
+            },
+            ending: || {
+                ENDED.fetch_add(1, Ordering::Relaxed);
+            },
+        };
+        // SAFETY: a hidden window of this thread, sent what Windows sends.
+        unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("test"),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("window");
+            assert!(watch_sign_out(window.0 as isize, answers));
+            let send = |message, w| SendMessageW(window, message, Some(WPARAM(w)), None).0;
+            let counts = || (ASKED.load(Ordering::Relaxed), ENDED.load(Ordering::Relaxed));
+            assert_eq!(send(WM_QUERYENDSESSION, 0), 0, "held up");
+            assert_eq!(counts(), (1, 0));
+            // Back to the app, where the work is saved.
+            send(WM_ENDSESSION, 0);
+            assert_eq!(counts(), (1, 0));
+            UNSAVED.store(false, Ordering::Relaxed);
+            assert_ne!(send(WM_QUERYENDSESSION, 0), 0, "may go on");
+            send(WM_ENDSESSION, 1);
+            assert_eq!(counts(), (1, 1));
+            DestroyWindow(window).expect("destroy");
+        }
+    }
 }

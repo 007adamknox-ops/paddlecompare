@@ -108,7 +108,60 @@ pub fn may_quit() -> bool {
     may
 }
 
+/// Has Windows wait before it signs out or shuts down with something unsaved.
+#[cfg(windows)]
+pub(super) fn watch_sign_out(ctrl: &Rc<Controller>) {
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // There is no window yet before the app runs.
+    ctrl.spawn(|c| async move {
+        let Some(ui) = c.ui.upgrade() else { return };
+        let Ok(window) = ui.window().winit_window().await else {
+            return;
+        };
+        let handle = window.window_handle().map(|h| h.as_raw());
+        if let Ok(RawWindowHandle::Win32(h)) = handle {
+            crate::sys::watch_sign_out(
+                h.hwnd.get(),
+                crate::sys::SignOut {
+                    at_risk: || {
+                        let mut reason = None;
+                        with_controller(|c| reason = c.at_risk());
+                        reason
+                    },
+                    ask: || {
+                        let _ = slint::invoke_from_event_loop(|| {
+                            with_controller(|c| c.leave_for(Pending::Close));
+                        });
+                    },
+                    ending: || {
+                        with_controller(|c| {
+                            // First of all: Windows does not wait for long.
+                            c.autosave();
+                            c.shutdown();
+                        });
+                    },
+                },
+            );
+        }
+    });
+}
+
 impl Controller {
+    /// What ending the app now would lose, in words. Unsaved work goes into
+    /// the recovery copy as it is at this moment.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(super) fn at_risk(&self) -> Option<String> {
+        self.autosave();
+        match (self.has_unsaved_work(), self.exporting()) {
+            (true, true) => Some("Work is not saved and a video is being exported."),
+            (true, false) => Some("Work is not saved yet."),
+            (false, true) => Some("A video is still being exported."),
+            (false, false) => None,
+        }
+        .map(str::to_owned)
+    }
+
     fn would_lose_work(&self) -> bool {
         self.has_unsaved_work() || self.exporting()
     }

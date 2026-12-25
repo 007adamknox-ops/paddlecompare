@@ -127,6 +127,15 @@ impl Controller {
         self.with_ui(|ui| ui.global::<AppBridge>().set_error(message));
     }
 
+    /// Says where a finished file is, and why if it is not where it was meant
+    /// to be.
+    pub(super) fn written(&self, what: &str, file: &crate::export::target::Written) {
+        self.set_status(format!("{what} {}", file.path.display()));
+        if let Some(note) = file.note() {
+            self.set_error(note);
+        }
+    }
+
     /// [`set_error`](Self::set_error) for a project that could not be saved or
     /// opened: goes by itself once the next save or open works.
     pub(super) fn set_file_error(&self, message: impl Into<SharedString>) {
