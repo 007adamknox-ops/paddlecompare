@@ -3,8 +3,8 @@
 # PaddleCompare
 
 Compare kayak runs on video, frame by frame: lay them over each other or side by
-side, time the splits, track the boat, measure its speed, draw on the picture and
-export the result. It can also compare encodes of the same video, to check
+side, time the splits, track the boat, measure its speed, draw on the picture,
+write notes, talk a paddler through it and export the result. It can also compare encodes of the same video, to check
 compression. Free, for Windows, macOS and Linux.
 
 Your video files are never changed.

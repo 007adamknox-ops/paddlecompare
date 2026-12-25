@@ -1,0 +1,112 @@
+// Writing a note at the moment shown: a small field over the video.
+
+import { Button, LineEdit } from "std-widgets.slint";
+import { NoteRun, NotesBridge } from "../notes_bridge.slint";
+import { FocusRing } from "keys.slint";
+import { Theme } from "../theme.slint";
+
+// Which of the compared runs the note is about.
+component RunButton inherits Rectangle {
+    in property <NoteRun> run;
+    in property <bool> chosen;
+    callback clicked();
+
+    accessible-role: radio-button;
+    accessible-label: "Note for " + run.name;
+    accessible-checked: chosen;
+    accessible-enabled: run.can;
+    accessible-action-default => { if run.can { root.clicked(); } }
+
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    height: 26px;
+    border-radius: 5px;
+    border-width: chosen ? 2px : 1px;
+    border-color: chosen ? run.color : Theme.bg4b;
+    background: touch.has-hover && run.can ? Theme.bg3 : Theme.button;
+    opacity: run.can ? 1 : 0.4;
+    touch := TouchArea { enabled: run.can; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: run.color; }
+        }
+        Text {
+            text: run.name;
+            color: chosen ? Theme.text-strong : Theme.subtle;
+            font-size: 12px;
+            font-weight: chosen ? 700 : 400;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+    }
+    FocusRing { enabled: run.can; pressed => { root.clicked(); } }
+    if !run.can: Tooltip { text: @markdown("Not on the river at this moment"); }
+}
+
+export component NoteField inherits Rectangle {
+    // To go on writing after what is there. The field stops at the end of its text.
+    function write() {
+        field.focus();
+        field.set-selection-offsets(1000000, 1000000);
+    }
+
+    height: box.preferred-height;
+    background: Theme.bg1;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Theme.border;
+    TouchArea { }   // keep clicks off the video underneath
+
+    box := VerticalLayout {
+        padding: 10px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: (NotesBridge.changing ? "Change the note at " : "Note at ") + NotesBridge.moment;
+                color: Theme.text-strong;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Text {
+                text: NotesBridge.changing ? "Enter saves, also an empty one to remove it · Esc leaves it" : "Enter saves · Esc leaves it";
+                color: Theme.muted;
+                font-size: 11px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        if NotesBridge.runs.length > 1: HorizontalLayout {
+            spacing: 5px;
+            for r[i] in NotesBridge.runs: RunButton {
+                run: r;
+                chosen: i == NotesBridge.run;
+                clicked => { NotesBridge.choose-run(i); root.write(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            field := LineEdit {
+                accessible-label: "Text of the note";
+                placeholder-text: "e.g. Late on the left stroke";
+                text <=> NotesBridge.text;
+                accepted => { NotesBridge.done(); }
+                key-pressed(event) => {
+                    if event.text == Key.Escape { NotesBridge.leave(); return accept; }
+                    reject
+                }
+                init => { root.write(); }
+            }
+            Button { text: "Cancel"; clicked => { NotesBridge.leave(); } }
+            Button { text: "Save note"; primary: true; clicked => { NotesBridge.done(); } }
+        }
+    }
+}

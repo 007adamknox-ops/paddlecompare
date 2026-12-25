@@ -2,6 +2,8 @@
 //! panels and the overlay drawn over the frame.
 
 use super::*;
+use crate::app::notes_ui::{editor_notes, note_tick};
+use crate::model::NormRect;
 
 impl Controller {
     pub(in crate::app) fn refresh_sources(&self) {
@@ -161,6 +163,8 @@ impl Controller {
                 .filter_map(|&f| tick(norm(f), 3)),
         );
         ticks.extend(ed.draft.strokes.iter().filter_map(|&f| tick(norm(f), 10)));
+        let notes = ed.draft.moment_notes.iter();
+        ticks.extend(notes.filter_map(|n| note_tick(norm(n.frame))));
         ticks.extend(
             ed.draft
                 .gate_frames
@@ -366,6 +370,7 @@ impl Controller {
             b.set_tool_hint(tool.hint(points).into());
             b.set_shape_in_progress(points > 0 && tool.collects_points());
         });
+        self.refresh_clip_notes();
         self.refresh_editor_overlay();
     }
 
@@ -450,6 +455,13 @@ impl Controller {
             drop(st);
             scene.extend(self.tool_draft_scene(w, h));
             scene.scale_widths(crate::app::settings::current(self).line_scale);
+            let st = self.state.borrow();
+            let whole = NormRect {
+                w: 1.0,
+                h: 1.0,
+                ..NormRect::default()
+            };
+            scene.add_notes(whole, editor_notes(&st.editor, &st.project));
             scene
         };
         self.editor_overlay.show(&scene);

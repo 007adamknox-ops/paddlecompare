@@ -41,6 +41,7 @@ These are the starting values of the matching toggles in the Overlay & Compare t
 | 14 | **Split gates** | Show the timing gates. |
 | 15 | **River features** | Show currents, eddies, wave trains and apexes. |
 | 16 | **Split-time HUD** | Show the race clock panel. |
+| | **Notes** | Show the notes written at moments of the runs, when a run gets there. |
 | 17 | **Copy drawings to every clip** | In side by side, top/bottom, grid and pairs, a drawing made in one tile shows in all of them. |
 | 18 | **Line thickness** | Thickness of all overlay lines, on screen and in exports. |
 | 19 | **Opacity of newly added layers** | The opacity a layer gets when you add it. The bottom layer is always 100 %. At 50 % a third or later layer gets an even share by itself (33 %, 25 %…). |

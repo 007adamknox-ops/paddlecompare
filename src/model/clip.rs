@@ -323,7 +323,6 @@ impl ClipCut {
 
     /// Writes a remark at `frame` in place of the one there; an empty one
     /// takes it away.
-    #[allow(dead_code)] // until the three parts of 0.2.0 are together
     pub fn set_note(&mut self, frame: u64, text: &str) {
         let text = text.trim();
         let at = self.moment_notes.binary_search_by_key(&frame, |n| n.frame);
@@ -538,6 +537,7 @@ mod tests {
             HullKeyFrame::manual(150, pt(0.2), pt(0.1)),
             HullKeyFrame::manual(160, pt(0.3), pt(0.2)),
         ];
+        a.set_note(170, "about this run only");
         a.run.paddler_name = "Ann".into();
         a.run.notes = "windy".into();
         a.run.official = Some(crate::model::OfficialResult::default());
@@ -572,6 +572,7 @@ mod tests {
             (b.run.paddler_name.as_str(), b.run.notes.as_str()),
             ("Ann", "keep")
         );
+        assert!(b.moment_notes.is_empty());
         // Its own cut stays.
         assert_eq!((b.in_frame, b.out_frame, b.sync_frame), (1000, 1300, 1020));
         // The race gave its time to one run.

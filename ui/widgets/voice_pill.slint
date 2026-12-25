@@ -1,5 +1,5 @@
-// Over the video while a voice-over is recorded or played: that it is, how
-// long, and the button that ends it.
+// Shown while a voice-over is recorded or played: that it is, how long, and the
+// button that ends it.
 
 import { VoiceBridge } from "../voice_bridge.slint";
 import { ToolButton } from "tool_bar.slint";
@@ -29,14 +29,12 @@ export component LevelMeter inherits Rectangle {
 export component VoicePill inherits Rectangle {
     callback refocus();
 
-    visible: VoiceBridge.recording || VoiceBridge.playing >= 0;
-    y: 10px;
     width: row.preferred-width;
     height: row.preferred-height;
     border-radius: 8px;
     background: #000000c0;
 
-    if root.visible: TouchArea { }
+    TouchArea { }
     row := HorizontalLayout {
         padding: 6px;
         padding-left: 12px;
@@ -63,7 +61,7 @@ export component VoicePill inherits Rectangle {
             alignment: center;
             LevelMeter { width: 60px; level: VoiceBridge.level; }
         }
-        if root.visible: ToolButton {
+        ToolButton {
             icon: "■";
             text: "Stop";
             label: VoiceBridge.recording ? "Stop recording" : "Stop playing";

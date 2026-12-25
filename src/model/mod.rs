@@ -4,7 +4,6 @@
 
 mod calibration;
 mod clip;
-#[allow(dead_code)] // until the three parts of 0.2.0 are together
 mod coaching;
 mod cut;
 mod geometry;
@@ -21,10 +20,8 @@ mod zoom;
 
 pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
-#[allow(unused_imports)] // until the three parts of 0.2.0 are together
 pub use coaching::{
-    MomentNote, OfficialResult, OfficialStatus, PictureCue, SpokenDrawing, TalkView, ViewCue,
-    VoiceOver,
+    MomentNote, OfficialResult, OfficialStatus, TalkView, VoiceOver, notes_playing,
 };
 #[cfg(feature = "ffmpeg")]
 pub use cut::VideoPart;

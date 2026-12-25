@@ -75,7 +75,11 @@ impl Controller {
     pub(in crate::app) fn seek_master(&self, frame: i64) {
         self.end_replay();
         let (lo, hi) = self.compare_range();
-        self.state.borrow_mut().compare.master = frame.clamp(lo, hi);
+        {
+            let mut st = self.state.borrow_mut();
+            st.compare.master = frame.clamp(lo, hi);
+            st.compare.played_to = None;
+        }
         self.refresh_compare_frame();
     }
 
@@ -137,6 +141,7 @@ impl Controller {
                         section,
                     );
                     st.compare.master = next;
+                    st.compare.played_to = Some(next);
                     ended
                 };
                 if at_end {

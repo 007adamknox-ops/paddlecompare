@@ -13,6 +13,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, TimerMode};
 
 use super::convert::{model, path_commands, rgb, strings, sync_model, tick};
+use super::notes_ui::{NotesShown, drawn_notes, note_tick};
 use super::{Controller, format_seconds, next_shuttle, row, to_i32};
 use crate::metrics::{MetricsEvent, MetricsJob, MetricsSide};
 use crate::model::{
@@ -234,6 +235,10 @@ impl Controller {
             .and_then(|i| super::PROXY_WIDTHS.get(i).copied())
             .flatten()
             .unwrap_or(3840);
+        let playing = {
+            let c = &self.state.borrow().compare;
+            c.shuttle != 0 || c.played_to == Some(c.master)
+        };
         let opts = CompareOpts {
             timing: Timing {
                 pauses: b.get_pauses_enabled(),
@@ -263,6 +268,11 @@ impl Controller {
             line_gap: b.get_show_line_gap(),
             hull: b.get_show_hull(),
             hud: b.get_show_hud(),
+            notes: match ui.global::<crate::NotesBridge>().get_show() {
+                false => NotesShown::Off,
+                true if playing => NotesShown::Playing,
+                true => NotesShown::Here,
+            },
             annotations: b.get_show_annotations(),
             mirror_drawings: b.get_mirror_drawings(),
             stabilize: b.get_stabilize(),
@@ -383,6 +393,8 @@ impl Controller {
                 );
             }
         }
+        let notes = self.refresh_compared_notes(&opts).into_iter();
+        ticks.extend(notes.filter_map(|m| note_tick(norm(m))));
         let metric_kind = b.get_metric_kind();
         let (sparkline, drops) = sparkline(&st.compare.metrics, metric_kind, lo, span);
         ticks.extend(drops.into_iter().filter_map(|x| tick(x, 6)));

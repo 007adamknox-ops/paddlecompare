@@ -10,7 +10,7 @@ official times beside your own.
 ### New
 
 - **Notes at a moment.** Write "late on the left stroke" at the picture where it
-  happens (`N`). Notes stand on the timeline and in a list to jump from, show over
+  happens (`A`). Notes stand on the timeline and in a list to jump from, show over
   the video when their moment comes, and are in the PDF report and in videos you
   export.
 - **Voice-over with drawing.** *Overlay & Compare → Coach → Record*: speak while

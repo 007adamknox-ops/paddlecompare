@@ -51,9 +51,9 @@ export component TimelineBar inherits Rectangle {
 
     for t in ticks: Rectangle {
         x: t.pos * root.width - self.width / 2;
-        y: t.kind == 3 || t.kind == 6 || t.kind == 10 ? 0 : root.height - self.height;
-        width: t.kind == 3 ? 4px : 2px;
-        height: t.kind == 3 ? root.height : t.kind == 6 ? root.height - 16px : t.kind == 10 ? 9px : 14px;
+        y: t.kind == 3 || t.kind == 6 || t.kind == 10 || t.kind == 11 ? 0 : root.height - self.height;
+        width: t.kind == 3 ? 4px : t.kind == 11 ? 6px : 2px;
+        height: t.kind == 3 ? root.height : t.kind == 6 ? root.height - 16px : t.kind == 10 ? 9px : t.kind == 11 ? 11px : 14px;
         background: t.kind == 0 ? #50e678
             : t.kind == 1 ? #ff5050
             : t.kind == 2 ? #4ab8ff
@@ -64,6 +64,7 @@ export component TimelineBar inherits Rectangle {
             : t.kind == 8 ? #ffb000
             : t.kind == 9 ? #ff3b3b
             : t.kind == 10 ? #4dd2ff
+            : t.kind == 11 ? #e36bff
             : #ff3b3b90;
     }
 

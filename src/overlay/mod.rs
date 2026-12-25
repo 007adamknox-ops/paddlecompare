@@ -7,8 +7,8 @@
 
 use crate::model::kinematics::{hull_at, pitch_deg};
 use crate::model::{
-    CameraSetup, ClipCut, GateKind, Pt, TelestratorShape, TriggerMarker, WaterFeatureKind,
-    WorldMapper,
+    CameraSetup, ClipCut, GateKind, NormRect, Pt, TelestratorShape, TriggerMarker,
+    WaterFeatureKind, WorldMapper,
 };
 
 pub type Rgba = [u8; 4];
@@ -66,10 +66,31 @@ pub struct VLabel {
     pub boxed: bool,
 }
 
+/// A note written at a moment of a run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VNote {
+    /// Whose run it is about (empty where there is only one).
+    pub who: String,
+    pub text: String,
+    /// That run's colour.
+    pub color: Rgba,
+}
+
+/// Notes at the bottom of a part of the picture (normalised), the first on
+/// top. Long ones go on in the next line, so how high they are is only known
+/// where they are drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VNotes {
+    pub area: NormRect,
+    pub notes: Vec<VNote>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene {
     pub paths: Vec<VPath>,
     pub labels: Vec<VLabel>,
+    /// Added last: `map_into` and crops leave them out.
+    pub notes: Vec<VNotes>,
 }
 
 impl Scene {
@@ -86,6 +107,14 @@ impl Scene {
     pub fn extend(&mut self, other: Scene) {
         self.paths.extend(other.paths);
         self.labels.extend(other.labels);
+        self.notes.extend(other.notes);
+    }
+
+    /// Puts notes at the bottom of `area`, if there are any.
+    pub fn add_notes(&mut self, area: NormRect, notes: Vec<VNote>) {
+        if !notes.is_empty() {
+            self.notes.push(VNotes { area, notes });
+        }
     }
 
     pub fn polyline(&mut self, points: Vec<Pt>, color: Rgba, width: f32, dashed: bool) {
@@ -380,6 +409,8 @@ pub struct SetupLayers {
     pub roi: bool,
 }
 
+/// A note of the only run there is, as on the timeline.
+pub const NOTE_COLOR: Rgba = [227, 107, 255, 255];
 pub const MARKER_POINT_COLOR: Rgba = [255, 120, 220, 255];
 pub const MARKER_LINE_COLOR: Rgba = [190, 140, 255, 255];
 

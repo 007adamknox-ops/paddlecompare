@@ -4,7 +4,9 @@
 
 import { Button } from "std-widgets.slint";
 import { AppBridge, CompareBridge, EditorBridge, EditorTool, TeleTool } from "bridge.slint";
+import { NotesBridge } from "notes_bridge.slint";
 import { VoiceBridge } from "voice_bridge.slint";
+import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
 import { TimelineBar } from "widgets/timeline_bar.slint";
 import { CompareLoopButton, EditorLoopButton, SoundButton } from "widgets/transport.slint";
@@ -50,6 +52,7 @@ export component TheatreView inherits Rectangle {
             frame: editor ? EditorBridge.frame : CompareBridge.frame;
             overlay-paths: editor ? EditorBridge.overlay-paths : CompareBridge.overlay-paths;
             overlay-labels: editor ? EditorBridge.overlay-labels : CompareBridge.overlay-labels;
+            notes: editor ? NotesBridge.clip-shown : NotesBridge.compared-shown;
             show-overlays: editor ? EditorBridge.show-overlays : true;
             crosshair: editor ? EditorBridge.active-tool != EditorTool.none : CompareBridge.active-tele-tool != TeleTool.none;
             placeholder: "Nothing to show yet";
@@ -77,7 +80,13 @@ export component TheatreView inherits Rectangle {
             lines: CompareBridge.hud-lines;
             font-size: 16px;
         }
-        if !editor: VoicePill { x: (parent.width - self.width) / 2; refocus => { keys.focus(); } }
+        if !editor && (VoiceBridge.recording || VoiceBridge.playing >= 0): VoicePill { x: (parent.width - self.width) / 2; y: 10px; refocus => { keys.focus(); } }
+
+        if NotesBridge.writing == (editor ? 0 : 1): NoteField {
+            // Above the controls.
+            y: root.height - self.height - 110px;
+            width: min(620px, root.width - 20px);
+        }
 
         // Thin hot zone along the bottom edge that reveals the controls.
         hot := TouchArea {

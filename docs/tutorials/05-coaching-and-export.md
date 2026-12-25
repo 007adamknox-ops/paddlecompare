@@ -1,8 +1,8 @@
-# Tutorial 5: Coach with drawings, then export
+# Tutorial 5: Coach with drawings, notes and your voice, then export
 
 [← Back to the guide](../README.md) · Previous: [Track the boat](04-track-boat-speed-pitch.md) · Next: [Compression inspection →](06-compression-inspection.md)
 
-**You will:** draw lines, arrows, circles, angles and notes on the video, show the boat's path with ghosts, and export stills, videos, a GIF and a one-page PDF report to send to paddlers.
+**You will:** draw lines, arrows, circles, angles and text on the video, write notes at the moments they are about, talk a paddler through the runs, show the boat's path with ghosts, and export stills, videos, a GIF and a PDF report to send to paddlers.
 
 **You need:** a comparison with at least one layer ([tutorial 2](02-compare-two-runs.md)).
 
@@ -20,7 +20,7 @@ The drawing tools are in the **Draw** group of the tool row, above the video in 
    - **Pen** (`R`): drag to draw freehand.
    - **Circle** (`T`): drag from the centre outwards, for example round a wave or a rock.
    - **Angle** (`Y`): click one arm, then the vertex, then the other arm. The angle is written at the vertex; use it for paddle shaft, trunk lean or boat angle.
-   - **Text** (`U`): type your note in the box that appears beside the tools, then click on the video where it should go.
+   - **Text** (`U`): type your text in the box that appears beside the tools, then click on the video where it should go.
    - **Distance** (`M`): drag between two points. Shows metres when the spot is calibrated.
 3. Press `Esc` to put the pen down.
 
@@ -32,19 +32,43 @@ In side by side, top/bottom, grid and pairs layouts, **⧉ All clips** copies a 
 
 Drawings are kept with the project and appear in every export.
 
-## 2. Show the boat's path with ghosts
+## 2. Write notes at the moments that matter
+
+A drawing stays on the picture. A **note** belongs to one moment of one run and shows for a few seconds when the run gets there.
+
+1. Go to the moment, for example a late stroke before gate 3, and press `A`.
+2. With more than one run on screen, click the paddler the note is about.
+3. Type what you see, such as *late on the left stroke*, and press `Enter`.
+
+All notes are listed on the **Coach** page. Click one to go there, or step through them with `,` and `.`. They also show in videos you export, in the PDF report, and in a project you share.
+
+![Notes and voice-overs on the Coach page](../images/panel-coach.png)
+
+## 3. Talk a paddler through it
+
+A **voice-over** keeps your voice together with everything the picture does while you speak.
+
+1. On the **Coach** page, click **Record**. Wait until the time starts to run.
+2. Speak, and use the comparison as you would with the paddler beside you: play, pause, go back, play slowly, draw a line. The bar beside the time shows how loud you are.
+3. Click **Stop**.
+4. Click **▶ Play** to hear it. The picture, the drawings and your voice come back just as they were.
+5. Click **Export video…** for a video to send, or **For phones…** for a small one.
+
+Drawings made while you record belong to the recording: they appear stroke by stroke when it is played, and do not stay on the comparison. More about it: [Voice-over](../reference/overlay-compare.md#voice-over).
+
+## 4. Show the boat's path with ghosts
 
 In the tool row pick **Layout** and click **⁂ Ghosts**. Faint copies of earlier frames trail behind each boat, like a strobe photo. Set how many copies (**×**) and how many frames apart (**every … frames**).
 
 ![Ghosts](../images/ghosts.jpg)
 
-## 3. Pick what to export
+## 5. Pick what to export
 
-Exports use what you see: the layout, layers, overlays, HUD and drawings. Set the view up first, then:
+Exports use what you see: the layout, layers, overlays, HUD, notes and drawings. Set the view up first, then:
 
 - To export only part of the comparison, move the playhead to the start and click **[ In** on the **Export** page, then to the end and click **Out ]**. The label shows the range; **✕** goes back to the whole comparison.
 
-## 4. Export
+## 6. Export
 
 All export buttons are on the **Export** page of the left-hand panel. Each asks where to save the file.
 
@@ -54,12 +78,12 @@ All export buttons are on the **Export** page of the left-hand panel. Each asks 
 | **Video (MP4)…** | The comparison as a full-quality H.264 video with sound. Choose **1×**, **½×** or **¼×** first for normal speed or slow motion; slow motion keeps the sound, slowed to the same pitch. |
 | **For phones (MP4)…** | A small 720p video for WhatsApp, Instagram or email. |
 | **GIF…** | A short animated GIF. Keep the In / Out range short. Needs the `ffmpeg` program. |
-| **Report (PDF)…** | A one-page report with stills, split times and speed graphs for each run. |
+| **Report (PDF)…** | A report with a still, split times and speed graphs, and the notes of each run. |
 | **Batch: comparison + each layer…** | Pick a folder. The comparison and each layer on its own are exported as separate videos, one after another. |
 
 While an export runs, the status bar at the bottom shows its progress and a **Cancel** button, and you can keep working. Exports always use the original full-quality video, whatever the preview quality is set to.
 
-## 5. Show it on a TV
+## 7. Show it on a TV
 
 - **View ▾ → Pop-out viewer** opens the comparison in its own window. Drag it to the TV or projector and make it full screen; keep working in the main window. Text and line size on it are in *Settings → Pop-out viewer text and lines*.
 - **Theatre mode** (`F`) fills the main window with the video.
