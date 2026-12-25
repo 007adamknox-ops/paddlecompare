@@ -535,8 +535,8 @@ impl Controller {
         }
         if !silent.is_empty() {
             text.push(format!(
-                "The sound of {} was not found. It belongs into the folder \"… voice-overs\" beside the project.",
-                silent.join(", ")
+                "The sound of “{}” was not found. It belongs in the “… voice-overs” folder beside the project.",
+                silent.join("”, “")
             ));
         }
         if let Some(fixed) = &fixed {
