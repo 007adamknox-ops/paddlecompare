@@ -309,7 +309,7 @@ impl Controller {
         self.refresh_compare_frame();
     }
 
-    pub(super) fn update_tele_hint(&self) {
+    pub(in crate::app) fn update_tele_hint(&self) {
         let (tool, _) = self.tele_style();
         let n = self.state.borrow().compare.tele_points.len();
         let hint = match (tool, n) {

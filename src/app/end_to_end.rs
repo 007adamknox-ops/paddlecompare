@@ -1286,7 +1286,12 @@ async fn speaking_script(dir: &Path) {
     assert!(app.c.autosave() && kept());
     wait(300).await;
     assert_eq!(sounds(), 0, "the microphone would hear the video");
+    // The line in progress is nobody's: it is in neither afterwards.
+    k.invoke_canvas_pressed(0.2, 0.7);
+    k.invoke_canvas_dragged(0.4, 0.7);
     press(&app, "Stop the recording");
+    k.invoke_canvas_dragged(0.6, 0.7);
+    k.invoke_canvas_released(0.6, 0.7);
     assert!(!v.get_recording());
     assert_eq!(a.get_error(), "");
     let p = app.project();

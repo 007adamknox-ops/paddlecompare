@@ -296,6 +296,7 @@ mod ffmpeg {
                 }
                 st.compare.drawings = Some(there);
             }
+            self.drop_unfinished_drawing();
             *self.voice.recording.borrow_mut() = Some(Recording {
                 recorder: Recorder::start(microphone, sound),
                 talk,
@@ -459,6 +460,8 @@ mod ffmpeg {
                 b.set_level(0.0);
             });
             self.state.borrow_mut().compare.drawings = None;
+            // Finished later it would be one of the comparison's own.
+            self.drop_unfinished_drawing();
             if ended.seconds < TOO_SHORT {
                 let _ = std::fs::remove_file(&talk.sound);
                 match ended.why {
@@ -476,6 +479,15 @@ mod ffmpeg {
             }
             self.refresh_voices();
             self.refresh_compare_frame();
+        }
+
+        fn drop_unfinished_drawing(&self) {
+            {
+                let c = &mut self.state.borrow_mut().compare;
+                c.tele_points.clear();
+                c.tele_draft = None;
+            }
+            self.update_tele_hint();
         }
 
         /// Stops whatever goes on: a recording is kept, a replay is over.
@@ -625,8 +637,6 @@ mod ffmpeg {
                     moving: false,
                 });
                 st.compare.master = first.master;
-                st.compare.tele_points.clear();
-                st.compare.tele_draft = None;
                 *self.voice.replay.borrow_mut() = Some(Replay {
                     run,
                     talk: talk.clone(),
@@ -636,6 +646,7 @@ mod ffmpeg {
                     master,
                 });
             }
+            self.drop_unfinished_drawing();
             self.with_ui(|ui| {
                 let b = ui.global::<VoiceBridge>();
                 b.set_playing(id);
