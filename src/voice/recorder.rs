@@ -415,7 +415,12 @@ mod tests {
             .output();
         if let Ok(out) = out {
             let text = String::from_utf8_lossy(&out.stdout);
-            assert!(text.starts_with("aac,48000,1\n2.0"), "{text}");
+            // Windows ends its lines in another way.
+            let told: Vec<&str> = text.lines().collect();
+            assert!(
+                matches!(told[..], ["aac,48000,1", long] if long.starts_with("2.0")),
+                "{text}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
