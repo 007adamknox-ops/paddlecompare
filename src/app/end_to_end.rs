@@ -936,6 +936,25 @@ async fn notes_script(dir: &Path) {
     press(&app, "Notes");
     assert_eq!(shown().len(), 1);
 
+    // The viewer for a second screen has it too, and lets it go with the rest.
+    a.invoke_pop_out_viewer();
+    let second = || {
+        let viewer = app.c.viewer.borrow();
+        over(viewer.as_ref().expect("viewer").get_overlay_notes())
+    };
+    assert_eq!(second(), shown());
+    app.c.seek_master(0);
+    assert!(second().is_empty());
+    app.c.seek_master(25);
+    assert_eq!(second().len(), 1);
+    app.c
+        .viewer
+        .borrow_mut()
+        .take()
+        .expect("viewer")
+        .hide()
+        .expect("hide");
+
     // Before its start a run cannot be chosen; the first one can.
     app.c.seek_master(-22);
     app.key("a");
@@ -1410,6 +1429,45 @@ async fn speaking_script(dir: &Path) {
     assert_eq!(a.get_confirm_title(), "Remove \"Voice-over 3\"?");
     a.invoke_confirm_yes();
     assert_eq!(v.get_recordings().row_count(), 2);
+
+    // The app "crashes" in the middle of one, some words after it was last
+    // kept: all of it is there again.
+    press(&app, "Record a voice-over");
+    until("sound", || !v.get_waiting()).await;
+    wait(500).await;
+    assert!(app.c.autosave());
+    let kept = || {
+        let file = fs::read_to_string(dir.join("data/paddlecompare/recovery.json")).expect("file");
+        let file: serde_json::Value = serde_json::from_str(&file).expect("json");
+        file["project"]["voice_overs"][2]["seconds"].as_f64()
+    };
+    let kept = kept().expect("the recording");
+    wait(1000).await;
+    app.ui.hide().expect("hide");
+    drop(app);
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let v = app.ui.global::<VoiceBridge>();
+    assert!(a.get_recovery_available() && !v.get_recording());
+    press(&app, "Restore");
+    until("restore", || !a.get_recovery_available()).await;
+    let p = app.project();
+    assert_eq!(
+        (p.voice_overs.len(), v.get_recordings().row_count()),
+        (3, 3)
+    );
+    let talk = &p.voice_overs[2];
+    assert!(talk.seconds > kept + 0.5, "{} of {kept}", talk.seconds);
+    app.show_tab(1);
+    app.ui.global::<CompareBridge>().set_side_tab(4);
+    wait(20).await;
+    press(&app, &format!("Play {}", talk.name));
+    assert!(v.get_playing() >= 0);
+    wait(300).await;
+    assert_eq!(a.get_error(), "");
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
 }
 
 async fn sharing_script(dir: &Path) {
