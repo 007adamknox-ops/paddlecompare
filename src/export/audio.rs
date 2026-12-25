@@ -91,8 +91,18 @@ fn f32s(bytes: &[u8], n: usize) -> impl Iterator<Item = f32> + '_ {
         .map(|b| f32::from_ne_bytes(*b))
 }
 
+/// When the first frame of the video is shown, on the clock of the file: 0 in
+/// most, but over a second in recordings of some cameras (.ts, .m2ts, .mts).
+fn video_start(input: &ff::format::context::Input) -> f64 {
+    input
+        .streams()
+        .best(ff::media::Type::Video)
+        .filter(|s| s.start_time() != ff::ffi::AV_NOPTS_VALUE)
+        .map_or(0.0, |s| s.start_time() as f64 * f64::from(s.time_base()))
+}
+
 /// Decodes `t0..t1` seconds of `path`'s best audio stream, or `None` if the
-/// file has no audio.
+/// file has no audio. As for frames, 0 is where the video begins.
 pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
     let mut ictx =
         ff::format::input(path).with_context(|| format!("opening {}", path.display()))?;
@@ -101,6 +111,7 @@ pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
     };
     let index = stream.index();
     let tb = f64::from(stream.time_base());
+    let start = video_start(&ictx);
     let mut decoder = ff::codec::context::Context::from_parameters(stream.parameters())?
         .decoder()
         .audio()?;
@@ -118,7 +129,7 @@ pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
         ChannelLayout::STEREO,
         RATE,
     )?;
-    let seek_to = ((t0 - 1.0).max(0.0) * 1_000_000.0) as i64;
+    let seek_to = (((t0 - 1.0).max(0.0) + start) * 1_000_000.0) as i64;
     let _ = ictx.seek(seek_to, ..seek_to);
 
     let len = ((t1 - t0).max(0.0) * f64::from(RATE)).ceil() as usize;
@@ -140,7 +151,7 @@ pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
         let Some(pts) = decoded.pts().or(decoded.timestamp()) else {
             return Ok(false);
         };
-        let t = pts as f64 * tb;
+        let t = pts as f64 * tb - start;
         if t > t1 + 0.5 {
             return Ok(true);
         }
@@ -191,8 +202,83 @@ pub fn decode_range(path: &Path, t0: f64, t1: f64) -> Result<Option<Track>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::path::PathBuf;
+    use std::process::Command;
+
     use super::*;
+
+    /// 4 s of black that turns white two seconds in (frame 50), when a tone
+    /// starts too. In files whose sound or picture begins later than the
+    /// other, or whose clock does not begin at 0. Empty without the ffmpeg
+    /// program.
+    pub(crate) fn flashes(dir: &Path) -> Vec<PathBuf> {
+        const PICTURE: &str =
+            "color=black:s=64x48:r=25:d=4,drawbox=color=white:t=fill:enable='gte(t,1.99)'";
+        let make = |name: &str, starts: [&str; 2], tone: f64, codecs: [&str; 2]| {
+            let path = dir.join(name);
+            let sound = format!("aevalsrc='0.8*gte(t,{tone})*sin(6283*t)':s=48000:d=4");
+            let mut run = Command::new("ffmpeg");
+            run.args(["-v", "error", "-y"]);
+            for (start, input) in starts.into_iter().zip([PICTURE, &sound]) {
+                run.args(["-itsoffset", start, "-f", "lavfi", "-i", input]);
+            }
+            run.args(["-map", "0:v", "-map", "1:a"])
+                .args(["-c:v", codecs[0], "-c:a", codecs[1]])
+                .args(["-g", "10", "-b:a", "128k"])
+                .arg(&path);
+            run.status().is_ok_and(|s| s.success()).then_some(path)
+        };
+        let of_cameras = ["mpeg2video", "aac"];
+        let usual = ["mpeg4", "aac"];
+        [
+            make("plain.mp4", ["0", "0"], 2.0, usual),
+            make("late sound.mp4", ["0", "1"], 1.0, usual),
+            make("late picture.mp4", ["0.5", "0"], 2.5, usual),
+            make("camera.ts", ["0", "0"], 2.0, of_cameras),
+            make("camera.m2ts", ["0", "0"], 2.0, of_cameras),
+            make("hours on.ts", ["7200", "7200"], 2.0, of_cameras),
+        ]
+        .into_iter()
+        .collect::<Option<_>>()
+        .unwrap_or_default()
+    }
+
+    /// Seconds until the first loud sample.
+    pub(crate) fn loud_at(samples: &[f32]) -> Option<f64> {
+        let at = samples.iter().position(|s| s.abs() > 0.3)?;
+        Some(at as f64 / f64::from(RATE))
+    }
+
+    /// The first white frame of a file, and when its tone starts, in frames.
+    pub(crate) fn flash_and_tone(path: &Path) -> (u64, f64) {
+        let mut video = crate::video::open_decoder(path, crate::video::DecodeOptions::export())
+            .expect("decoder");
+        let info = video.info();
+        let white = (0..info.total_frames)
+            .find(|i| video.frame(*i).expect("frame").pixels()[0] > 128)
+            .expect("a flash");
+        let sound = decode_range(path, 0.0, 6.0).expect("read").expect("sound");
+        let tone = loud_at(&sound.left).expect("a tone") * info.fps.as_f64();
+        (white, tone)
+    }
+
+    #[test]
+    fn sound_belongs_to_its_picture_in_every_file() {
+        crate::video::init_backend().expect("init");
+        let dir = std::env::temp_dir().join(format!("rvc-clock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        for path in flashes(&dir) {
+            let (white, tone) = flash_and_tone(&path);
+            assert_eq!(white, 50, "{}", path.display());
+            assert!((tone - 50.0).abs() < 0.5, "{}: {tone}", path.display());
+            // From somewhere in the middle too.
+            let part = decode_range(&path, 1.7, 3.0).expect("read").expect("sound");
+            let tone = loud_at(&part.left).expect("a tone") + 1.7;
+            assert!((tone - 2.0).abs() < 0.02, "{}: {tone} s", path.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// As many action cameras record: 44.1 kHz.
     #[test]

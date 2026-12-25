@@ -932,4 +932,62 @@ mod tests {
             }
         }
     }
+
+    /// Files of cameras whose clock does not begin at 0.
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn shared_runs_keep_sound_and_picture_together() {
+        use crate::export::audio::tests::{flash_and_tone, flashes};
+        crate::video::init_backend().expect("video");
+        let dir = Dir::new("clocks");
+        for (n, video) in flashes(&dir.0).into_iter().enumerate() {
+            let mut p = Project::new();
+            let source = add(&mut p, &video, 100);
+            clip(&mut p, source, "run", [40, 50, 75]);
+            let to = dir.0.join(format!("there/{n}.paddlecompare"));
+            write(p, false, &to, &[], &GO, &|_| {})
+                .expect("write")
+                .expect("not cancelled");
+            let there = Project::load(&unpacked(&to).project).expect("load");
+            let sync = there.clips[0].sync_frame;
+            let (white, tone) = flash_and_tone(&there.sources[0].file_path);
+            assert_eq!(white, sync, "{}", video.display());
+            let off = tone - sync as f64;
+            assert!(off.abs() < 0.7, "{}: {off} frames", video.display());
+        }
+    }
+
+    /// A video that says it is longer than it is, up to its end.
+    #[cfg(feature = "ffmpeg")]
+    #[test]
+    fn a_run_at_the_end_of_a_cut_video_can_be_shared() {
+        crate::video::init_backend().expect("video");
+        let dir = Dir::new("cut");
+        let Some(whole) = crate::export::audio::tests::flashes(&dir.0)
+            .into_iter()
+            .next()
+        else {
+            return; // no ffmpeg program
+        };
+        let cut = dir.0.join("cut.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", "1.32", "-i"])
+            .arg(&whole)
+            .args(["-c", "copy"])
+            .arg(&cut)
+            .status();
+        assert!(made.is_ok_and(|s| s.success()));
+        let frames = video::probe(&cut).expect("probe").total_frames;
+        assert!(frames > 67, "the test needs a file that says too much");
+        let mut p = Project::new();
+        let source = add(&mut p, &cut, frames);
+        clip(&mut p, source, "run", [10, 17, frames - 1]);
+        let to = dir.0.join("there/cut.paddlecompare");
+        write(p, false, &to, &[], &GO, &|_| {})
+            .expect("write")
+            .expect("not cancelled");
+        let there = Project::load(&unpacked(&to).project).expect("load");
+        let c = &there.clips[0];
+        assert_eq!(c.out_frame - c.in_frame, frames - 11);
+    }
 }
