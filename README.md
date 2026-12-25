@@ -27,6 +27,63 @@ comparison.
 
 ![The Clip Editor with gates, river features and a tracked boat](docs/images/clip-editor.jpg)
 
+## Features
+
+**Smooth playback, also on weaker laptops**
+- Low-resolution preview: watch in 540p, 720p or 1080p while you work. Exports still use the full quality.
+- Small preview copies of your videos, made in the background, for quick loading and scrubbing
+- Drops to 720p by itself when the computer can't keep up
+- Uses the graphics card to decode video where it can
+
+**Playback**
+- Frame by frame, forwards and backwards
+- Slow motion in the comparison: 0.1×, 0.25× and 0.5×, with the sound at its normal pitch
+- Loop a whole run, or just one section or gate
+- Zoom and pan, full-window theatre mode, and a second window for a TV or projector
+
+**Videos and clips**
+- Several videos in one project
+- Cut runs into clips without changing the original video
+- Auto-split: finds the runs in a long recording for you
+- Save clips in groups, such as *K1 Men* or *Morning session*, and load a group in one click
+- Paddler, discipline, boat class and notes for each run
+
+**Compare runs**
+- Overlay, side by side, top and bottom, grid or pairs
+- Line runs up on a start line, a gate or a sound such as the start beep
+- Adjust how see-through each run is, or use *Solid boats* to keep every boat clear and blend only the river
+- Split-screen wipe, magnifier, ghost trail and camera-shake correction
+- Close-up that follows the boat
+
+**Times and penalties**
+- Start, split and finish gates drawn on the video
+- Live race clock with splits and the gap between runs
+- Slalom penalties, and simulated 2-second pauses that show what a touch costs
+- Leaderboard, time lost at each gate, and each paddler's *perfect run*
+- Read official times from a results list (PDF or CSV)
+
+**Boat and technique**
+- Automatic boat tracking, with the line each boat took
+- Speed in m/s or km/h, from the track or a GoPro's GPS
+- Graphs of speed, gap and stroke rate
+- Hull pitch, and paddle and body angles
+- Map currents, eddies, waves and the ideal line
+
+**Coaching**
+- Draw lines, arrows, circles, angles, distances and text on the video
+- Written or spoken notes at any moment, which can freeze the video
+- Voice-over: talk and draw while the video plays, then send it as a video
+
+**Export and share**
+- Video (MP4) with sound, also in slow motion or as a small file for phones
+- Pictures, GIFs, PDF reports and spreadsheets (CSV)
+- Share a project and its videos as one file
+
+**Also**
+- Undo and redo, crash recovery, light and dark theme, keyboard shortcuts
+- Compare video quality: PSNR, SSIM and VMAF
+- Free and open source, for Windows, macOS and Linux
+
 ## Headcam and GoPro footage
 
 Runs filmed from the boat can be compared too. Show each run in its own tile, in
