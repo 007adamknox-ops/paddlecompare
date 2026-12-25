@@ -35,6 +35,29 @@ What a paddler could do by putting the best parts of their runs together: the fa
 
 A gate without a time in one of the runs is passed over, so that all runs are measured on the same parts. The filters above the table count here too.
 
+## Official times
+
+After a race the organisers publish a results list. The app can read it and put the official time of each of your runs beside the one you measured. Cut your runs into clips and fill in the paddler and boat class first: that is how the app finds them in the list.
+
+1. Choose **File ▾ → Official times…** and click **Choose a results list…**, or drop the list on the window. It can be a PDF or a CSV file.
+2. On the right is everything the app read. Check a few lines against the list itself.
+3. On the left are your runs. The app has already chosen a time for the runs whose paddler it found in a class that fits the boat class (*MK1* and *WK1* fit K1). It tells first and second runs apart by the time you measured, if that is close. Otherwise it takes your clips in their order. A first name is enough if nobody else in that class has it.
+4. To change a choice, click a run on the left and then a time in the list, which you can search by name or club and narrow down to one class. **✕** takes the time away.
+5. Click **Use these times**. Nothing is changed before that, and `Ctrl+Z` takes it back.
+
+A run that has an official time keeps it when you open another list, so a second race doesn't change the first. To replace it, click the run and choose another time. To take it away for good, open **Official times…** again, click **✕** beside the run and then **Use these times**. No list is needed for that.
+
+The official time is shown in the leaderboard, its CSV export and the PDF report. The CSV file has the difference in a column of its own. The app shows what the list says, even where that is plainly wrong, and never changes the times or penalties you marked yourself.
+
+**Other people in the list.** Only the times of your own runs are kept: the race, class, run, time, penalty, place and the gap to the winner. The names and times of everyone else are gone when the window closes.
+
+### Which lists work
+
+- **PDF:** a list from a timing program, with text that you can select and a row of headings such as *Pos, Name, Club, Start 1, Finish 1, Elapsed 1*. It was tried with one kind only: a sprint with two runs. A scanned or photographed list can't be read.
+- **CSV:** a table with a row of headings, separated by commas, semicolons or tabs. It needs a column for the name (*Name*, or *First name* and *Last name*) and one for the time (*Time*, *Run 1*, *Run 2*, *Elapsed 1* or *Total*). It can also have *Class*, *Club*, *Position*, *Penalty* (or *Pen 1*, *Pen 2*) and *Behind*. An Excel or LibreOffice file has to be saved as CSV first.
+
+No results list of a slalom was there to try it with. If one is not read properly, save it as CSV with these headings.
+
 ## Columns
 
 | Column | Meaning |
@@ -43,6 +66,7 @@ A gate without a time in one of the runs is passed over, so that all runs are me
 | **Penalty** | *Clean*, or the per-gate penalties and their total (for example *G2 +2 = 2 s*). |
 | **Splits (s)** | Time from the start gate to each split gate. |
 | **Run (s)** | Start to finish, without penalties. |
+| **Official (s)** | The time from the race's results list, and in brackets how much longer (+) or shorter (-) it is than the run time you measured. *DNF*, *DNS* and *DSQ* stand for a run that was not finished, not started or disqualified. Only there once a run has an [official time](#official-times). |
 | **Total (s)** | Run time plus penalties. The table starts sorted on this column, fastest first. |
 | **Δ fastest** | Seconds behind the fastest total among the runs shown of the same discipline and class (*fastest* for the leader of each). |
 | **Peak km/h**, **Avg km/h** | Top and average boat speed between start and finish. |

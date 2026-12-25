@@ -540,6 +540,7 @@ mod tests {
         ];
         a.run.paddler_name = "Ann".into();
         a.run.notes = "windy".into();
+        a.run.official = Some(crate::model::OfficialResult::default());
         // The same run from a camera with twice the frame rate, cut shorter.
         let mut b = ClipCut::new(ClipId(2), SourceId(2));
         (b.in_frame, b.out_frame, b.sync_frame) = (1000, 1300, 1020);
@@ -573,5 +574,16 @@ mod tests {
         );
         // Its own cut stays.
         assert_eq!((b.in_frame, b.out_frame, b.sync_frame), (1000, 1300, 1020));
+        // The race gave its time to one run.
+        let all = CopyParts {
+            paddler: true,
+            event: true,
+            notes: true,
+            marks: true,
+            track: true,
+            setup: true,
+        };
+        b.take_over(&a, all, (FrameRate::new(25, 1), FrameRate::new(50, 1)));
+        assert_eq!(b.run.official, None);
     }
 }

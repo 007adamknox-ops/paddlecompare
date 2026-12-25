@@ -57,7 +57,8 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         .unless_unsaved(Pending::Example));
 }
 
-/// Files dropped on the window: a project file opens, videos are imported.
+/// Files dropped on the window: a project file opens, videos are imported, and
+/// a results list is read for its official times.
 /// (winit reports drops on X11/XWayland; native Wayland sessions may not
 /// deliver them, in which case Import… still works.)
 fn bind_file_drop(ctrl: &Rc<Controller>, ui: &AppWindow) {
@@ -141,16 +142,26 @@ impl Controller {
             self.unless_unsaved(Pending::OpenPath(project.clone()));
             return;
         }
+        let ends_in = |p: &PathBuf, endings: &[&str]| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| endings.iter().any(|v| v.eq_ignore_ascii_case(e)))
+        };
+        let results = paths
+            .iter()
+            .find(|p| ends_in(p, crate::results::EXTENSIONS))
+            .cloned();
         let videos: Vec<PathBuf> = paths
             .into_iter()
-            .filter(|p| {
-                p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
-            })
+            .filter(|p| ends_in(p, VIDEO_EXTENSIONS))
             .collect();
         if videos.is_empty() {
-            self.set_status("Nothing to import: choose video files or a project");
+            match results {
+                Some(list) => self.open_results(list),
+                None => self.set_status(
+                    "Nothing to import: choose video files, a project or a results list",
+                ),
+            }
             return;
         }
         self.spawn(move |c| c.import_paths(videos));
@@ -657,6 +668,7 @@ impl Controller {
         self.remember_position();
         self.show_notice("", false);
         self.stop_project_jobs();
+        self.close_results();
         self.project_no.set(self.project_no.get() + 1);
         self.reset_compare_session();
         {

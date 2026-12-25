@@ -3499,6 +3499,7 @@ dependencies = [
  "cpal",
  "crossbeam-channel",
  "ffmpeg-next",
+ "flate2",
  "fontdb",
  "futures-channel",
  "i-slint-backend-testing",

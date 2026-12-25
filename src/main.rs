@@ -18,6 +18,7 @@ mod metrics;
 mod model;
 mod overlay;
 mod render;
+mod results;
 mod share;
 mod solid;
 #[cfg(feature = "ffmpeg")]

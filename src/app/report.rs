@@ -384,16 +384,27 @@ pub fn build(
     // Results table.
     page.text(MARGIN, y, 11.0, true, INK, "Results");
     y -= 14.0;
-    let cols: [(&str, f32); 8] = [
+    // The others move together where there are official times to show.
+    let official = runs.iter().any(|r| r.clip.run.official.is_some());
+    let [clip_x, class_x, penalty_x, run_x, total_x] = if official {
+        [108.0, 182.0, 222.0, 300.0, 412.0]
+    } else {
+        [120.0, 215.0, 255.0, 352.0, 395.0]
+    };
+    let official_x = run_x + 38.0;
+    let mut cols = vec![
         ("#", 0.0),
         ("Paddler", 16.0),
-        ("Clip", 120.0),
-        ("Class", 215.0),
-        ("Penalties", 255.0),
-        ("Run s", 352.0),
-        ("Total s", 395.0),
+        ("Clip", clip_x),
+        ("Class", class_x),
+        ("Penalties", penalty_x),
+        ("Run s", run_x),
+        ("Total s", total_x),
         ("Avg km/h", 478.0),
     ];
+    if official {
+        cols.push(("Official s", official_x));
+    }
     for (name, x) in cols {
         page.text(MARGIN + x, y, 8.0, true, MUTED, name);
     }
@@ -405,10 +416,22 @@ pub fn build(
         let s = &r.summary;
         page.rect(MARGIN + 8.0, y, 5.0, 7.0, r.color);
         page.text(MARGIN, y, 8.5, false, INK, &format!("{}", i + 1));
-        page.text_fit(MARGIN + 16.0, y, (8.5, true, INK), who(r.clip), 100.0);
-        page.text_fit(MARGIN + 120.0, y, (8.5, false, INK), &r.clip.name, 92.0);
+        page.text_fit(
+            MARGIN + 16.0,
+            y,
+            (8.5, true, INK),
+            who(r.clip),
+            clip_x - 20.0,
+        );
+        page.text_fit(
+            MARGIN + clip_x,
+            y,
+            (8.5, false, INK),
+            &r.clip.name,
+            class_x - clip_x - 3.0,
+        );
         page.text(
-            MARGIN + 215.0,
+            MARGIN + class_x,
             y,
             8.5,
             false,
@@ -416,18 +439,28 @@ pub fn build(
             r.clip.run.boat_class.label(),
         );
         page.text_fit(
-            MARGIN + 255.0,
+            MARGIN + penalty_x,
             y,
             (8.5, false, INK),
             &r.clip.run.penalty_label(),
-            94.0,
+            run_x - penalty_x - 3.0,
         );
-        page.text(MARGIN + 352.0, y, 8.5, false, INK, &secs(s.run_time));
+        page.text(MARGIN + run_x, y, 8.5, false, INK, &secs(s.run_time));
+        if let Some(result) = &r.clip.run.official {
+            let text = super::results_ui::official_text(result, s.run_time);
+            page.text_fit(MARGIN + official_x, y, (8.5, false, INK), &text, 72.0);
+        }
         let total = match (s.total_time, best) {
             (Some(t), Some(b)) if t > b => format!("{t:.2} (+{:.2})", t - b),
             (t, _) => secs(t),
         };
-        page.text_fit(MARGIN + 395.0, y, (8.5, true, INK), &total, 80.0);
+        page.text_fit(
+            MARGIN + total_x,
+            y,
+            (8.5, true, INK),
+            &total,
+            475.0 - total_x,
+        );
         page.text(
             MARGIN + 478.0,
             y,
@@ -715,6 +748,19 @@ mod tests {
         p.comparison.clear();
         let colors: Vec<_> = runs(&p).iter().map(|r| r.color).collect();
         assert_eq!(colors, [layer_color(0), layer_color(1), layer_color(2)]);
+
+        // Official times get a column of their own once there are some.
+        let has = |pages: &[Page], text: &str| {
+            let bytes = crate::export::pdf::document_bytes(pages);
+            String::from_utf8_lossy(&bytes).contains(text)
+        };
+        assert!(!has(&pages, "(Official s)"));
+        p.clips[0].run.official = Some(crate::model::OfficialResult {
+            seconds: Some(80.25),
+            ..Default::default()
+        });
+        let pages = build(&p, "Demo", None, "2026-12-08");
+        assert!(has(&pages, "(Official s)") && has(&pages, "(80.25 \\(+0.25\\))"));
 
         let bytes = crate::export::pdf::document_bytes(&pages);
         assert!(bytes.starts_with(b"%PDF-1.4"));

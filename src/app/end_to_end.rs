@@ -18,7 +18,10 @@ use crate::engine::RenderEngine;
 use crate::export::{ExportEvent, ExportFrame, ExportJob, ExportKind};
 use crate::model::{HullKeyFrame, Project, Pt};
 use crate::updates::Update;
-use crate::{AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, SettingsBridge};
+use crate::{
+    AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, ResultsBridge,
+    SettingsBridge,
+};
 
 const DIR: &str = "RVC_TEST_DIR";
 
@@ -264,6 +267,21 @@ fn a_project_goes_to_somebody_else_in_one_file() {
         );
         video(&dir.join("a.mp4"), "320x180", 25, 8, 440)
             && video(&dir.join("b.mp4"), "320x180", 25, 4, 880)
+    });
+}
+
+/// The file dialog is a stand-in that chooses what is written in `answer`.
+#[test]
+fn official_times_come_beside_the_measured_ones() {
+    run_apart("official", |dir| {
+        program(
+            &dir.join("bin/zenity"),
+            &format!("cat '{}/answer'", dir.display()),
+        );
+        let list = crate::results::tests::race_pdf();
+        fs::write(dir.join("results.pdf"), &list).expect("list");
+        fs::write(dir.join("half.pdf"), &list[..list.len() / 2]).expect("half");
+        video(&dir.join("run.mp4"), "320x180", 25, 4, 440)
     });
 }
 
@@ -661,6 +679,199 @@ fn slow_playback() {
 #[ignore = "run by a_project_goes_to_somebody_else_in_one_file"]
 fn sharing() {
     play(|dir| async move { sharing_script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by official_times_come_beside_the_measured_ones"]
+fn official() {
+    play(|dir| async move { official_script(&dir).await });
+}
+
+async fn official_script(dir: &Path) {
+    use crate::model::{GateKind, LineSeg, TriggerGate};
+    use slint::platform::Key;
+    let app = start();
+    let (a, e) = (
+        app.ui.global::<AppBridge>(),
+        app.ui.global::<EditorBridge>(),
+    );
+    let (r, l) = (
+        app.ui.global::<ResultsBridge>(),
+        app.ui.global::<LeaderboardBridge>(),
+    );
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    app.ui
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    r.invoke_start();
+    assert!(!r.get_open(), "there is no run yet");
+    let run = vec![dir.join("run.mp4")];
+    app.c.spawn(move |c| c.import_paths(run));
+    until("import", || app.project().sources.len() == 1).await;
+    // Three seconds from start to finish; the second one stays open.
+    for (id, kind) in [(901, GateKind::Start), (902, GateKind::Finish)] {
+        app.c
+            .state
+            .borrow_mut()
+            .project
+            .setup
+            .gates
+            .push(TriggerGate {
+                id,
+                name: "Gate".into(),
+                kind,
+                line: LineSeg::default(),
+                distance_m: None,
+            });
+    }
+    for name in ["One", "Two"] {
+        app.cut(0, name, [0, 10, 90]);
+        e.set_paddler("EXAMPLE, Ann".into());
+        e.invoke_run_edited();
+        app.c
+            .state
+            .borrow_mut()
+            .editor
+            .draft
+            .gate_frames
+            .extend([(901, 5), (902, 80)]);
+        app.c.commit_draft();
+    }
+    wait(1000).await; // an undo step of its own
+    let official = || {
+        let p = app.project();
+        let runs = p.clips.iter().map(|c| c.run.official.clone());
+        runs.map(|o| o.map(|o| (o.run, o.seconds)))
+            .collect::<Vec<_>>()
+    };
+
+    r.invoke_start();
+    assert!(r.get_open());
+    fs::write(
+        dir.join("answer"),
+        dir.join("results.pdf").display().to_string(),
+    )
+    .expect("answer");
+    press(&app, "Choose a results list…");
+    until("the list", || !r.get_title().is_empty()).await;
+    assert_eq!(r.get_title(), "Weir Cup 2030 · 8 boats in 3 classes");
+    assert_eq!((r.get_rows().row_count(), r.get_problem()), (8, "".into()));
+    wait(20).await;
+    assert!(
+        app.unnamed_controls().is_empty(),
+        "{:?}",
+        app.unnamed_controls()
+    );
+    let clip = |i| r.get_clips().row_data(i).expect("clip");
+    assert_eq!(clip(0).measured, "measured 3.00");
+    assert_eq!(clip(0).official, "59.22 (+56.22)");
+    assert_eq!(clip(1).source, "Ann Example · WK1, run 2, place 1 of 3");
+
+    // Another choice, by hand; the search finds it whatever the accents.
+    r.set_search("bea muhlen".into());
+    r.invoke_filter();
+    assert_eq!(r.get_rows().row_count(), 1);
+    r.set_search("".into());
+    r.set_class_index(2);
+    r.invoke_filter();
+    assert_eq!(r.get_rows().row_count(), 3, "all of MC2");
+    r.set_class_index(0);
+    r.invoke_filter();
+    r.set_clip_index(1);
+    wait(20).await;
+    press(&app, "Bèa Sämple, run 1, 60.69");
+    assert_eq!(clip(1).official, "60.69 (+57.69)");
+    press(&app, "Take away the official time of One");
+    assert_eq!(clip(0).official, "");
+    r.set_clip_index(0);
+    wait(20).await;
+    press(&app, "Ann Example, run 1, 59.22");
+
+    // Nothing is kept before Enter, the main button; then only the two times.
+    assert_eq!(official(), [None, None]);
+    app.key(Key::Return);
+    assert!(!r.get_open(), "{}", app.status());
+    let both = [Some((1, Some(59.22))), Some((1, Some(60.69)))];
+    assert_eq!(official(), both);
+    assert!(app.c.results.borrow().is_none() && r.get_rows().row_count() == 0);
+    e.invoke_add_gate_penalty(3, 2);
+    assert_eq!(official(), both, "the clip in the editor has it too");
+    let file = dir.join("race.json");
+    app.project().save(&file).expect("save");
+    let saved = fs::read_to_string(&file).expect("read");
+    assert!(saved.contains("Weir Cup 2030"));
+    a.invoke_report_problem();
+    a.set_problem_open(false);
+    let report = a.get_problem_text();
+    for name in [
+        "Specimen",
+        "Placeholder",
+        "Tester",
+        "Sample",
+        "Sämple",
+        "Upper Weir",
+    ] {
+        assert!(!saved.contains(name) && !report.contains(name), "{name}");
+    }
+
+    // The leaderboard has a column more, beside the measured time.
+    app.show_tab(2);
+    let cells = |i: usize| {
+        let row = l.get_rows().row_data(i).expect("row");
+        row.iter().map(|c| String::from(c.text)).collect::<Vec<_>>()
+    };
+    assert_eq!(cells(0)[6..8], ["3.00", "59.22 (+56.22)"]);
+    l.invoke_sort_by(7, false);
+    assert_eq!(cells(0)[7], "60.69 (+57.69)");
+
+    // It can be undone, and taken away again.
+    wait(1000).await;
+    a.invoke_undo();
+    assert_eq!(official(), [None, None]);
+    app.show_tab(2);
+    assert_eq!(cells(0).len(), 12);
+    a.invoke_redo();
+    assert_eq!(official(), both);
+    r.invoke_start();
+    wait(20).await;
+    assert_eq!(clip(0).source, "Weir Cup 2030 · WK1, run 1, place 1 of 3");
+    press(&app, "Take away the official time of Two");
+    press(&app, "Use these times");
+    assert_eq!(official(), [both[0], None]);
+    wait(20).await;
+    // Without a screen Slint only takes the window down when it looks for it,
+    // and one that was never gone does not take the keyboard again.
+    let mut left = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+        &app.ui,
+        "Use these times",
+    );
+    assert!(left.next().is_none());
+
+    // Dropped on the window, a list leaves what is there as it is and offers
+    // the other run to the other clip.
+    super::open_files(vec![dir.join("results.pdf")]);
+    until("the dropped list", || !r.get_title().is_empty()).await;
+    assert_eq!(clip(0).official, "59.22 (+56.22)");
+    assert_eq!(clip(1).official, "60.65 (+57.65)");
+
+    // One that cannot be read says so there, and changes nothing.
+    super::open_files(vec![dir.join("half.pdf")]);
+    until("the problem", || !r.get_problem().is_empty()).await;
+    assert!(r.get_problem().contains("half.pdf"), "{}", r.get_problem());
+    assert_eq!((r.get_rows().row_count(), a.get_error()), (8, "".into()));
+    app.key(Key::Escape);
+    assert!(!r.get_open());
+    assert_eq!(official(), [both[0], None]);
+
+    // Another project closes the window.
+    r.invoke_start();
+    app.c.state.borrow_mut().dirty = false;
+    app.c.open_path(file);
+    until("the project", || app.title() == "race").await;
+    assert!(!r.get_open());
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
 }
 
 async fn sharing_script(dir: &Path) {

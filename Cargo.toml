@@ -69,6 +69,8 @@ ureq = "3"
 semver = "1"
 # Shared projects are zip files. The same version as velopack uses.
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
+# Unpacks the text of PDF results lists. The same version as zip and png use.
+flate2 = "1.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

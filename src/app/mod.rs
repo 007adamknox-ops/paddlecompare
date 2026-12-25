@@ -322,6 +322,8 @@ pub struct Controller {
     /// Sound of the view that is playing.
     sound: RefCell<Option<sound_ui::Playing>>,
     updates: RefCell<updates_ui::Updates>,
+    /// What is in the open "Official times" window.
+    results: RefCell<Option<results_ui::Session>>,
 }
 
 impl Controller {
@@ -386,6 +388,7 @@ impl Controller {
             compare_timer: Timer::default(),
             sound: RefCell::new(None),
             updates: RefCell::default(),
+            results: RefCell::default(),
         });
         CONTROLLER.with(|c| *c.borrow_mut() = Rc::downgrade(&this));
 

@@ -2,6 +2,7 @@
 
 import { Button, ComboBox, LineEdit, StandardTableView } from "std-widgets.slint";
 import { LeaderboardBridge } from "bridge.slint";
+import { ResultsBridge } from "results_bridge.slint";
 import { Shortcut, ViewKeys } from "widgets/keys.slint";
 import { SpeedGraph } from "widgets/speed_graph.slint";
 import { TabStrip } from "widgets/tab_strip.slint";
@@ -59,7 +60,21 @@ export component Leaderboard inherits ViewKeys {
         table := StandardTableView {
             vertical-stretch: 1;
             // The headings fit in the smallest window; the splits take most of any extra room.
-            columns: [
+            columns: ResultsBridge.any-official ? [
+                { title: "Paddler", min-width: 92px, horizontal-stretch: 1 },
+                { title: "Clip", min-width: 84px, horizontal-stretch: 1 },
+                { title: "Discipline", min-width: 105px, horizontal-stretch: 1 },
+                { title: "Class", min-width: 75px, horizontal-stretch: 1 },
+                { title: "Penalty", min-width: 100px, horizontal-stretch: 1 },
+                { title: "Splits (s)", min-width: 98px, horizontal-stretch: 12 },
+                { title: "Run (s)", min-width: 88px, horizontal-stretch: 1 },
+                { title: "Official (s)", min-width: 122px, horizontal-stretch: 1 },
+                { title: "Total (s)", min-width: 100px, horizontal-stretch: 1 },
+                { title: "Δ fastest", min-width: 96px, horizontal-stretch: 1 },
+                { title: "Peak km/h", min-width: 110px, horizontal-stretch: 1 },
+                { title: "Avg km/h", min-width: 108px, horizontal-stretch: 1 },
+                { title: "Strokes/min", min-width: 118px, horizontal-stretch: 1 },
+            ] : [
                 { title: "Paddler", min-width: 92px, horizontal-stretch: 1 },
                 { title: "Clip", min-width: 84px, horizontal-stretch: 1 },
                 { title: "Discipline", min-width: 105px, horizontal-stretch: 1 },
