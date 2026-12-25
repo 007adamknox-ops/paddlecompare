@@ -13,7 +13,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::export::target::{PartFile, Written};
-use crate::model::{Project, fnv1a};
+use crate::model::{Project, VoiceOver, fnv1a};
 #[cfg(feature = "ffmpeg")]
 use crate::video;
 use crate::voice::files;
@@ -167,15 +167,24 @@ fn add_video(
 
 /// Adds the sound of the voice-overs. Small beside the videos: no progress.
 fn add_voices(project: &mut Project, zip: &mut Zip, cancel: &AtomicBool) -> Result<bool> {
-    for (n, v) in project.voice_overs.iter_mut().enumerate() {
+    let own_name = |v: &VoiceOver| {
+        let own = v.sound.file_name()?.to_str()?;
+        files::is_name(own).then(|| own.to_owned())
+    };
+    let own: Vec<_> = project.voice_overs.iter().map(own_name).collect();
+    let mut used: Vec<String> = Vec::new();
+    for (v, name) in project.voice_overs.iter_mut().zip(&own) {
         // Its own name is no other recording's, in whatever project it ends up.
-        let own = v.sound.file_name().unwrap_or_default().to_string_lossy();
-        let name = if files::is_name(&own) {
-            own.into_owned()
-        } else {
-            format!("voice-{}.m4a", n + 1)
+        let free = |n: &String| !used.contains(n);
+        let made_up = || {
+            (1..)
+                .map(|n| format!("voice-{n}.m4a"))
+                .find(|n| free(n) && !own.iter().flatten().any(|o| o == n))
         };
+        let name = name.clone().filter(free).or_else(made_up);
+        let name = name.context("no name for a recording")?;
         let entry = format!("{VOICES}{name}");
+        used.push(name);
         if !add_file(zip, &entry, &v.sound, cancel, |_| {})? {
             return Ok(false);
         }
@@ -529,7 +538,7 @@ mod tests {
 
     use super::*;
     use crate::model::{
-        ClipCut, ClipId, ComparisonLayer, FrameRate, SourceId, SourceVideo, TalkView, VoiceOver,
+        ClipCut, ClipId, ComparisonLayer, FrameRate, SourceId, SourceVideo, TalkView,
     };
 
     static GO: AtomicBool = AtomicBool::new(false);
@@ -726,10 +735,12 @@ mod tests {
         }
         let [a, b] = [p.clips[0].id.0, p.clips[1].id.0];
         for (name, file, clips) in [
-            ("One", "voice-17.m4a", &[a][..]),
+            ("One", "voice-1.m4a", &[a][..]),
             ("Both", "my own words.m4a", &[a, b]),
+            ("Again", "elsewhere/voice-1.m4a", &[a, b]),
         ] {
             let sound = dir.0.join(file);
+            fs::create_dir_all(sound.parent().expect("folder")).expect("folder");
             fs::write(&sound, name).expect("sound");
             p.voice_overs.push(voice_over(name, sound, clips));
         }
@@ -746,8 +757,9 @@ mod tests {
         assert_eq!(
             sounds,
             [
-                (folder.join("voice-17.m4a"), "One".to_owned()),
-                (folder.join("voice-2.m4a"), "Both".to_owned())
+                (folder.join("voice-1.m4a"), "One".to_owned()),
+                (folder.join("voice-2.m4a"), "Both".to_owned()),
+                (folder.join("voice-3.m4a"), "Again".to_owned())
             ]
         );
         // They are where saving puts them.
