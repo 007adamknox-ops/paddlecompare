@@ -12,16 +12,97 @@ use super::{
 
 /// A remark at one frame of a clip's own video, so that it stays with the
 /// moment whatever the clip is lined up on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MomentNote {
     pub frame: u64,
     pub text: String,
+    /// How long it stays on screen, in seconds. By itself as long as it takes
+    /// to read, or to hear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+    /// The video waits here for that long.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub freeze: bool,
+    /// Spoken as well, or instead of written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<NoteVoice>,
 }
 
-/// For how long a note shows while the run is playing, in seconds of the run.
-const NOTE_SECONDS: f64 = 3.0;
-/// And how many of a run at most, so that they never cover the picture.
+/// The spoken part of a note.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NoteVoice {
+    /// The sound file, which belongs to the app and not to the user's videos.
+    pub sound: PathBuf,
+    /// Where it is relative to the project file: only filled in when saving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<PathBuf>,
+    pub seconds: f64,
+}
+
+impl NoteVoice {
+    /// A note is a remark and not a talk, in seconds.
+    pub const LONGEST: f64 = 300.0;
+}
+
+/// A sound file that belongs to a project, wherever in it that is.
+pub struct SoundFile<'a> {
+    pub sound: &'a mut PathBuf,
+    pub relative_path: &'a mut Option<PathBuf>,
+    /// What the user knows it as.
+    pub name: String,
+}
+
+/// The shortest and longest time a note can be given, in seconds.
+pub const NOTE_TIMES: (f64, f64) = (0.5, 60.0);
+/// How many notes of a run show at once, so that they never cover the picture.
 const NOTES_AT_ONCE: usize = 3;
+
+/// How the video goes on while notes are to be seen in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NotesPlaying {
+    /// Seconds of the run per second.
+    pub speed: f64,
+    /// Whether it waits at the notes that say so.
+    pub freezes: bool,
+}
+
+impl MomentNote {
+    #[cfg(test)]
+    pub fn written(frame: u64, text: &str) -> Self {
+        Self {
+            frame,
+            text: text.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.voice.is_none()
+    }
+
+    /// How long it stays on screen if nothing else was chosen: as long as the
+    /// voice speaks, else long enough to notice and read it.
+    pub fn time_by_itself(text: &str, voice: Option<f64>) -> f64 {
+        /// Letters read in a second, slowly.
+        const READ: f64 = 14.0;
+        voice.unwrap_or_else(|| {
+            let read = 1.5 + text.trim().chars().count() as f64 / READ;
+            // In halves, as it can be chosen.
+            ((read * 2.0).ceil() / 2.0).clamp(3.0, 15.0)
+        })
+    }
+
+    /// How long it stays on screen, in seconds. Never less than it is spoken.
+    pub fn shown_for(&self) -> f64 {
+        let voice = self.voice.as_ref().map(|v| v.seconds);
+        match self.seconds {
+            Some(s) => s
+                .clamp(NOTE_TIMES.0, NOTE_TIMES.1)
+                .max(voice.unwrap_or(0.0)),
+            None => Self::time_by_itself(&self.text, voice),
+        }
+    }
+}
 
 impl ClipCut {
     /// The notes within the clip, from In to Out.
@@ -35,18 +116,58 @@ impl ClipCut {
     pub fn note_seconds(&self, note: &MomentNote, fps: FrameRate) -> f64 {
         fps.frame_to_seconds(note.frame as i64 - self.sync_frame as i64)
     }
+
+    /// The sound files of its notes.
+    pub fn note_sounds_mut(&mut self) -> impl Iterator<Item = SoundFile<'_>> {
+        let name = &self.name;
+        self.moment_notes
+            .iter_mut()
+            .filter_map(|n| n.voice.as_mut())
+            .map(move |v| SoundFile {
+                sound: &mut v.sound,
+                relative_path: &mut v.relative_path,
+                name: format!("a voice note of {name}"),
+            })
+    }
+}
+
+impl Project {
+    /// All sound files that belong to the project.
+    pub fn sounds_mut(&mut self) -> impl Iterator<Item = SoundFile<'_>> {
+        let talks = self.voice_overs.iter_mut().map(|v| SoundFile {
+            sound: &mut v.sound,
+            relative_path: &mut v.relative_path,
+            name: v.name.clone(),
+        });
+        talks.chain(self.clips.iter_mut().flat_map(ClipCut::note_sounds_mut))
+    }
+
+    /// Where they are.
+    pub fn sounds(&self) -> impl Iterator<Item = &PathBuf> {
+        let notes = self.clips.iter().flat_map(|c| &c.moment_notes);
+        let notes = notes.filter_map(|n| n.voice.as_ref()).map(|v| &v.sound);
+        self.voice_overs.iter().map(|v| &v.sound).chain(notes)
+    }
 }
 
 /// Those of `notes` to be seen while playing at `frame`, which may be between
-/// two frames or past the ends of the clip.
+/// two frames or past the ends of the clip. `waits` says whether the video is
+/// at a note for which it waits.
 pub fn notes_playing<'a>(
     notes: impl Iterator<Item = &'a MomentNote>,
     frame: f64,
     fps: FrameRate,
+    how: NotesPlaying,
+    waits: impl Fn(&MomentNote) -> bool,
 ) -> Vec<&'a MomentNote> {
-    let last = NOTE_SECONDS * fps.as_f64();
     let mut shown: Vec<_> = notes
-        .filter(|n| (-0.5..last).contains(&(frame - n.frame as f64)))
+        .filter(|n| {
+            if n.freeze && how.freezes {
+                return waits(n);
+            }
+            let last = n.shown_for() * how.speed * fps.as_f64();
+            (-0.5..last).contains(&(frame - n.frame as f64))
+        })
         .collect();
     shown.drain(..shown.len().saturating_sub(NOTES_AT_ONCE));
     shown
@@ -54,7 +175,7 @@ pub fn notes_playing<'a>(
 
 impl Project {
     /// The comparison frame at which `layer` comes to a note of its clip.
-    fn note_master(
+    pub(super) fn note_master(
         &self,
         layer: &ComparisonLayer,
         note: &MomentNote,
@@ -83,14 +204,14 @@ impl Project {
     }
 
     /// The notes of `layer` at comparison frame `master`, where it shows
-    /// `sample`. With `playing` also those just gone by.
+    /// `sample`. While `playing` also those just gone by.
     pub fn layer_notes(
         &self,
         layer: &ComparisonLayer,
         sample: &LayerSample,
         master: i64,
         timing: Timing,
-        playing: bool,
+        playing: Option<NotesPlaying>,
     ) -> Vec<&MomentNote> {
         let Some(clip) = self.clip(layer.clip_id) else {
             return Vec::new();
@@ -98,10 +219,12 @@ impl Project {
         let Some(fps) = self.clip_source(clip).map(|s| s.fps) else {
             return Vec::new();
         };
-        if playing {
+        if let Some(how) = playing {
             // The clip's time goes on while its first or last frame is held.
             let frame = clip.sync_frame as f64 + sample.clip_seconds * fps.as_f64();
-            return notes_playing(clip.kept_notes(), frame, fps);
+            return notes_playing(clip.kept_notes(), frame, fps, how, |n| {
+                self.note_master(layer, n, timing) == Some(master)
+            });
         }
         // Between clips of different frame rates, a note's own frame may
         // never be shown: it is then at the comparison frame nearest to it.
@@ -646,6 +769,10 @@ pub mod tests {
 
     #[test]
     fn a_note_shows_at_its_moment_and_a_little_longer_while_playing() {
+        const REAL: NotesPlaying = NotesPlaying {
+            speed: 1.0,
+            freezes: true,
+        };
         let mut p = two_runs();
         p.clips[0].set_note(200, "at the last frame");
         p.clips[1].set_note(121, "between two frames of the first");
@@ -657,20 +784,18 @@ pub mod tests {
         };
         for (_, i, note) in p.compared_notes(timing) {
             let at = p.note_master(&p.comparison[i], note, timing).expect("at");
-            let paused = [at - 1, at, at + 1].map(|m| seen(i, m, false));
+            let paused = [at - 1, at, at + 1].map(|m| seen(i, m, None));
             assert_eq!(paused, [0, 1, 0], "layer {i}");
             // Also where the clip has ended and its last frame is held.
-            let playing = [at - 1, at, at + 74, at + 76].map(|m| seen(i, m, true));
+            let last = at + (note.shown_for() * 25.0) as i64;
+            let playing = [at - 1, at, last - 1, last + 1].map(|m| seen(i, m, Some(REAL)));
             assert_eq!(playing, [0, 1, 1, 0], "layer {i}");
         }
         // Written close together, only the latest are shown.
         let many: Vec<MomentNote> = (0..10)
-            .map(|frame| MomentNote {
-                frame,
-                text: "x".into(),
-            })
+            .map(|frame| MomentNote::written(frame, "x"))
             .collect();
-        let shown = notes_playing(many.iter(), 8.0, FrameRate::new(25, 1));
+        let shown = notes_playing(many.iter(), 8.0, FrameRate::new(25, 1), REAL, |_| false);
         let frames: Vec<u64> = shown.iter().map(|n| n.frame).collect();
         assert_eq!(frames, [6, 7, 8]);
     }
@@ -694,6 +819,25 @@ pub mod tests {
         assert_eq!(version(&p), 3);
         p.clips[0].set_note(5, "paddle left");
         assert_eq!(version(&p), 4);
+        // What came with 0.2.1 would be lost in 0.2.0.
+        let sound = dir.join("talks/gate 3.m4a");
+        let voice = NoteVoice {
+            sound: sound.clone(),
+            seconds: 2.0,
+            ..NoteVoice::default()
+        };
+        for change in [
+            |n: &mut MomentNote, _: &NoteVoice| n.freeze = true,
+            |n: &mut MomentNote, _: &NoteVoice| n.seconds = Some(5.0),
+            |n: &mut MomentNote, v: &NoteVoice| n.voice = Some(v.clone()),
+        ] {
+            let plain = p.clips[0].moment_notes[0].clone();
+            change(&mut p.clips[0].moment_notes[0], &voice);
+            assert_eq!(version(&p), 5);
+            let there = Project::load(&file).expect("opens");
+            assert_eq!(there.clips[0].moment_notes.len(), 1);
+            p.clips[0].moment_notes[0] = plain;
+        }
         p.clips[0].moment_notes.clear();
         p.clips[1].run.official = Some(OfficialResult {
             seconds: Some(52.87),
@@ -705,6 +849,12 @@ pub mod tests {
         v.sound = dir.join("talks/gate 3.m4a");
         p.voice_overs.push(v.clone());
         assert_eq!(version(&p), 4);
+        p.clips[0].put_note(MomentNote {
+            frame: 7,
+            voice: Some(voice),
+            ..MomentNote::default()
+        });
+        assert_eq!(version(&p), 5);
 
         // The folder is moved as a whole: the sound is found again.
         let moved = dir.with_extension("moved");
@@ -713,7 +863,9 @@ pub mod tests {
         let mut there = Project::load(&moved.join("day.vcproj.json")).expect("opens");
         assert_eq!(there.find_beside(&moved), 0, "only videos are counted");
         v.sound = moved.join("talks/gate 3.m4a");
-        assert_eq!(there.voice_overs, [v]);
+        assert_eq!(there.voice_overs, [v.clone()]);
+        let spoken = there.clips[0].moment_notes[0].voice.as_ref();
+        assert_eq!(spoken.map(|s| &s.sound), Some(&v.sound));
         assert!(there.alloc_id() > 900);
         let _ = std::fs::remove_dir_all(&moved);
     }

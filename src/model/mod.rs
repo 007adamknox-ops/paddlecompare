@@ -13,6 +13,7 @@ mod project;
 mod run;
 mod setup;
 mod source;
+mod stops;
 pub mod strokes;
 mod telestrator;
 pub mod timeline;
@@ -21,7 +22,8 @@ mod zoom;
 pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
 pub use coaching::{
-    MomentNote, OfficialResult, OfficialStatus, TalkView, VoiceOver, notes_playing,
+    MomentNote, NoteVoice, NotesPlaying, OfficialResult, OfficialStatus, TalkView, VoiceOver,
+    notes_playing,
 };
 #[cfg(feature = "ffmpeg")]
 pub use cut::VideoPart;
@@ -35,5 +37,6 @@ pub use setup::{
     CameraSetup, GateKind, TriggerGate, TriggerMarker, WaterFeatureKind, WaterFeatureOverlay,
 };
 pub use source::{FrameRate, SourceId, SourceVideo};
+pub use stops::{NotePlan, NoteStop, Said, note_stops, stops_on_way};
 pub use telestrator::{Annotation, TelestratorShape};
 pub use zoom::{MAX_ZOOM, ZoomMode, ZoomPath, zoom_rect};

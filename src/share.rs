@@ -13,7 +13,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::export::target::{PartFile, Written};
-use crate::model::{Project, VoiceOver, fnv1a};
+use crate::model::{Project, fnv1a};
 #[cfg(feature = "ffmpeg")]
 use crate::video;
 use crate::voice::files;
@@ -65,7 +65,7 @@ pub fn write(
             bail!("{} was not found. Locate it first", s.display_name);
         }
     }
-    for v in &project.voice_overs {
+    for v in project.sounds_mut() {
         // Never another file, whatever a project from somebody else says.
         let ours = v.sound.file_name().and_then(|n| n.to_str());
         if !ours.is_some_and(files::is_name) || !v.sound.is_file() {
@@ -167,15 +167,15 @@ fn add_video(
     add_file(zip, &format!("{VIDEOS}{name}"), path, cancel, tick)
 }
 
-/// Adds the sound of the voice-overs. Small beside the videos: no progress.
+/// Adds the sound of the voice-overs and voice notes. Small beside the videos: no progress.
 fn add_voices(project: &mut Project, zip: &mut Zip, cancel: &AtomicBool) -> Result<bool> {
-    let own_name = |v: &VoiceOver| {
-        let own = v.sound.file_name()?.to_str()?;
+    let own_name = |sound: &PathBuf| {
+        let own = sound.file_name()?.to_str()?;
         files::is_name(own).then(|| own.to_owned())
     };
-    let own: Vec<_> = project.voice_overs.iter().map(own_name).collect();
+    let own: Vec<_> = project.sounds().map(own_name).collect();
     let mut used: Vec<String> = Vec::new();
-    for (v, name) in project.voice_overs.iter_mut().zip(&own) {
+    for (v, name) in project.sounds_mut().zip(&own) {
         // Its own name is no other recording's, in whatever project it ends up.
         let free = |n: &String| !used.contains(n);
         let made_up = || {
@@ -187,11 +187,11 @@ fn add_voices(project: &mut Project, zip: &mut Zip, cancel: &AtomicBool) -> Resu
         let name = name.context("no name for a recording")?;
         let entry = format!("{VOICES}{name}");
         used.push(name);
-        if !add_file(zip, &entry, &v.sound, cancel, |_| {})? {
+        if !add_file(zip, &entry, v.sound, cancel, |_| {})? {
             return Ok(false);
         }
-        v.sound = entry.into();
-        v.relative_path = None;
+        *v.sound = entry.into();
+        *v.relative_path = None;
     }
     Ok(true)
 }
@@ -494,20 +494,26 @@ fn unpack_into(
         .sum();
     let mut done = 0;
     let voices = files::beside(project_file);
-    if !project.voice_overs.is_empty() {
+    if project.sounds().next().is_some() {
         fs::create_dir(&voices)?;
     }
-    let from_videos = project.sources.iter_mut().map(|s| {
+    // Each with what the user knows it as.
+    let mut wanted = Vec::new();
+    for s in &mut project.sources {
         s.relative_path = None;
-        let folder = (VIDEOS, dir.join(VIDEOS), is_entry_name as fn(&str) -> bool);
-        (&s.display_name, &mut s.file_path, folder)
-    });
-    let from_voices = project.voice_overs.iter_mut().map(|v| {
-        v.relative_path = None;
-        let folder = (VOICES, voices.clone(), files::is_name as fn(&str) -> bool);
-        (&v.name, &mut v.sound, folder)
-    });
-    for (title, path, (prefix, folder, is_ours)) in from_videos.chain(from_voices) {
+        wanted.push((s.display_name.clone(), s.file_path.clone(), false));
+    }
+    for v in project.sounds_mut() {
+        *v.relative_path = None;
+        wanted.push((v.name, v.sound.clone(), true));
+    }
+    let mut places = Vec::new();
+    for (title, path, is_voice) in wanted {
+        let (prefix, folder, is_ours) = if is_voice {
+            (VOICES, voices.clone(), files::is_name as fn(&str) -> bool)
+        } else {
+            (VIDEOS, dir.join(VIDEOS), is_entry_name as fn(&str) -> bool)
+        };
         // Only the name counts, wherever the project says the file is.
         let name = path
             .to_str()
@@ -532,7 +538,14 @@ fn unpack_into(
         if !copied {
             return Ok(false);
         }
-        *path = to;
+        places.push(to);
+    }
+    let mut places = places.into_iter();
+    for (s, to) in project.sources.iter_mut().zip(&mut places) {
+        s.file_path = to;
+    }
+    for (v, to) in project.sounds_mut().zip(&mut places) {
+        *v.sound = to;
     }
     project.save(project_file)?;
     Ok(true)
@@ -544,7 +557,7 @@ mod tests {
 
     use super::*;
     use crate::model::{
-        ClipCut, ClipId, ComparisonLayer, FrameRate, SourceId, SourceVideo, TalkView,
+        ClipCut, ClipId, ComparisonLayer, FrameRate, SourceId, SourceVideo, TalkView, VoiceOver,
     };
 
     static GO: AtomicBool = AtomicBool::new(false);
@@ -751,22 +764,34 @@ mod tests {
             fs::write(&sound, name).expect("sound");
             p.voice_overs.push(voice_over(name, sound, clips));
         }
+        // A note of the second run is spoken.
+        let sound = dir.0.join("voice-7.m4a");
+        fs::write(&sound, "Note").expect("sound");
+        p.clips[1].put_note(crate::model::MomentNote {
+            frame: 5,
+            voice: Some(crate::model::NoteVoice {
+                sound,
+                relative_path: None,
+                seconds: 1.0,
+            }),
+            ..Default::default()
+        });
         let to = dir.0.join("there/day.paddlecompare");
         write(p.clone(), true, &to, &[], &GO, &|_| {}).expect("write");
         let first = unpacked(&to);
         let there = Project::load(&first.project).expect("load");
         let folder = dir.0.join("there/day/day voice-overs");
         let sounds: Vec<_> = there
-            .voice_overs
-            .iter()
-            .map(|v| (v.sound.clone(), fs::read_to_string(&v.sound).expect("read")))
+            .sounds()
+            .map(|sound| (sound.clone(), fs::read_to_string(sound).expect("read")))
             .collect();
         assert_eq!(
             sounds,
             [
                 (folder.join("voice-1.m4a"), "One".to_owned()),
                 (folder.join("voice-5.m4a"), "Both".to_owned()),
-                (folder.join("voice-2.m4a"), "Again".to_owned())
+                (folder.join("voice-2.m4a"), "Again".to_owned()),
+                (folder.join("voice-7.m4a"), "Note".to_owned())
             ]
         );
         // They are where saving puts them.
@@ -785,7 +810,7 @@ mod tests {
 
         // Only one run: what is said about both stays here.
         p.keep_clips(&[ClipId(a)]);
-        assert_eq!(p.voice_overs.len(), 1);
+        assert_eq!((p.voice_overs.len(), p.sounds().count()), (1, 1));
         fs::remove_file(&p.voice_overs[0].sound).expect("remove");
         let gone = write(p, true, &to, &[], &GO, &|_| {}).expect_err("missing");
         assert!(gone.to_string().contains("sound of One"), "{gone}");

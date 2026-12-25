@@ -7,29 +7,42 @@ use slint::{ComponentHandle, Model};
 use super::compare::{COMPARE_TAB, CompareOpts};
 use super::convert::{color, model, rgb, same_rows, tick};
 use super::{Controller, EditorSession, format_seconds, row, to_i32, with_controller};
-use crate::model::{ClipCut, ClipId, LayerSample, MomentNote, Project, SourceId, notes_playing};
+use crate::model::{
+    ClipCut, ClipId, LayerSample, MomentNote, NoteVoice, NotesPlaying, Project, SourceId,
+    notes_playing,
+};
 use crate::overlay::{VNote, VNotes};
 use crate::{
     AppBridge, AppWindow, NoteArea, NoteItem, NoteRun, NoteText, NotesBridge, TimelineTick,
 };
 
 /// Which notes are drawn over the video.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum NotesShown {
     #[default]
     Off,
     /// Those of the frames shown.
     Here,
     /// Those just gone by as well.
-    Playing,
+    Playing(NotesPlaying),
 }
 
 impl NotesShown {
-    /// The same for a video, which is always playing.
-    pub fn in_video(self) -> Self {
+    /// Under a voice-over, where the picture does what it did for the speaker.
+    pub const SPOKEN_OVER: NotesPlaying = NotesPlaying {
+        speed: 1.0,
+        freezes: false,
+    };
+
+    /// The same for a video, which is always playing: `slow` times slower than
+    /// the run was.
+    pub fn in_video(self, slow: u32) -> Self {
         match self {
             Self::Off => Self::Off,
-            Self::Here | Self::Playing => Self::Playing,
+            Self::Here | Self::Playing(_) => Self::Playing(NotesPlaying {
+                speed: 1.0 / f64::from(slow.max(1)),
+                freezes: true,
+            }),
         }
     }
 }
@@ -41,15 +54,86 @@ pub(super) struct Writing {
     /// `None` for a clip that is not saved yet.
     clip: Option<ClipId>,
     source: SourceId,
-    frame: u64,
-    /// What the field held then.
-    before: String,
+    /// What was there then, maybe nothing.
+    before: MomentNote,
+    /// The spoken part, as it is now.
+    pub voice: Option<NoteVoice>,
+    /// Recorded in this field, so that nothing else knows it yet.
+    recorded: bool,
 }
 
 impl Writing {
-    fn is_about(&self, note: &NoteItem) -> bool {
-        to_i32(self.clip.map_or(0, |id| id.0)) == note.clip && to_i32(self.frame) == note.frame
+    fn new(
+        master: Option<i64>,
+        clip: Option<ClipId>,
+        source: SourceId,
+        before: MomentNote,
+    ) -> Self {
+        Self {
+            master,
+            clip,
+            source,
+            voice: before.voice.clone(),
+            before,
+            recorded: false,
+        }
     }
+
+    /// The note as it is in the field now.
+    fn note(&self, b: &NotesBridge) -> MomentNote {
+        MomentNote {
+            frame: self.before.frame,
+            text: b.get_text().trim().to_owned(),
+            seconds: chosen_time(&b.get_seconds()),
+            freeze: b.get_freeze(),
+            voice: self.voice.clone(),
+        }
+    }
+
+    /// Takes the voice away, and its sound if that was recorded just now.
+    fn forget_voice(&mut self) {
+        if let Some(v) = self.voice.take().filter(|_| self.recorded) {
+            let _ = std::fs::remove_file(&v.sound);
+        }
+        self.recorded = false;
+    }
+
+    /// Whether this is worth keeping, and new.
+    fn is_changed(&self, note: &MomentNote) -> bool {
+        *note != self.before && !(note.is_empty() && self.before.is_empty())
+    }
+
+    fn is_about(&self, note: &NoteItem) -> bool {
+        to_i32(self.clip.map_or(0, |id| id.0)) == note.clip
+            && to_i32(self.before.frame) == note.frame
+    }
+}
+
+/// The seconds in the field; `None` for those that come by themselves.
+fn chosen_time(typed: &str) -> Option<f64> {
+    let (least, most) = crate::model::coaching::NOTE_TIMES;
+    let s: f64 = typed.trim().replace(',', ".").parse().ok()?;
+    (s.is_finite() && s > 0.0).then(|| (s.clamp(least, most) * 10.0).round() / 10.0)
+}
+
+/// "3" or "3.5".
+fn seconds_text(s: f64) -> String {
+    let s = format!("{s:.1}");
+    s.strip_suffix(".0").map_or(s.clone(), str::to_owned)
+}
+
+/// What else there is to know of a note in a list.
+fn about(n: &MomentNote) -> String {
+    let time = seconds_text(n.shown_for());
+    let time = match (n.freeze, n.seconds.is_some()) {
+        (true, _) => Some(format!("freezes {time} s")),
+        (false, true) => Some(format!("shows {time} s")),
+        (false, false) => None,
+    };
+    let voice = n.voice.as_ref();
+    let voice = voice.map(|v| format!("voice {}", super::voice_ui::length(v.seconds)));
+    let all: Vec<_> = voice.into_iter().chain(time).collect();
+    all.join(" · ")
 }
 
 /// The tick of a note on a timeline.
@@ -97,12 +181,13 @@ pub(super) fn drawn_notes(
 ) -> Vec<VNote> {
     let playing = match opts.notes {
         NotesShown::Off => return Vec::new(),
-        NotesShown::Here => false,
-        NotesShown::Playing => true,
+        NotesShown::Here => None,
+        NotesShown::Playing(how) => Some(how),
     };
     let [r, g, b] = p.layer_rgb(i);
     p.layer_notes(&p.comparison[i], sample, master, opts.timing, playing)
         .into_iter()
+        .filter(|n| !n.text.is_empty())
         .map(|n| VNote {
             who: run_name(p, i),
             text: n.text.clone(),
@@ -140,7 +225,11 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, b, on_change, |c, n: NoteItem| c.change_note(&n));
     on!(ctrl, b, on_remove, |c, n: NoteItem| {
         let clip = u64::try_from(n.clip).ok().filter(|id| *id > 0).map(ClipId);
-        if c.set_note(clip, u64::try_from(n.frame).unwrap_or(0), "") {
+        let nothing = MomentNote {
+            frame: u64::try_from(n.frame).unwrap_or(0),
+            ..MomentNote::default()
+        };
+        if c.put_note(clip, nothing) {
             c.set_status(format!(
                 "Note removed ({} brings it back)",
                 crate::sys::ctrl!("Z")
@@ -161,6 +250,12 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     });
     on!(ctrl, b, on_done, |c| c.keep_open_note());
     on!(ctrl, b, on_leave, |c| c.close_note());
+    b.on_time_by_itself(|text, voice| {
+        let voice = (voice > 0.0).then_some(f64::from(voice));
+        seconds_text(MomentNote::time_by_itself(&text, voice)).into()
+    });
+    #[cfg(feature = "ffmpeg")]
+    super::note_voice::bind(ctrl, ui);
 }
 
 impl Controller {
@@ -208,13 +303,11 @@ impl Controller {
                 let inside =
                     (ed.mark_in.unwrap_or(0)..=ed.mark_out.unwrap_or(u64::MAX)).contains(&ed.frame);
                 (here.is_some() || inside).then(|| {
-                    let writing = Writing {
-                        master: None,
-                        clip: ed.editing,
-                        source: s.id,
+                    let before = here.cloned().unwrap_or(MomentNote {
                         frame: ed.frame,
-                        before: here.map(|n| n.text.clone()).unwrap_or_default(),
-                    };
+                        ..MomentNote::default()
+                    });
+                    let writing = Writing::new(None, ed.editing, s.id, before);
                     let sync = ed.mark_sync.or(ed.mark_in).unwrap_or(0);
                     let t = s.fps.frame_to_seconds(ed.frame as i64 - sync as i64);
                     (writing, format_seconds(t))
@@ -286,13 +379,18 @@ impl Controller {
             let st = self.state.borrow();
             compared_note(&st.project, run, master, timing, None)
         };
-        let Some(other) = other else { return };
-        // What was typed so far stays.
-        if b.get_text().trim() == was.before {
-            b.set_text(other.before.as_str().into());
-        }
+        let Some(mut other) = other else { return };
         b.set_changing(!other.before.is_empty());
         b.set_run(i);
+        // What was typed and said so far stays.
+        if was.is_changed(&was.note(&b)) || self.note_recording() {
+            if was.voice.is_some() {
+                (other.voice, other.recorded) = (was.voice.take(), was.recorded);
+            }
+            show_voice(&b, other.voice.as_ref());
+        } else {
+            show_note(&b, &other.before);
+        }
         *was = other;
     }
 
@@ -300,7 +398,7 @@ impl Controller {
         self.with_ui(|ui| {
             let b = ui.global::<NotesBridge>();
             b.set_moment(moment.into());
-            b.set_text(writing.before.as_str().into());
+            show_note(&b, &writing.before);
             b.set_changing(!writing.before.is_empty());
             if writing.master.is_some() {
                 b.set_runs(model(runs));
@@ -314,8 +412,19 @@ impl Controller {
         self.focus_note();
     }
 
+    /// The note in the open field has this voice now, recorded just before, or
+    /// none.
+    #[cfg(feature = "ffmpeg")]
+    pub(super) fn set_written_voice(&self, voice: Option<NoteVoice>) {
+        let mut open = self.writing.borrow_mut();
+        let Some(w) = open.as_mut() else { return };
+        self.with_ui(|ui| show_voice(&ui.global::<NotesBridge>(), voice.as_ref()));
+        w.forget_voice();
+        (w.recorded, w.voice) = (voice.is_some(), voice);
+    }
+
     /// Gives the keyboard to the open field.
-    fn focus_note(&self) {
+    pub(super) fn focus_note(&self) {
         self.with_ui(|ui| {
             let b = ui.global::<NotesBridge>();
             b.set_focus_request(b.get_focus_request().wrapping_add(1));
@@ -333,7 +442,10 @@ impl Controller {
     /// Puts the field away with what is in it, and the keyboard back to the
     /// video.
     pub(super) fn close_note(&self) {
-        self.end_writing();
+        self.leave_note_voice();
+        if let Some(mut w) = self.end_writing() {
+            w.forget_voice();
+        }
         self.focus_view();
     }
 
@@ -367,22 +479,21 @@ impl Controller {
     }
 
     fn note_written(&self) -> bool {
-        let text = self
-            .ui
-            .upgrade()
-            .map(|ui| ui.global::<NotesBridge>().get_text().trim().to_owned());
-        let (Some(text), Some(w)) = (text, self.end_writing()) else {
+        self.leave_note_voice();
+        let (Some(ui), Some(w)) = (self.ui.upgrade(), self.end_writing()) else {
             return false;
         };
-        if text == w.before {
+        let note = w.note(&ui.global::<NotesBridge>());
+        if !w.is_changed(&note) {
             return false;
         }
+        let (text, gone) = (note.text.clone(), note.is_empty());
         let there = w.clip.is_some() || {
             let ed = &self.state.borrow().editor;
             ed.editing.is_none() && ed.active == Some(w.source)
         };
-        if there && self.set_note(w.clip, w.frame, &text) {
-            self.set_status(match (w.before.is_empty(), text.is_empty()) {
+        if there && self.put_note(w.clip, note) {
+            self.set_status(match (w.before.is_empty(), gone) {
                 (true, _) => "Note written",
                 (false, true) => "Note removed",
                 (false, false) => "Note changed",
@@ -391,7 +502,7 @@ impl Controller {
             self.end_undo_step();
             return true;
         }
-        if !text.is_empty() {
+        if !gone {
             self.set_error(format!(
                 "A note could not be written, because its clip is not there any more: “{text}”"
             ));
@@ -401,17 +512,17 @@ impl Controller {
 
     /// Writes a note of a clip (`None`: the one being cut) and shows it
     /// everywhere. `false` if there is no such clip.
-    fn set_note(&self, clip: Option<ClipId>, frame: u64, text: &str) -> bool {
+    fn put_note(&self, clip: Option<ClipId>, note: MomentNote) -> bool {
         {
             let mut st = self.state.borrow_mut();
             let st = &mut *st;
             // The clip open in the Clip Editor is a copy that is written back.
             let open = st.editor.editing == clip;
             if open {
-                st.editor.draft.set_note(frame, text);
+                st.editor.draft.put_note(note.clone());
             }
             match clip.and_then(|id| st.project.clip_mut(id)) {
-                Some(c) => c.set_note(frame, text),
+                Some(c) => c.put_note(note),
                 None if open && clip.is_none() => {}
                 None => return false,
             }
@@ -516,6 +627,7 @@ impl Controller {
                     at: -1,
                     time: format_seconds(fps.frame_to_seconds(n.frame as i64 - sync)).into(),
                     text: n.text.as_str().into(),
+                    about: about(n).into(),
                     outside: !inside.contains(&n.frame),
                     ..NoteItem::default()
                 })
@@ -558,6 +670,7 @@ impl Controller {
                     color: rgb(p.layer_rgb(i)),
                     time: format_seconds(fps.frame_to_seconds(at)).into(),
                     text: n.text.as_str().into(),
+                    about: about(n).into(),
                     outside: false,
                 })
                 .collect();
@@ -598,17 +711,34 @@ fn compared_note(
     let there: Option<&MomentNote> = match frame {
         Some(f) => clip.moment_notes.iter().find(|n| n.frame == f),
         None => p
-            .layer_notes(layer, &sample, master, timing, false)
+            .layer_notes(layer, &sample, master, timing, None)
             .into_iter()
             .next(),
     };
-    Some(Writing {
-        master: Some(master),
-        clip: Some(clip.id),
-        source: sample.source,
-        frame: there.map_or(sample.frame, |n| n.frame),
-        before: there.map(|n| n.text.clone()).unwrap_or_default(),
-    })
+    let before = there.cloned().unwrap_or(MomentNote {
+        frame: sample.frame,
+        ..MomentNote::default()
+    });
+    Some(Writing::new(
+        Some(master),
+        Some(clip.id),
+        sample.source,
+        before,
+    ))
+}
+
+/// Puts a note into the field.
+fn show_note(b: &NotesBridge, note: &MomentNote) {
+    b.set_text(note.text.as_str().into());
+    b.set_freeze(note.freeze);
+    b.set_seconds(note.seconds.map(seconds_text).unwrap_or_default().into());
+    show_voice(b, note.voice.as_ref());
+}
+
+fn show_voice(b: &NotesBridge, voice: Option<&NoteVoice>) {
+    let seconds = voice.map_or(0.0, |v| v.seconds);
+    b.set_voice_seconds(seconds as f32);
+    b.set_voice_length(super::voice_ui::length(seconds).into());
 }
 
 /// The notes to draw over the Clip Editor's picture.
@@ -618,12 +748,17 @@ pub(super) fn editor_notes(ed: &EditorSession, project: &Project) -> Vec<VNote> 
     };
     let all = ed.draft.moment_notes.iter();
     let shown = if ed.rolling {
-        notes_playing(all, ed.frame as f64, fps)
+        let how = NotesPlaying {
+            speed: 1.0,
+            freezes: (0..=1).contains(&ed.shuttle),
+        };
+        notes_playing(all, ed.frame as f64, fps, how, |n| n.frame == ed.frame)
     } else {
         all.filter(|n| n.frame == ed.frame).collect()
     };
     shown
         .into_iter()
+        .filter(|n| !n.text.is_empty())
         .map(|n| VNote {
             who: String::new(),
             text: n.text.clone(),

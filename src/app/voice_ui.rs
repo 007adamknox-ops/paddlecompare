@@ -37,14 +37,10 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
 }
 
 impl Controller {
-    /// Puts the sound of the voice-overs beside the project file about to be
+    /// Puts the sound of the voice-overs and voice notes beside the project file about to be
     /// saved at `path`. The project and every step of undo know it there.
     pub(super) async fn bring_voices(&self, path: &Path) -> anyhow::Result<()> {
-        let sounds = || -> Vec<PathBuf> {
-            let st = self.state.borrow();
-            let all = &st.project.voice_overs;
-            all.iter().map(|v| v.sound.clone()).collect()
-        };
+        let sounds = || -> Vec<PathBuf> { self.state.borrow().project.sounds().cloned().collect() };
         let project_no = self.project_no.get();
         loop {
             let here = sounds();
@@ -65,12 +61,23 @@ impl Controller {
             if brought.is_empty() && sounds() == here {
                 return Ok(());
             }
-            for v in &mut self.state.borrow_mut().project.voice_overs {
-                files::follow(&brought, &mut v.sound);
+            {
+                let st = &mut *self.state.borrow_mut();
+                // The clip open in the Clip Editor is a copy.
+                let draft = st.editor.draft.note_sounds_mut();
+                for v in st.project.sounds_mut().chain(draft) {
+                    files::follow(&brought, v.sound);
+                }
             }
             self.history.borrow_mut().voices_moved(&brought);
         }
     }
+}
+
+/// "1:05".
+pub(super) fn length(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// The recovered copy of a recording is as old as the last autosave; what was
@@ -87,7 +94,7 @@ pub(super) fn whole_voices(project: &mut Project) {
 }
 
 #[cfg(feature = "ffmpeg")]
-pub(super) use ffmpeg::Voice;
+pub(super) use ffmpeg::{TOO_SHORT, Voice, meter};
 
 /// Without FFmpeg there are no recordings: nothing to end or to take part in.
 #[cfg(not(feature = "ffmpeg"))]
@@ -100,6 +107,10 @@ mod without {
             false
         }
         pub(in crate::app) fn end_voice(&self) {}
+        pub(in crate::app) fn note_recording(&self) -> bool {
+            false
+        }
+        pub(in crate::app) fn leave_note_voice(&self) {}
         pub(in crate::app) fn end_replay(&self) -> bool {
             false
         }
@@ -125,7 +136,7 @@ mod ffmpeg {
 
     use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 
-    use super::Replayed;
+    use super::{Replayed, length};
     use crate::app::compare::CompareOpts;
     use crate::app::convert::{model, same_rows};
     use crate::app::export_ui::{export_frame, export_path, file_stem};
@@ -141,7 +152,7 @@ mod ffmpeg {
     /// How often a recording goes into the crash-recovery copy.
     const KEPT_EVERY: Duration = Duration::from_secs(10);
     /// Shorter than this it was a mistake, in seconds.
-    const TOO_SHORT: f64 = 0.3;
+    pub const TOO_SHORT: f64 = 0.3;
     /// How often in a row a replay starts again on another sound output, and
     /// how long it has to play for that to have worked.
     const TRIES: u32 = 3;
@@ -196,15 +207,9 @@ mod ffmpeg {
             .spawn(move |c| c.export_voice(id, phone)));
     }
 
-    /// "1:05".
-    fn length(seconds: f64) -> String {
-        let s = seconds.max(0.0) as u64;
-        format!("{}:{:02}", s / 60, s % 60)
-    }
-
     /// How far a level meter goes for a sound: loudness is heard in steps, not
     /// in proportion. From −60 dB on.
-    fn meter(level: f32) -> f32 {
+    pub fn meter(level: f32) -> f32 {
         (1.0 + 20.0 * level.max(1e-6).log10() / 60.0).clamp(0.0, 1.0)
     }
 
@@ -259,6 +264,12 @@ mod ffmpeg {
             if self.voice_recording() {
                 return;
             }
+            // There is one microphone.
+            if self.note_recording() {
+                self.keep_open_note();
+            }
+            self.notes_stop(crate::app::sound_ui::Owner::Compare);
+            self.notes_stop(crate::app::sound_ui::Owner::Editor);
             if self.state.borrow().project.comparison.is_empty() {
                 self.set_status("Add at least one layer before recording");
                 return;
@@ -492,6 +503,8 @@ mod ffmpeg {
 
         /// Stops whatever goes on: a recording is kept, a replay is over.
         pub(in crate::app) fn end_voice(&self) {
+            // That of a note stays in its field.
+            self.finish_note_voice(None);
             self.keep_voice(None);
             self.end_replay();
         }
@@ -779,6 +792,7 @@ mod ffmpeg {
                 .unwrap_or(0),
             slow: 1,
             voice: Some(talk.sound.clone()),
+            said: Vec::new(),
             // Only ever asked by the one export thread.
             frame: {
                 let stage = RefCell::new(project);

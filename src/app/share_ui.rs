@@ -81,7 +81,7 @@ impl Controller {
             } else {
                 counted(p.clips.len(), "run")
             },
-            if p.has_coaching() { "0.2.0" } else { "0.1.2" }
+            p.app_needed()
         );
         let whole = format!(
             "Whole original videos ({})",

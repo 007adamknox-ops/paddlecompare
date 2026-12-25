@@ -440,7 +440,7 @@ impl Controller {
         };
         if let Err(e) = self.bring_voices(&path).await {
             self.set_file_error(format!(
-                "Could not save the project: its voice-overs could not be copied: {e:#}"
+                "Could not save the project: its recordings could not be copied: {e:#}"
             ));
             return false;
         }

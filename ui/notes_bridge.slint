@@ -12,6 +12,8 @@ export struct NoteItem {
     color: color,
     time: string,
     text: string,
+    // Its voice, how long it shows and whether the video waits.
+    about: string,
     // Not between In and Out of its clip any more: the comparison leaves it out.
     outside: bool,
 }
@@ -57,6 +59,24 @@ export global NotesBridge {
     in property <string> moment;
     in property <bool> changing;
     in-out property <string> text;
+    // The video waits while it shows, or goes on.
+    in-out property <bool> freeze;
+    // How long it shows; empty for as long as it takes to read or hear.
+    in-out property <string> seconds;
+    pure callback time-by-itself(string, float) -> string;
+    // Its voice: how long that is (0 = none), and one being recorded.
+    in property <float> voice-seconds;
+    in property <string> voice-length;
+    in property <bool> listening;
+    in property <bool> recording;
+    in property <bool> waiting;
+    in property <bool> silent;
+    in property <float> level;
+    in property <string> clock;
+    callback record();
+    callback stop-recording();
+    callback listen();
+    callback remove-voice();
     in property <[NoteRun]> runs;
     in property <int> run;
     // Raised to give the open field the keyboard.

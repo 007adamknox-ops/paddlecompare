@@ -34,13 +34,17 @@ Drawings are kept with the project and appear in every export.
 
 ## 2. Write notes at the moments that matter
 
-A drawing stays on the picture. A **note** belongs to one moment of one run and shows for a few seconds when the run gets there.
+A drawing stays on the picture. A **note** belongs to one moment of one run and shows for a few seconds when the run gets there. You can write it, speak it, or both.
 
 ![Writing a note about one of three runs](../images/note-writing.jpg)
 
 1. Go to the moment, for example a late stroke before gate 3, and press `A`.
 2. With more than one run on screen, click the paddler the note is about.
 3. Type what you see, such as *late on the left stroke*, and press `Enter`.
+
+To say it instead, click **● Record voice** in the same field, speak, and click **■ Stop**.
+
+**Video: Freezes** makes the video wait at that picture while the note shows or your voice is heard, and then go on by itself. With **Keeps playing** the run goes on meanwhile. The app works out how long a note needs; type your own seconds in **Shows for** if you want more time to talk about it.
 
 All notes are listed on the **Coach** page. Click one to go there, or step through them with `,` and `.`. They also show in videos you export, in the PDF report, and in a project you share.
 

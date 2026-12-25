@@ -4,10 +4,12 @@ use std::time::Instant;
 
 use super::*;
 use crate::app::clock::{PlayClock, Strain, advance};
+use crate::app::note_play::LOOK_AGAIN;
 use crate::app::sound_ui::Owner;
 
 impl Controller {
     pub(in crate::app) fn seek_editor(&self, frame: i64) {
+        self.notes_stop(Owner::Editor);
         self.show_editor_frame(frame, false);
     }
 
@@ -49,7 +51,11 @@ impl Controller {
     pub(in crate::app) fn stop_editor_playback(&self) {
         self.editor_timer.stop();
         self.sound_stop(Owner::Editor);
-        self.state.borrow_mut().editor.shuttle = 0;
+        let was = std::mem::take(&mut self.state.borrow_mut().editor.shuttle);
+        if was != 0 {
+            let frame = self.state.borrow().editor.frame;
+            self.notes_pause(Owner::Editor, frame as i64);
+        }
         self.with_ui(|ui| ui.global::<EditorBridge>().set_playing(false));
     }
 
@@ -122,7 +128,12 @@ impl Controller {
             else {
                 return;
             };
-            st.editor.shuttle = shuttle;
+            if shuttle != 0 {
+                let ed = &mut st.editor;
+                ed.shuttle = shuttle;
+                let fresh = shuttle != 1 || !ed.rolling;
+                self.notes_start(Owner::Editor, ed.frame as i64, fresh);
+            }
             fps
         };
         if shuttle == 0 {
@@ -138,6 +149,11 @@ impl Controller {
             .start(TimerMode::Repeated, interval, move || {
                 let Some(c) = weak.upgrade() else { return };
                 let now = Instant::now();
+                if c.notes_wait(Owner::Editor, now) {
+                    clock = PlayClock::new(now, interval);
+                    c.editor_timer.set_interval(LOOK_AGAIN.min(interval));
+                    return;
+                }
                 let due = clock.frames_due(now);
                 c.editor_timer.set_interval(clock.wait(now));
                 if due == 0 {
@@ -151,7 +167,7 @@ impl Controller {
                     };
                     c.ease_playback(video.as_slice());
                 }
-                let (frame, last, step) = {
+                let (frame, fresh, last, step) = {
                     let st = c.state.borrow();
                     let last = st
                         .editor
@@ -160,11 +176,20 @@ impl Controller {
                         .map_or(0, |s| s.last_frame());
                     (
                         st.editor.frame as i64,
+                        !st.editor.rolling,
                         last as i64,
                         i64::from(st.editor.shuttle),
                     )
                 };
-                let (next, ended) = advance(frame, due * step, (0, last), c.editor_loop());
+                let looped = c.editor_loop();
+                let (mut next, mut ended) = advance(frame, due * step, (0, last), looped);
+                if step == 1 {
+                    let stop = c.notes_on_way(Owner::Editor, (frame, fresh), next, looped);
+                    if let Some(at) = stop {
+                        (next, ended) = (at, false);
+                    }
+                    ended = ended && !c.notes_speak_on(Owner::Editor);
+                }
                 if ended {
                     c.stop_editor_playback();
                 }

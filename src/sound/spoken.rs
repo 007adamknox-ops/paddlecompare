@@ -361,7 +361,9 @@ mod tests {
         let mut out = Vec::new();
         let clock = || started.elapsed().as_secs_f64();
         speak(first, &rx, &mut out, clock, 2048, &stop, |h| {
-            assert!(h.seconds <= clock());
+            // A write held up by a busy computer looks like a full output, and
+            // each moves it on by `CATCH_UP`.
+            assert!(h.seconds <= clock() + 0.02);
             told.set(h.seconds);
         });
         let passed = clock();

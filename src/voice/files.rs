@@ -63,7 +63,7 @@ pub fn new_file() -> Result<PathBuf> {
         .context("no name for the recording")
 }
 
-/// Points the voice-overs of a project just read from `file` at their sound
+/// Points the voice-overs and voice notes of a project just read from `file` at their sound
 /// where the project says nothing right any more: in the folder of this
 /// project file, or that of another one beside it, as when files were renamed.
 /// Returns the names of those whose sound is nowhere.
@@ -81,12 +81,12 @@ pub fn find(project: &mut Project, file: &Path) -> Vec<String> {
     };
     let mut folders: Option<Vec<PathBuf>> = None;
     let mut silent = Vec::new();
-    for v in &mut project.voice_overs {
+    for v in project.sounds_mut() {
         let name = v.sound.file_name().unwrap_or_default().to_owned();
         // Not a file of the app's: a project from somebody else must not get
         // hold of others, to be copied beside it and shared.
         if !name.to_str().is_some_and(is_name) {
-            v.sound = own.join("voice-0.m4a");
+            *v.sound = own.join("voice-0.m4a");
         } else if !v.sound.is_file() {
             let folders = folders.get_or_insert_with(|| others().unwrap_or_default());
             let found = std::iter::once(&own)
@@ -94,10 +94,10 @@ pub fn find(project: &mut Project, file: &Path) -> Vec<String> {
                 .map(|f| f.join(&name))
                 .find(|p| p.is_file());
             // Where it belongs, should it come later.
-            v.sound = found.unwrap_or_else(|| own.join(&name));
+            *v.sound = found.unwrap_or_else(|| own.join(&name));
         }
         if !v.sound.is_file() {
-            silent.push(v.name.clone());
+            silent.push(v.name);
         }
     }
     silent

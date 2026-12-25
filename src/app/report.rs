@@ -655,7 +655,14 @@ fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
         let mut named = false;
         for note in r.clip.kept_notes() {
             let text = |s: &str| text_width(s, 9.5);
-            let lines = crate::export::raster::wrap(&note.text, pw - 2.0 * MARGIN - 80.0, text);
+            let voice = note.voice.as_ref();
+            let voice = voice.map(|v| super::voice_ui::length(v.seconds));
+            let words = match (note.text.as_str(), voice) {
+                (text, None) => text.to_owned(),
+                ("", Some(long)) => format!("Voice note, {long}"),
+                (text, Some(long)) => format!("{text} (with a voice note, {long})"),
+            };
+            let lines = crate::export::raster::wrap(&words, pw - 2.0 * MARGIN - 80.0, text);
             // A note stays on one page, unless it is very long.
             let rest = |n: usize| (12.0 * (lines.len() - 1 - n) as f32).min(120.0);
             if !named {

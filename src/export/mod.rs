@@ -22,7 +22,7 @@ use std::thread::{self, JoinHandle};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::model::FrameRate;
+use crate::model::{FrameRate, Said};
 use crate::overlay::Scene;
 use crate::render::{CompositeSpec, Renderer};
 use crate::video::DecodeOptions;
@@ -78,6 +78,9 @@ pub struct ExportJob {
     /// frame on, with what the frames say under it.
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
     pub voice: Option<PathBuf>,
+    /// What is said in it from time to time.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub said: Vec<Said>,
 }
 
 pub enum ExportEvent {
@@ -242,6 +245,7 @@ fn write_mp4(
     let total = job.count.max(1);
     let slow = job.slow.max(1);
     let mut spoken = job.voice.as_deref().map(spoken::Mixer::new);
+    let mut notes = (!job.said.is_empty()).then(|| spoken::Notes::new(&job.said));
     // Slow motion keeps the sound, stretched to match at the same pitch.
     let own = if spoken.is_some() {
         None
@@ -283,7 +287,7 @@ fn write_mp4(
             render(renderer, &frame, least)?
         };
         if writer.is_none() {
-            let sound = audio.is_some() || spoken.is_some();
+            let sound = audio.is_some() || spoken.is_some() || notes.is_some();
             let wr = match max_side {
                 Some(side) => mp4::Mp4Writer::create_small(path, w, h, job.fps, sound, side)?,
                 None => mp4::Mp4Writer::create(path, w, h, job.fps, sound)?,
@@ -303,7 +307,7 @@ fn write_mp4(
             }
             // Sound plays only while the base run advances in real time;
             // simulated pauses and held frames are silent.
-            if let Some((track, t0)) = &audio {
+            if spoken.is_none() && (audio.is_some() || notes.is_some()) {
                 // Audio for every copy of this frame written.
                 let first_out = i * slow as usize;
                 let n: usize = (first_out..first_out + slow as usize).map(per_frame).sum();
@@ -312,8 +316,8 @@ fn write_mp4(
                 let source = frame.spec.layers.first().map(|l| l.frame);
                 let advancing = matches!((prev_source, source), (None, Some(_)))
                     || matches!((prev_source, source), (Some(p), Some(s)) if s == p + 1);
-                match source.filter(|_| advancing) {
-                    Some(f) => {
+                match audio.as_ref().zip(source.filter(|_| advancing)) {
+                    Some(((track, t0), f)) => {
                         let at = ((f as f64 / fps - t0) * f64::from(audio::RATE) * f64::from(slow))
                             .round() as i64;
                         track.slice(at, n, &mut left, &mut right);
@@ -322,6 +326,9 @@ fn write_mp4(
                         left.resize(n, 0.0);
                         right.resize(n, 0.0);
                     }
+                }
+                if let Some(notes) = &mut notes {
+                    notes.add(&mut left, &mut right)?;
                 }
                 wr.write_audio(&left, &right)?;
                 prev_source = source;

@@ -171,3 +171,44 @@ fn a_new_name_is_kept_without_enter() {
     );
     ui.hide().expect("hide");
 }
+
+/// Clicks all over the window with the mouse; what that did.
+#[test]
+fn dialogs_work_with_the_mouse() {
+    use slint::LogicalPosition;
+    use slint::platform::PointerEventButton;
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = Controls::new().expect("window");
+    let did = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&did);
+    ui.on_did(move |what| log.borrow_mut().push(what.to_string()));
+    ui.show().expect("show");
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let click_everywhere = || {
+        did.borrow_mut().clear();
+        for (x, y) in (0..40).flat_map(|y| (0..20).map(move |x| (x, y))) {
+            let position = LogicalPosition::new(x as f32 * 30.0 + 5.0, y as f32 * 10.0 + 5.0);
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                ui.window().dispatch_event(event);
+            }
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+        }
+        let mut all = did.borrow().clone();
+        all.sort();
+        all.dedup();
+        all
+    };
+    assert_eq!(click_everywhere(), ["one", "tab 0", "tab 1"]);
+    // Its own buttons work, and nothing under it does.
+    ui.set_asking(true);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(click_everywhere(), ["no", "yes button"]);
+    ui.hide().expect("hide");
+}

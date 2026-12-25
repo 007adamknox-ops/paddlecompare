@@ -258,6 +258,14 @@ impl ClipCut {
         }
         self.moment_notes.sort_by_key(|n| n.frame);
         self.moment_notes.dedup_by_key(|n| n.frame);
+        for v in self
+            .moment_notes
+            .iter_mut()
+            .filter_map(|n| n.voice.as_mut())
+        {
+            // The video may wait this long.
+            v.seconds = v.seconds.clamp(0.0, super::NoteVoice::LONGEST);
+        }
         *self != before
     }
 
@@ -321,25 +329,34 @@ impl ClipCut {
         }
     }
 
-    /// Writes a remark at `frame` in place of the one there; an empty one
-    /// takes it away.
-    pub fn set_note(&mut self, frame: u64, text: &str) {
-        let text = text.trim();
-        let at = self.moment_notes.binary_search_by_key(&frame, |n| n.frame);
-        match (at, text.is_empty()) {
+    /// Puts a remark in place of the one at its frame; an empty one takes it
+    /// away.
+    pub fn put_note(&mut self, mut note: MomentNote) {
+        note.text = note.text.trim().to_owned();
+        let at = self
+            .moment_notes
+            .binary_search_by_key(&note.frame, |n| n.frame);
+        match (at, note.is_empty()) {
             (Ok(i), true) => {
                 self.moment_notes.remove(i);
             }
-            (Ok(i), false) => text.clone_into(&mut self.moment_notes[i].text),
+            (Ok(i), false) => self.moment_notes[i] = note,
             (Err(_), true) => {}
-            (Err(i), false) => self.moment_notes.insert(
-                i,
-                MomentNote {
-                    frame,
-                    text: text.to_owned(),
-                },
-            ),
+            (Err(i), false) => self.moment_notes.insert(i, note),
         }
+    }
+
+    /// Leaves only what is written of its notes.
+    pub fn silence_notes(&mut self) {
+        for n in &mut self.moment_notes {
+            n.voice = None;
+        }
+        self.moment_notes.retain(|n| !n.is_empty());
+    }
+
+    #[cfg(test)]
+    pub fn set_note(&mut self, frame: u64, text: &str) {
+        self.put_note(MomentNote::written(frame, text));
     }
 
     /// Stroke rate at each stroke after the first: `(clip seconds relative

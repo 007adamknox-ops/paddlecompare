@@ -1,11 +1,13 @@
 //! The sound of an exported voice-over: the voice, and quietly under it what
-//! the video sounds like where it is shown at its own speed.
+//! the video sounds like where it is shown at its own speed. And voice notes
+//! in the sound of any other video.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
 use super::audio::{RATE, Track, decode_range};
+use crate::model::Said;
 use crate::voice::AS_RECORDED;
 
 /// How loud the videos are under the voice.
@@ -136,6 +138,58 @@ impl Mixer {
     }
 }
 
+/// What is said in a video from time to time, with its own sound quietly
+/// under it.
+pub struct Notes {
+    /// The first sample, the one after the last, and the sound.
+    said: Vec<(i64, i64, Reader)>,
+    at: i64,
+}
+
+impl Notes {
+    pub fn new(said: &[Said]) -> Self {
+        let sample = |t: f64| (t * f64::from(RATE)).round() as i64;
+        let said = said.iter().map(|s| {
+            let end = s.from + s.voice.seconds;
+            (sample(s.from), sample(end), Reader::new(&s.voice.sound))
+        });
+        Self {
+            said: said.collect(),
+            at: 0,
+        }
+    }
+
+    /// Adds what is said to the next samples of the video's own sound.
+    pub fn add(&mut self, left: &mut [f32], right: &mut [f32]) -> Result<()> {
+        /// It gets quiet, and loud again, within this many samples.
+        const FADE: f32 = 0.15 * RATE as f32;
+        let (from, to) = (self.at, self.at + left.len() as i64);
+        self.at = to;
+        let near = |s: &(i64, i64, Reader)| s.0 - (FADE as i64) < to && s.1 + FADE as i64 > from;
+        for s in self.said.iter_mut().filter(|s| near(s)) {
+            let (start, end, sound) = (s.0, s.1, &mut s.2);
+            let (a, b) = (start.max(from), end.min(to));
+            let (mut l, mut r) = (Vec::new(), Vec::new());
+            if a < b {
+                let any = sound
+                    .read(a - start, (b - a) as usize, &mut l, &mut r)
+                    .context("reading a voice note")?;
+                anyhow::ensure!(any, "a voice note has no sound in it");
+            }
+            for (out, voice) in [(&mut *left, l), (&mut *right, r)] {
+                for (k, o) in out.iter_mut().enumerate() {
+                    let k = from + k as i64;
+                    let away = (start - k).max(k - end).max(0) as f32;
+                    *o *= UNDER + (1.0 - UNDER) * (away / FADE).min(1.0);
+                    let said = usize::try_from(k - a).ok().and_then(|i| voice.get(i));
+                    *o = (*o + said.unwrap_or(&0.0) * AS_RECORDED).clamp(-1.0, 1.0);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +228,7 @@ mod tests {
             ghost_reach: 0,
             slow: 1,
             voice: Some(voice),
+            said: Vec::new(),
             frame: Box::new(|_| ExportFrame {
                 spec: Default::default(),
                 scene: Default::default(),
@@ -184,6 +239,53 @@ mod tests {
         assert!(done.expect("a video").is_some());
         let sound = decode_range(&out, 0.0, 1.0).expect("read").expect("sound");
         assert!(loudest(&sound.left) > 0.4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_voice_note_is_heard_over_the_video() {
+        crate::video::init_backend().expect("video");
+        let dir = std::env::temp_dir().join(format!("rvc-said-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let sound = dir.join("voice.m4a");
+        let mut w = VoiceWriter::create(&sound).expect("voice");
+        w.write(&tone(0, RATE as usize, 300.0, 0.5)).expect("voice");
+        w.finish().expect("voice");
+        let said = |from| Said {
+            from,
+            voice: crate::model::NoteVoice {
+                sound: sound.clone(),
+                relative_path: None,
+                seconds: 1.0,
+            },
+        };
+        // The video hums from the start to 3.0 seconds, and is silent then.
+        let mut notes = Notes::new(&[said(1.0), said(3.5)]);
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for f in 0..125 {
+            let loud = if f < 75 { 0.2 } else { 0.0 };
+            let mut l = tone(f * FRAME, FRAME, 1000.0, loud);
+            let mut r = l.clone();
+            notes.add(&mut l, &mut r).expect("mix");
+            left.extend(l);
+            right.extend(r);
+        }
+        let part = |from: f64, to: f64| {
+            let at = |t: f64| (t * f64::from(RATE)) as usize;
+            assert_eq!(left[at(from)..at(to)], right[at(from)..at(to)]);
+            loudest(&left[at(from)..at(to)])
+        };
+        for (from, to, loud) in [
+            (0.0, 0.8, 0.2),
+            (1.1, 1.9, 0.55),
+            (2.2, 2.9, 0.2),
+            (3.1, 3.4, 0.0),
+            (3.6, 4.4, 0.5),
+            (4.6, 5.0, 0.0),
+        ] {
+            let got = part(from, to);
+            assert!((got - loud).abs() < 0.05, "{from}: {got}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

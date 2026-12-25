@@ -13,8 +13,11 @@ use super::{
 
 /// v2: camera setups, run metadata, pauses. v3: point/line trigger markers,
 /// gate distances, line/point telestrator shapes (older builds can't read them).
-pub const PROJECT_FORMAT_VERSION: u32 = 4;
-/// The newest one that versions before 0.2.0 open.
+/// v4: notes at a moment, voice-overs, official times. v5: notes that are
+/// spoken, for which the video waits, or that say how long they stay.
+pub const PROJECT_FORMAT_VERSION: u32 = 5;
+/// The newest ones that versions before 0.2.1 and before 0.2.0 open.
+const BEFORE_NOTE_TIMES: u32 = 4;
 const BEFORE_COACHING: u32 = 3;
 
 /// How the master clock maps onto each layer.
@@ -376,7 +379,11 @@ impl Project {
             clip.moment_notes.dedup_by(|next, n| {
                 let same = next.frame == n.frame;
                 if same {
-                    n.text = format!("{}; {}", n.text, next.text);
+                    let both = [n.text.as_str(), next.text.as_str()];
+                    let both = both.into_iter().filter(|t| !t.is_empty());
+                    n.text = both.collect::<Vec<_>>().join("; ");
+                    n.freeze |= next.freeze;
+                    n.voice = n.voice.take().or_else(|| next.voice.take());
                 }
                 same
             });
@@ -594,9 +601,9 @@ impl Project {
             let relative = s.relative_path.take();
             found += usize::from(look_beside(&mut s.file_path, relative, folder));
         }
-        for v in &mut self.voice_overs {
+        for v in self.sounds_mut() {
             let relative = v.relative_path.take();
-            look_beside(&mut v.sound, relative, folder);
+            look_beside(v.sound, relative, folder);
         }
         found
     }
@@ -615,8 +622,8 @@ impl Project {
         for s in &mut out.sources {
             s.relative_path = relative_to(&s.file_path, &folder).map(portable);
         }
-        for v in &mut out.voice_overs {
-            v.relative_path = relative_to(&v.sound, &folder).map(portable);
+        for v in out.sounds_mut() {
+            *v.relative_path = relative_to(v.sound, &folder).map(portable);
         }
         out.version = out.version_needed();
         let text = serde_json::to_string_pretty(&out)?;
@@ -628,15 +635,32 @@ impl Project {
     /// The oldest version of the file format that knows everything in the
     /// project: an older one would open the file and lose the rest.
     pub fn version_needed(&self) -> u32 {
-        if self.has_coaching() {
+        if self.has_note_times() {
             PROJECT_FORMAT_VERSION
+        } else if self.has_coaching() {
+            BEFORE_NOTE_TIMES
         } else {
             BEFORE_COACHING
         }
     }
 
+    /// The version of the app that opens it, or any after that.
+    pub fn app_needed(&self) -> &'static str {
+        match self.version_needed() {
+            PROJECT_FORMAT_VERSION => "0.2.1",
+            BEFORE_NOTE_TIMES => "0.2.0",
+            _ => "0.1.2",
+        }
+    }
+
+    /// Whether there is anything in it that came with 0.2.1.
+    fn has_note_times(&self) -> bool {
+        let mut notes = self.clips.iter().flat_map(|c| &c.moment_notes);
+        notes.any(|n| n.freeze || n.seconds.is_some() || n.voice.is_some())
+    }
+
     /// Whether there is anything in it that came with 0.2.0.
-    pub fn has_coaching(&self) -> bool {
+    fn has_coaching(&self) -> bool {
         !self.voice_overs.is_empty()
             || self
                 .clips

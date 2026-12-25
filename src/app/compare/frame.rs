@@ -99,7 +99,7 @@ impl CompareOpts {
             hud: v.hud,
             // A recording goes on like a video, also where the picture is held.
             notes: if v.notes {
-                NotesShown::Playing
+                NotesShown::Playing(NotesShown::SPOKEN_OVER)
             } else {
                 NotesShown::Off
             },
@@ -991,8 +991,22 @@ mod tests {
         let overlay = |notes, master| show(&p, Layout::Overlay, notes, master).len();
         assert_eq!(overlay(NotesShown::Off, 10), 0);
         assert_eq!((overlay(here, 9), overlay(here, 11)), (0, 0));
-        assert_eq!(overlay(NotesShown::Playing, 9), 0);
-        assert_eq!(overlay(NotesShown::Playing, 80), 1);
+        let playing = |speed, freezes| NotesShown::Playing(NotesPlaying { speed, freezes });
+        assert_eq!(overlay(playing(1.0, true), 9), 0);
+        assert_eq!(overlay(playing(1.0, true), 80), 1);
+        // As long on the clock on the wall when the video plays slowly.
+        assert_eq!(overlay(playing(0.5, true), 40), 1);
+        assert_eq!(overlay(playing(0.5, true), 80), 0);
+        // One for which the video waits is seen then, and not after it.
+        for clip in &mut p.clips {
+            for n in &mut clip.moment_notes {
+                n.freeze = true;
+            }
+        }
+        let overlay = |notes, master| show(&p, Layout::Overlay, notes, master).len();
+        assert_eq!(overlay(playing(1.0, true), 10), 1);
+        assert_eq!(overlay(playing(1.0, true), 11), 0);
+        assert_eq!(overlay(playing(1.0, false), 11), 1, "it does not wait");
         // The same paddler twice: by the names of the clips.
         for (id, name) in [(b, "Run 1"), (c, "Run 2")] {
             let clip = p.clip_mut(id).expect("clip");

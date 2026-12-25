@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::app::clock::{PlayClock, Strain, advance};
+use crate::app::note_play::LOOK_AGAIN;
 use crate::app::sound_ui::Owner;
 
 const SPEEDS: [f64; 4] = [0.1, 0.25, 0.5, 1.0];
@@ -54,7 +55,7 @@ impl Controller {
     }
 
     /// The speed chosen for playback.
-    fn chosen_speed(&self) -> f64 {
+    pub(super) fn chosen_speed(&self) -> f64 {
         let index = self
             .ui
             .upgrade()
@@ -80,6 +81,7 @@ impl Controller {
             st.compare.master = frame.clamp(lo, hi);
             st.compare.played_to = None;
         }
+        self.notes_stop(Owner::Compare);
         self.refresh_compare_frame();
     }
 
@@ -88,7 +90,11 @@ impl Controller {
         self.compare_timer.stop();
         self.sound_stop(Owner::Compare);
         self.show_waiting_step();
-        self.state.borrow_mut().compare.shuttle = 0;
+        let was = std::mem::take(&mut self.state.borrow_mut().compare.shuttle);
+        if was != 0 {
+            let master = self.state.borrow().compare.master;
+            self.notes_pause(Owner::Compare, master);
+        }
         self.with_ui(|ui| ui.global::<CompareBridge>().set_playing(false));
         self.note_for_voice();
     }
@@ -111,7 +117,13 @@ impl Controller {
                 st.compare.master = hi;
             }
         }
-        self.state.borrow_mut().compare.shuttle = shuttle;
+        {
+            let mut st = self.state.borrow_mut();
+            let c = &mut st.compare;
+            c.shuttle = shuttle;
+            let fresh = shuttle != 1 || c.played_to != Some(c.master);
+            self.notes_start(Owner::Compare, c.master, fresh);
+        }
         let speed = self.chosen_speed();
         let fps = self.state.borrow().project.master_fps().as_f64().max(1.0);
         let interval = Duration::from_secs_f64(1.0 / (fps * speed));
@@ -123,6 +135,12 @@ impl Controller {
             .start(TimerMode::Repeated, interval, move || {
                 let Some(c) = weak.upgrade() else { return };
                 let now = Instant::now();
+                if c.notes_wait(Owner::Compare, now) {
+                    // Whatever time that takes, no picture is due.
+                    clock = PlayClock::new(now, interval);
+                    c.compare_timer.set_interval(LOOK_AGAIN.min(interval));
+                    return;
+                }
                 let due = clock.frames_due(now);
                 c.compare_timer.set_interval(clock.wait(now));
                 if due == 0 {
@@ -132,18 +150,24 @@ impl Controller {
                     c.ease_playback(&c.compared_videos());
                 }
                 let (range, section) = (c.compare_range(), c.loop_section());
-                let at_end = {
-                    let mut st = c.state.borrow_mut();
-                    let (next, ended) = advance(
-                        st.compare.master,
-                        due * i64::from(st.compare.shuttle),
-                        range,
-                        section,
-                    );
-                    st.compare.master = next;
-                    st.compare.played_to = Some(next);
-                    ended
+                let (master, shuttle, fresh) = {
+                    let c = &c.state.borrow().compare;
+                    (c.master, c.shuttle, c.played_to != Some(c.master))
                 };
+                let (mut next, mut at_end) =
+                    advance(master, due * i64::from(shuttle), range, section);
+                if shuttle == 1 {
+                    let stop = c.notes_on_way(Owner::Compare, (master, fresh), next, section);
+                    if let Some(at) = stop {
+                        (next, at_end) = (at, false);
+                    }
+                    at_end = at_end && !c.notes_speak_on(Owner::Compare);
+                }
+                {
+                    let c = &mut c.state.borrow_mut().compare;
+                    c.master = next;
+                    c.played_to = Some(next);
+                }
                 if at_end {
                     c.pause_compare();
                 }

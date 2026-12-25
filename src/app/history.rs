@@ -78,11 +78,11 @@ impl History {
     /// The sound of voice-overs has another place now: no step of its own.
     pub(super) fn voices_moved(&mut self, to: &[(PathBuf, PathBuf)]) {
         let steps = self.undo.iter_mut().chain(&mut self.redo);
-        for v in steps
-            .chain(&mut self.current)
-            .flat_map(|s| &mut s.project.voice_overs)
-        {
-            crate::voice::files::follow(to, &mut v.sound);
+        for s in steps.chain(&mut self.current) {
+            let sounds = s.project.sounds_mut().chain(s.draft.note_sounds_mut());
+            for v in sounds {
+                crate::voice::files::follow(to, v.sound);
+            }
         }
     }
 
