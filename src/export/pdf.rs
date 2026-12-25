@@ -25,24 +25,65 @@ pub struct Page {
     image: Option<Image>,
 }
 
-/// Maps text to WinAnsi bytes (Latin-1 plus the typographic extras PDF's
-/// standard fonts carry); anything else becomes '?'.
+/// The letters from U+0100 to U+017F without their accents.
+const PLAIN: &[u8; 128] = b"\
+AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGg\
+GgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlL\
+lLlNnNnNnnNnOoOoOoOoRrRrRrSsSsSs\
+SsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+
+/// Maps text to WinAnsi bytes: Latin-1 and the extras PDF's standard fonts
+/// carry. Other letters lose their accents, so a name stays readable; emojis
+/// are left out, and anything else becomes '?'. Signs the app never shows
+/// itself stand here by number, as in `results::pdf::win_ansi`, which goes the
+/// other way.
 pub fn win_ansi(s: &str) -> Vec<u8> {
     s.chars()
-        .map(|c| match c {
-            '\u{20}'..='\u{7e}' => c as u8,
-            '\u{a0}'..='\u{ff}' => c as u32 as u8,
-            '€' => 0x80,
-            '…' => 0x85,
-            '–' => 0x96,
-            '—' => 0x97,
-            '‘' => 0x91,
-            '’' => 0x92,
-            '“' => 0x93,
-            '”' => 0x94,
-            '•' | '●' => 0x95,
-            '−' => b'-',
-            _ => b'?',
+        .filter_map(|c| {
+            Some(match c {
+                '\u{20}'..='\u{7e}' => c as u8,
+                '\u{a0}'..='\u{ff}' => c as u32 as u8,
+                '€' => 0x80,
+                '\u{201a}' => 0x82,
+                'ƒ' => 0x83,
+                '\u{201e}' => 0x84,
+                '…' => 0x85,
+                '\u{2020}' => 0x86,
+                '\u{2021}' => 0x87,
+                'ˆ' => 0x88,
+                '\u{2030}' => 0x89,
+                'Š' => 0x8a,
+                '‹' => 0x8b,
+                'Œ' => 0x8c,
+                'Ž' => 0x8e,
+                '‘' => 0x91,
+                '’' => 0x92,
+                '“' => 0x93,
+                '”' => 0x94,
+                '•' | '●' => 0x95,
+                '–' => 0x96,
+                '—' => 0x97,
+                '˜' => 0x98,
+                '\u{2122}' => 0x99,
+                'š' => 0x9a,
+                '›' => 0x9b,
+                'œ' => 0x9c,
+                'ž' => 0x9e,
+                'Ÿ' => 0x9f,
+                '−' | '\u{2010}' | '\u{2011}' => b'-',
+                '\u{100}'..='\u{17f}' => PLAIN[c as usize - 0x100],
+                'Ș' => b'S',
+                'ș' => b's',
+                'Ț' => b'T',
+                'ț' => b't',
+                // An accent after its letter (file names from a Mac).
+                '\u{300}'..='\u{36f}' => return None,
+                // Emojis, and what joins them.
+                '\u{1f000}'..='\u{1faff}' | '\u{2600}'..='\u{27bf}' | '\u{200d}' | '\u{fe0f}' => {
+                    return None;
+                }
+                _ => b'?',
+            })
         })
         .collect()
 }
@@ -67,8 +108,9 @@ fn pdf_string(s: &str) -> String {
 
 /// Approximate Helvetica advance width (for right-aligning and eliding).
 pub fn text_width(s: &str, size: f32) -> f32 {
-    s.chars()
-        .map(|c| match c {
+    win_ansi(s)
+        .into_iter()
+        .map(|b| match char::from(b) {
             'i' | 'j' | 'l' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.25,
             'f' | 't' | 'r' | ' ' | '(' | ')' | '-' | '/' => 0.33,
             'm' | 'w' | 'M' | 'W' => 0.85,
@@ -257,6 +299,30 @@ pub fn document_bytes(pages: &[Page]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_from_everywhere_stay_readable() {
+        assert_eq!(
+            win_ansi("ŠŒŽšœžŸ‹›ˆ˜ƒ\u{201e}\u{2122}"),
+            [
+                0x8a, 0x8c, 0x8e, 0x9a, 0x9c, 0x9e, 0x9f, 0x8b, 0x9b, 0x88, 0x98, 0x83, 0x84, 0x99
+            ]
+        );
+        for (text, plain) in [
+            ("Jiří Dvořák, Ústí", "Jirí Dvorák, Ústí"),
+            ("Łukasz Żółć, Gdańsk", "Lukasz Zólc, Gdansk"),
+            ("Őrs Kovács-Szűcs", "Ors Kovács-Szucs"),
+            ("Ștefan Țîrlea, Constanţa", "Stefan Tîrlea, Constanta"),
+            ("Işıl Doğan, İzmir", "Isil Dogan, Izmir"),
+            ("Đorđe Ćirić, Māris Ķēniņš", "Dorde Ciric, Maris Keninš"),
+            // Written with the accents apart, as in file names from a Mac.
+            ("Zoe\u{308} R\u{30c}iha", "Zoe Riha"),
+            ("漢 ok \u{1f44d}\u{1f3fd}", "? ok "),
+        ] {
+            assert_eq!(win_ansi(text), win_ansi(plain), "{text}");
+        }
+        assert_eq!(text_width("Jiří", 9.0), text_width("Jirí", 9.0));
+    }
 
     #[test]
     fn writes_valid_xref_and_escapes_text() {
