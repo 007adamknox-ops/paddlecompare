@@ -657,6 +657,7 @@ impl Controller {
         self.remember_position();
         self.show_notice("", false);
         self.stop_project_jobs();
+        self.close_note();
         self.project_no.set(self.project_no.get() + 1);
         self.reset_compare_session();
         {

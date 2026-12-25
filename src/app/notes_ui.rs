@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use super::compare::{COMPARE_TAB, CompareOpts};
 use super::convert::{color, model, rgb, same_rows, tick};
@@ -276,14 +276,17 @@ impl Controller {
 
     /// Puts the field away, and the keyboard back to the video.
     pub(super) fn close_note(&self) {
-        if self.writing.borrow_mut().take().is_none() {
-            return;
-        }
+        self.end_writing();
+    }
+
+    fn end_writing(&self) -> Option<Writing> {
+        let writing = self.writing.borrow_mut().take()?;
         self.with_ui(|ui| {
             ui.global::<NotesBridge>().set_writing(-1);
             let app = ui.global::<AppBridge>();
             app.set_focus_request(app.get_focus_request().wrapping_add(1));
         });
+        Some(writing)
     }
 
     fn note_written(&self) {
@@ -291,14 +294,9 @@ impl Controller {
             .ui
             .upgrade()
             .map(|ui| ui.global::<NotesBridge>().get_text().trim().to_owned());
-        let (Some(text), Some(w)) = (text, self.writing.borrow_mut().take()) else {
+        let (Some(text), Some(w)) = (text, self.end_writing()) else {
             return;
         };
-        *self.writing.borrow_mut() = Some(Writing {
-            before: String::new(),
-            ..w
-        });
-        self.close_note();
         if text == w.before {
             return;
         }
@@ -441,9 +439,10 @@ impl Controller {
     }
 
     /// The list of all compared runs' notes, and what of them is on the
-    /// timeline: comparison frames. Puts the field away if its run is gone.
+    /// timeline: comparison frames. Puts the field away if the runs to choose
+    /// from are not those any more.
     pub(super) fn refresh_compared_notes(&self, opts: &CompareOpts) -> Vec<i64> {
-        let (items, gone) = {
+        let (items, names) = {
             let st = self.state.borrow();
             let p = &st.project;
             let fps = p.master_fps();
@@ -461,17 +460,16 @@ impl Controller {
                     text: n.text.as_str().into(),
                 })
                 .collect();
-            let gone = self.writing.borrow().as_ref().is_some_and(|w| {
-                w.master.is_some() && !p.comparison.iter().any(|l| Some(l.clip_id) == w.clip)
-            });
-            (items, gone)
+            let names = (0..p.comparison.len()).map(|i| run_name(p, i));
+            (items, names.collect::<Vec<_>>())
         };
-        if gone {
-            self.close_note();
-        }
         let places = items.iter().map(|n| i64::from(n.at)).collect();
+        let open = self.writing.borrow().as_ref().map(|w| w.master.is_some());
         self.with_ui(|ui| {
             let b = ui.global::<NotesBridge>();
+            if open == Some(true) && !b.get_runs().iter().map(|r| r.name).eq(names) {
+                self.close_note();
+            }
             if !same_rows(&b.get_compared_notes(), &items) {
                 b.set_compared_notes(model(items));
             }

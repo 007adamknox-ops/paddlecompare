@@ -723,7 +723,10 @@ async fn notes_script(dir: &Path) {
     };
     let over = |m: slint::ModelRc<NoteArea>| -> Vec<(f32, String)> {
         m.iter()
-            .flat_map(|a| a.notes.iter().map(move |n| (a.x, n.text.into())))
+            .flat_map(|a| {
+                let notes: Vec<_> = a.notes.iter().map(|n| (a.x, n.text.into())).collect();
+                notes
+            })
             .collect()
     };
     let ticks = |m: slint::ModelRc<TimelineTick>| m.iter().filter(|t| t.kind == 11).count();
@@ -827,10 +830,10 @@ async fn notes_script(dir: &Path) {
     e.invoke_jump_to(77);
     assert!(shown().is_empty());
     app.key("l");
-    until("the note", || !shown().is_empty()).await;
+    until("both notes", || shown().len() == 2).await;
     until("a later frame", || frame() > 84).await;
     app.key("k");
-    assert_eq!(shown().len(), 1);
+    assert_eq!(shown().len(), 2);
     app.key(Key::RightArrow);
     assert!(shown().is_empty());
 
