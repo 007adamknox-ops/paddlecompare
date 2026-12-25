@@ -17,7 +17,23 @@ Every clip in the project as one row, with its run details, split times, penalti
 | 7 | Column headers | Click a header to sort by it; click again to reverse. |
 | 8 | Runs | One row per clip. **Ctrl+click** a row to open that clip in the Clip Editor. |
 | 9 | Hint | Reminder of the two mouse actions above. |
-| 10 | **Time lost at each gate** | A chart with one line per timed run: how many seconds it is behind the best split at each gate (0 = fastest there). It shows where on the course time was won or lost. |
+| 10 | **Time lost at each gate** · **Perfect run** | Two pages. **Perfect run** is [explained below](#perfect-run). **Time lost at each gate** is a chart with one line per timed run: how many seconds it is behind the best split at each gate (0 = fastest there). It shows where on the course time was won or lost. |
+
+## Perfect run
+
+What a paddler could do by putting the best parts of their runs together: the fastest time from every gate to the next, taken from all of their runs and added up. It needs two or more finished runs of the same paddler in the same discipline and class, with the same gates. Each paddler is one row:
+
+![Perfect run: one row per paddler](../images/perfect-run.png)
+
+| Column | Meaning |
+|---|---|
+| **Runs** | How many finished runs were looked at. |
+| **Best run (s)** | The fastest of them, without penalties. |
+| **Perfect run (s)** | The best parts added up. |
+| **To gain (s)** | How much faster that is than the best run. |
+| **Where** | The parts of the course where another run was faster than the best one, with how much and in which run. |
+
+A gate without a time in one of the runs is passed over, so that all runs are measured on the same parts. The filters above the table count here too.
 
 ## Columns
 

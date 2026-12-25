@@ -76,6 +76,16 @@ Starting values for new zoom paths (each clip's own values are set in the Clip E
 
 The app's logo, name, version and author, and the toolkit its window is drawn with, at the bottom of the page.
 
+### Report a problem
+
+**Report a problem…** under *About*, or **Report…** on an error message, puts together a text to send: the version of the app, your system, processor, memory and graphics card, a few settings, the sizes of the videos, the last error messages and the last crash, if there was one in the past two weeks. Write above it what you did and what went wrong.
+
+![The Report a problem window](../images/report-problem.png)
+
+Names of paddlers, clips, videos and folders are left out before you see it. Read it all the same, and change or delete what you like. The app sends nothing by itself.
+
+**Copy text** copies it, for a message or an email. **Open GitHub page** opens the page for problems in your browser with the text filled in. You need a free GitHub account, and everyone can read what you post there.
+
 ### If the settings cannot be read
 
 The app starts with the defaults, says so in a red bar, and keeps the unreadable file beside the new one as `settings-damaged.json`.

@@ -237,6 +237,18 @@ branch `tracking-real-runs`. The tests use drawn videos and made-up data.
 | R2 | *Calibrate speed → Use the boat* measured with the boat of one frame, so the speed was far too low while the boat was far away and too high close to the camera | It can measure with the boat in every frame. The middle speed was within 1 m/s in 15 of 19 tracks, and up to 2.1 m/s off in the others | `the_boat_is_the_right_ruler_near_and_far`, `a_boat_that_is_only_a_dot_is_no_ruler`, `the_boat_as_ruler_is_saved_only_when_it_is_used`, `background_work_stays_with_its_clip_and_project` |
 | S4 | GoPro files with only the newer GPS9 data (HERO13) gave no speed. The HERO11 writes the older data too, and the HERO12 has no GPS | They are read | `reads_the_speed_of_newer_cameras`, `a_speed_written_both_ways_counts_once`, `mixed_data_without_its_types_is_ignored` |
 
+## Fixed for 0.1.2
+
+Both were found by reading the code before 0.1.1. The first is tested on every
+system with a file that cannot be replaced; the second only on Windows, with a
+hidden window that is sent what Windows sends. Nobody has tried either by hand
+on Windows yet.
+
+| ID | What was wrong | What it does now | Test |
+|---|---|---|---|
+| P9 | Windows: exporting over a file that is open in a player could fail at the very end, and the finished export was then deleted | It tries again for a moment, then saves the export beside the file under a free name and says so | `a_file_that_cannot_be_replaced_gets_a_neighbour` |
+| P10 | Signing out of Windows or shutting it down asked nothing about unsaved work | Windows waits and says why. The recovery copy is written at that moment, whatever is chosen | `signing_out_waits_for_unsaved_work` |
+
 ## Known issues
 
 Not approved for 0.1.0, or left over, and still open:
@@ -246,8 +258,6 @@ Not approved for 0.1.0, or left over, and still open:
 | N15 | While something covers the bow or stern, a point called sure can be up to about 15 % of the boat's length off. Before N17 was fixed, a plain bar without a paddler could also stick to a post and be called sure; tried again, tracking stopped there and marked its points | Track a boat past a pole that starts above it and ends below it, and look at the points at the pole |
 | N7 | Two running copies making the same preview share one temporary file: one of them shows an error, the finished file is intact | Import the same large video in two copies at once |
 | N12 | The RPM is not signed. `dnf install ./…rpm` takes it with a warning, `rpm -i` refuses it | Tried with an empty test package |
-| P9 | Windows: exporting over a file that is open in a player may fail at the very end, and the finished export is then deleted | From the code: `PartFile::commit` in `src/export/target.rs` |
-| P10 | Signing out of Windows or shutting it down asks nothing about unsaved work. The recovery copy has all but the last minute | From the code of the window library |
 | P11 | A file named with a relative path on the command line is not opened if a fetched update is installed at that start | From the code: `at_start` in `src/updates.rs` |
 | P12 | A publish step that failed half way cannot be run again before the draft release is deleted | From the code of `vpk upload` |
 | P14 | Two version tags pushed close together can finish in the wrong order, and the older one is then the "latest" | `.github/workflows/release.yml` |
