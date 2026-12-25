@@ -10,12 +10,10 @@ set -euo pipefail
 label() {
   case "$1" in
     PaddleCompare-win-Setup.exe) echo "Windows: installer" ;;
-    PaddleCompare-win-Portable.zip) echo "Windows: without installing (ZIP)" ;;
     PaddleCompare-osx-arm64-Setup.pkg) echo "Mac with Apple chip (M1 or newer): installer" ;;
     PaddleCompare-osx-x64-Setup.pkg) echo "Mac with Intel processor: installer" ;;
     PaddleCompare.AppImage) echo "Linux: AppImage, for most systems" ;;
     paddlecompare-*.x86_64.rpm) echo "Linux: RPM, for Fedora 45 only" ;;
-    paddlecompare-*-linux.tar.gz) echo "Linux: program file only, for experts" ;;
     *.nupkg | releases.*.json | RELEASES) echo "For the app's own updates, not needed" ;;
   esac
 }
