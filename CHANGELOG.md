@@ -2,7 +2,7 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## 0.2.0 (not released yet)
+## 0.2.0 (25 December 2026)
 
 For coaches: write and say what you see, at the moment it happens, and put the
 official times beside your own.
