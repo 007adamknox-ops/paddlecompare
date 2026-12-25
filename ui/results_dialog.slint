@@ -20,7 +20,7 @@ component ClipRow inherits Rectangle {
     callback clear();
 
     accessible-role: list-item;
-    accessible-label: mine.name + ", " + mine.who + ", " + mine.measured + ", " + (mine.official == "" ? "no official time" : "official " + mine.official + ", " + mine.source);
+    accessible-label: mine.name + ", " + mine.who + ", " + mine.measured + ", " + (mine.official == "" ? "no official time" : "official " + mine.official + ", " + (mine.check == "" ? "" : mine.check + ", ") + mine.source);
     accessible-item-selectable: true;
     accessible-item-selected: selected;
     accessible-action-default => { root.activate(); }
@@ -50,7 +50,10 @@ component ClipRow inherits Rectangle {
                 Small { text: mine.who; color: root.selected ? Theme.soft : Theme.dim; horizontal-stretch: 1; }
                 Small { text: mine.measured; color: root.selected ? Theme.soft : Theme.dim; }
             }
-            Small { text: mine.official == "" ? "No official time" : mine.source; color: root.selected ? Theme.soft : Theme.dim; }
+            Small {
+                text: mine.official == "" ? "No official time" : mine.check != "" ? mine.check + " · " + mine.source : mine.source;
+                color: mine.check != "" && !root.selected ? Theme.warn : root.selected ? Theme.soft : Theme.dim;
+            }
         }
         VerticalLayout {
             alignment: center;

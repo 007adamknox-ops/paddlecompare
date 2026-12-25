@@ -1100,6 +1100,8 @@ async fn official_script(dir: &Path) {
     assert_eq!(clip(0).measured, "measured 3.00");
     assert_eq!(clip(0).official, "59.22 (+56.22)");
     assert_eq!(clip(1).source, "Ann Example · WK1, run 2, place 1 of 3");
+    let which = "Check which run this is";
+    assert_eq!([clip(0).check, clip(1).check], [which; 2], "only a part");
 
     // Another choice, by hand; the search finds it whatever the accents.
     r.set_search("bea muhlen".into());
@@ -1115,6 +1117,7 @@ async fn official_script(dir: &Path) {
     wait(20).await;
     press(&app, "Bèa Sämple, run 1, 60.69");
     assert_eq!(clip(1).official, "60.69 (+57.69)");
+    assert_eq!(clip(1).check, "", "chosen by hand");
     press(&app, "Take away the official time of One");
     assert_eq!(clip(0).official, "");
     r.set_clip_index(0);
@@ -1196,6 +1199,19 @@ async fn official_script(dir: &Path) {
     app.key(Key::Escape);
     assert!(!r.get_open());
     assert_eq!(official(), [both[0], None]);
+
+    // The clip was of somebody else, so the time it has is not theirs.
+    let rename = |name: &str| {
+        let run = &mut app.c.state.borrow_mut().project.clips[0].run;
+        run.paddler_name = name.into();
+    };
+    rename("Cal Tester");
+    super::open_files(vec![dir.join("results.pdf")]);
+    until("the list again", || !r.get_title().is_empty()).await;
+    assert_eq!(clip(0).official, "59.22 (+56.22)");
+    assert!(clip(0).check.contains("Cal Tester"), "{}", clip(0).check);
+    app.key(Key::Escape);
+    rename("EXAMPLE, Ann");
 
     // Another project closes the window.
     r.invoke_start();

@@ -2,8 +2,12 @@
 
 use std::io::Write as _;
 
+use super::pair::Offer;
+use super::table::{place_of, time};
 use super::*;
 use crate::model::BoatClass::{self, C1, K1, Other};
+
+mod lists;
 
 /// Where the headings of the PDF stand, and whether what is under them is
 /// centred.
@@ -63,7 +67,7 @@ fn page_of(rows: &str) -> String {
         let bytes = crate::export::pdf::win_ansi(text);
         bytes
             .iter()
-            .map(|b| pdf::Font::default().width(*b))
+            .map(|b| font::Font::default().width(u32::from(*b)))
             .sum::<f64>()
             * size
             / 1000.0
@@ -462,6 +466,7 @@ fn times_and_places_are_read_the_way_they_are_written() {
         ("1:2:3:4", None),
         ("-3", None),
         ("1.5:20", None),
+        ("1'43.74", Some(103.74)),
     ] {
         assert_eq!(time(text), seconds, "{text}");
     }
@@ -471,30 +476,57 @@ fn times_and_places_are_read_the_way_they_are_written() {
     );
 }
 
+/// What `list` proposes for clips of `(name, class, measured time)`.
+fn offers(list: &List, clips: &[(&str, BoatClass, Option<f64>)]) -> Vec<Option<Offer>> {
+    let mine: Vec<Mine> = clips
+        .iter()
+        .map(|&(name, class, seconds)| mine(name, class, seconds, None))
+        .collect();
+    propose(list, &mine)
+}
+
+fn mine(
+    name: &str,
+    class: BoatClass,
+    seconds: Option<f64>,
+    has: Option<(usize, usize)>,
+) -> Mine<'_> {
+    Mine {
+        name,
+        class,
+        seconds,
+        slalom: false,
+        has,
+    }
+}
+
+fn sure(boat: usize, run: usize) -> Option<Offer> {
+    Some(Offer {
+        run: (boat, run),
+        doubt: None,
+    })
+}
+
+fn check(boat: usize, run: usize, doubt: Doubt) -> Option<Offer> {
+    Some(Offer {
+        run: (boat, run),
+        doubt: Some(doubt),
+    })
+}
+
 #[test]
 fn every_clip_is_offered_the_run_it_shows() {
     let list = list(&race_pdf());
-    let clips = |all: &[(&str, BoatClass, Option<f64>)]| {
-        let mine: Vec<Mine> = all
-            .iter()
-            .map(|&(name, class, seconds)| Mine {
-                name,
-                class,
-                seconds,
-                has: None,
-            })
-            .collect();
-        propose(&list, &mine)
-    };
+    let clips = |all: &[(&str, BoatClass, Option<f64>)]| offers(&list, all);
     // Accents, capitals and the order of the names do not matter. The nearest
     // time tells the run, whatever the order of the clips.
     assert_eq!(
         clips(&[
             ("Ann Example", K1, Some(60.5)),
             ("example ANN", K1, Some(59.3)),
-            ("Sample, Bea", K1, None),
+            ("SAMPLE, Bea", K1, Some(60.7)),
         ]),
-        [Some((0, 1)), Some((0, 0)), Some((1, 0))]
+        [sure(0, 1), sure(0, 0), sure(1, 0)]
     );
     // Both are nearest to the second run, but only one of them can be it.
     let ann = |a, b| clips(&[("Ann Example", K1, Some(a)), ("Ann Example", K1, Some(b))]);
@@ -505,38 +537,19 @@ fn every_clip_is_offered_the_run_it_shows() {
     assert!(part < 3.0, "{part}");
     assert_eq!(
         ann(slow - part, fast - part),
-        [Some((0, slower)), Some((0, faster))]
+        [sure(0, slower), sure(0, faster)]
     );
     // Two cameras saw the same run.
-    assert_eq!(ann(fast, fast + 0.1), [Some((0, faster)); 2]);
-    // Without times, or only for a part of the course, the clips are in order.
+    assert_eq!(ann(fast, fast + 0.1), [sure(0, faster); 2]);
+    // The class counts, and one name of a crew is enough.
     assert_eq!(
         clips(&[
-            ("Ann Example", K1, Some(8.4)),
-            ("Ann Example", K1, Some(8.1)),
-            ("Ann Example", K1, None),
-        ]),
-        [Some((0, 0)), Some((0, 1)), None]
-    );
-    // The class counts, one name of a crew is enough, and so is a first name
-    // that only one has.
-    assert_eq!(
-        clips(&[
-            ("Bea Sample", Other, Some(68.0)),
-            ("Bea Sample", C1, None),
-            ("Cal", Other, None),
-            ("Cal Tester & Gus Tryout", Other, None),
-            ("Hal Dummy", Other, None),
+            ("Bea Sample", Other, Some(68.2)),
+            ("Bea Sample", C1, Some(60.7)),
+            ("Hal Dummy", Other, Some(68.2)), // in two boats
             ("Dee Specimen - Run 2", K1, Some(900.0)),
         ]),
-        [
-            Some((7, 1)),
-            None,
-            Some((4, 0)),
-            Some((4, 1)),
-            None, // in two boats
-            Some((2, 1)),
-        ]
+        [sure(7, 1), None, None, check(2, 1, Doubt::Name)]
     );
     // Nobody is offered a run that never began, or somebody else's.
     assert_eq!(
@@ -547,23 +560,124 @@ fn every_clip_is_offered_the_run_it_shows() {
         ]),
         [None, None, None]
     );
-    // What a clip has already is no other clip's.
-    let mine = |has| Mine {
-        name: "Ann Example",
-        class: K1,
-        seconds: None,
-        has,
+}
+
+#[test]
+fn a_run_that_is_only_likely_comes_with_a_remark() {
+    let list = list(&race_pdf());
+    let ann = |times: &[Option<f64>]| {
+        let clips: Vec<_> = times.iter().map(|t| ("Ann Example", K1, *t)).collect();
+        offers(&list, &clips)
     };
-    let had = list.result(0, 1).expect("result");
-    let has = list.find(&had);
-    assert_eq!(has, Some((0, 1)));
+    // Without times, or only for a part of the course, the clips are in order
+    // if there are as many as runs.
+    let in_order = [check(0, 0, Doubt::Run), check(0, 1, Doubt::Run)];
+    assert_eq!(ann(&[Some(8.4), None]), in_order);
     assert_eq!(
-        propose(&list, &[mine(None), mine(has)]),
-        [Some((0, 0)), has]
+        ann(&[None, Some(60.6)]),
+        [check(0, 0, Doubt::Run), sure(0, 1)]
     );
+    // Else there is no telling which one is missing.
+    assert_eq!(ann(&[None]), [None]);
+    assert_eq!(ann(&[None, None, None]), [None; 3]);
+    assert_eq!(ann(&[Some(95.0), None]), [None; 2], "longer than any run");
+    // In the middle between both runs it can be either.
+    assert_eq!(ann(&[Some(59.9)]), [None]);
+    // A first name, and another part of a crew.
+    assert_eq!(
+        offers(&list, &[("Cal", Other, Some(59.45))]),
+        [None],
+        "0.33 s between the runs"
+    );
+    assert_eq!(
+        offers(
+            &list,
+            &[("Cal", Other, Some(59.31)), ("Gus", Other, Some(59.6))]
+        ),
+        [check(4, 0, Doubt::Name), check(4, 1, Doubt::Name)]
+    );
+    // Slalom without a word about penalties.
+    let slalom = Mine {
+        slalom: true,
+        ..mine("Ann Example", K1, Some(59.2), None)
+    };
+    assert_eq!(propose(&list, &[slalom]), [check(0, 0, Doubt::Penalties)]);
+}
+
+#[test]
+fn the_time_tells_which_line_of_a_paddler_it_is() {
+    // Heats and final, or one line for each class without its name.
+    let list = self::list(
+        b"K1 Heat,,\nPos,Name,Time\n1,Ann Example,95.10\n2,Bea Sample,96\nK1 Final,,\n1,Ann Example,91.40\n2,Bea Sample,DNF\n",
+    );
+    let clips = [
+        ("Ann Example", K1, Some(91.5)),
+        ("Bea Sample", K1, Some(96.1)),
+    ];
+    assert_eq!(offers(&list, &clips), [sure(2, 0), sure(1, 0)]);
+    let clips = [("Ann Example", K1, None), ("Ann Example", K1, None)];
+    assert_eq!(
+        offers(&list, &clips),
+        [None; 2],
+        "it is not known which is which"
+    );
+    let unnamed = self::list(b"Name,Time\nAnn Example,95.10\nAnn Example,121.40\n");
+    let clips = [("Ann Example", K1, Some(121.3))];
+    assert_eq!(offers(&unnamed, &clips), [check(1, 0, Doubt::Class)]);
+    // The filmed run may be the one without a time.
+    let list = self::list(b"Name,Class,Time 1,Time 2\nAnn Example,K1,95.10,DSQ\n");
+    let near = |t| offers(&list, &[("Ann Example", K1, Some(t))])[0];
+    assert_eq!(
+        (near(95.2), near(97.0)),
+        (sure(0, 0), check(0, 0, Doubt::Run))
+    );
+}
+
+#[test]
+fn names_of_two_people_are_not_mixed() {
+    let list = self::list(
+        b"Name,Class,Time\nAnn Example / Bea Sample,C2,95.10\nCal Tester (GBR),K1,80.00\nAnn Tester,K1,70\nAnn Sample,K1,60\nDan Example / Eve Sample / Cal Dummy,K1 Team,120\n",
+    );
+    let one = |name, class, t| offers(&list, &[(name, class, Some(t))])[0];
+    assert_eq!(one("Ann Sample", Other, 95.1), None);
+    assert_eq!(one("Bea Sample and Ann Example", Other, 95.1), sure(0, 0));
+    assert_eq!(one("Ann Example Bea Sample", Other, 95.1), sure(0, 0));
+    assert_eq!(one("Cal Tester", K1, 80.0), sure(1, 0));
+    assert_eq!(one("Ann", K1, 70.0), None, "there are two");
+    assert_eq!(
+        one("Cal Dummy", K1, 120.0),
+        check(4, 0, Doubt::Class),
+        "a team"
+    );
+}
+
+#[test]
+fn a_time_stays_with_its_paddler() {
+    let list = list(&race_pdf());
+    // What a clip has already is no other clip's.
+    let had = list.result(0, 1).expect("result");
+    assert_eq!(list.find(&had, "Ann Example"), Kept::Here((0, 1)));
+    let has = Some((0, 1));
+    let clips = [
+        mine("Ann Example", K1, None, None),
+        mine("Ann Example", K1, Some(60.6), has),
+        // A second camera.
+        mine("Ann Example", K1, Some(60.7), None),
+    ];
+    assert_eq!(
+        propose(&list, &clips[..2]),
+        [check(0, 0, Doubt::Run), sure(0, 1)]
+    );
+    assert_eq!(propose(&list, &clips[1..]), [sure(0, 1); 2]);
+    // Two who did not finish are told apart by their names.
+    let dnf = self::list(b"Name,Class,Time\nAnn Example,K1,DNF\nBea Sample,K1,DNF\n");
+    let had = dnf.result(1, 0).expect("result");
+    assert_eq!(dnf.find(&had, "Bea Sample"), Kept::Here((1, 0)));
+    assert_eq!(dnf.find(&had, "Cal Tester"), Kept::NotTheirs);
+    assert_eq!(dnf.find(&had, ""), Kept::Elsewhere, "it is not known whose");
     let elsewhere = OfficialResult {
         event: "Another race".into(),
         ..had
     };
-    assert_eq!(list.find(&elsewhere), None);
+    assert_eq!(dnf.find(&elsewhere, "Bea Sample"), Kept::Elsewhere);
 }
