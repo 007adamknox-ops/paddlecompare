@@ -14,11 +14,14 @@ updates="$HOME/Library/Caches/velopack/PaddleCompare/packages"
 version() { sed -n 's:.*<version>\(.*\)</version>.*:\1:p' "$app/Contents/Resources/sq.version"; }
 running() { { pgrep -x paddlecompare || true; } | wc -l | tr -d ' '; }
 stop() { pkill -x paddlecompare || true; sleep 2; }
+# Without it macOS gives the app only silence, whatever the user allows.
+may_listen() { codesign -d --entitlements - --xml "$app" 2> /dev/null | grep com.apple.security.device.audio-input > /dev/null; }
 fail() { echo "FAILED: $1" >&2; screencapture -x "$picture" || true; stop; exit 1; }
 
 installer -pkg "$(echo "$1"/PaddleCompare-*-Setup.pkg)" -target CurrentUserHomeDirectory
 [ -d "$app" ] || fail "not installed"
 codesign --verify --deep --strict "$app" || fail "the signature is broken: macOS would call the app damaged"
+may_listen || fail "signed without the right to use the microphone"
 "$programs/paddlecompare" --version | grep "PaddleCompare" || fail "does not start"
 "$programs/ffmpeg" -hide_banner -filters 2> /dev/null | grep libvmaf > /dev/null || fail "no VMAF"
 "$programs/ffmpeg" -hide_banner -encoders 2> /dev/null | grep libx264 > /dev/null || fail "no x264"
@@ -87,6 +90,7 @@ sleep 10
 [ -n "$new" ] && [ "$new" != "$old" ] || fail "not updated"
 [ "$(running)" = 1 ] || fail "not started again after the update"
 codesign --verify --deep --strict "$app" || fail "the update broke the signature"
+may_listen || fail "the update took away the right to use the microphone"
 echo "Updated to $new and started again"
 stop
 rm -rf "$app" "$project"
