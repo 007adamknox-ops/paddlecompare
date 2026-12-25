@@ -1733,6 +1733,31 @@ async fn saving_script(dir: &Path) {
     assert!(a.get_error().contains("exported"));
     a.invoke_dismiss_error();
 
+    // An export shows what there was when it was asked for, whatever is done
+    // while its file dialog is still on screen.
+    let k = app.ui.global::<CompareBridge>();
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    app.c.seek_master(20);
+    k.invoke_export_mark_in();
+    app.c.seek_master(29);
+    k.invoke_export_mark_out();
+    k.set_export_slow(2);
+    let out = dir.join("part.mp4");
+    k.invoke_export_mp4();
+    asked().await;
+    k.invoke_export_clear_range();
+    k.set_export_slow(1);
+    k.invoke_remove_layer(0);
+    answer("part.mp4");
+    until("the video", || out.exists()).await;
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    assert_eq!(a.get_error(), "");
+    let frames = crate::video::probe(&out).expect("probe").total_frames;
+    assert_eq!(frames, 20, "ten frames at half speed");
+    app.show_tab(0);
+    app.c.state.borrow_mut().dirty = false;
+
     // Another project is opened while the save dialog is still on screen: the
     // name chosen there was not meant for it.
     a.invoke_save_project_as();
