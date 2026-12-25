@@ -120,7 +120,9 @@ export component VoiceSection inherits VerticalLayout {
                 }
             }
             if VoiceBridge.recording && VoiceBridge.silent: Text {
-                text: "The microphone is silent. Check that it is switched on, and chosen in the system's sound settings.";
+                // A Mac gives an app that may not listen silence, and no error.
+                text: "The microphone is silent. Check that it is switched on, and chosen in the system's sound settings."
+                    + (Platform.os == OperatingSystemType.macos ? " Also check that PaddleCompare may use it: System Settings, Privacy & Security, Microphone." : "");
                 color: Theme.warn;
                 font-size: 11px;
                 wrap: word-wrap;
