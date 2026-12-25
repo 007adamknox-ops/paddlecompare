@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use slint::ComponentHandle;
 
-use super::convert::counted;
+use super::convert::{counted, size_text};
 use super::jobs::Job;
 use super::{Controller, with_controller};
 use crate::video::proxy_cache;
@@ -292,15 +292,5 @@ impl Controller {
                 }
             }
         }
-    }
-}
-
-/// A file size as people write it.
-fn size_text(bytes: u64) -> String {
-    let b = bytes as f64;
-    if b >= 1e9 {
-        format!("{:.1} GB", b / 1e9)
-    } else {
-        format!("{:.0} MB", (b / 1e6).max(1.0))
     }
 }

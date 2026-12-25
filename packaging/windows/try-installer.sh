@@ -26,6 +26,8 @@ test -f "$app" || fail "not installed"
 old="$(version)"
 # Without FFmpeg's own folder on the PATH: it has to come with the app.
 PATH="/usr/bin:$(cygpath -u "$SYSTEMROOT")/system32" "$app" --version | grep "PaddleCompare" || fail "does not start"
+opens() { MSYS2_ARG_CONV_EXCL='*' reg query 'HKCU\Software\Classes\PaddleCompare.Shared\shell\open\command' /ve 2> /dev/null; }
+opens | grep -i 'paddlecompare.exe" "%1"' > /dev/null || fail "shared projects do not open with it"
 echo "Installed $old"
 
 stop
@@ -57,4 +59,5 @@ stop
 "$home/Update.exe" uninstall --silent
 sleep 5
 test ! -f "$app" || fail "not removed"
+! opens || fail "shared projects still open with it"
 echo "Removed"

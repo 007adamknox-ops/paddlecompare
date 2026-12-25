@@ -31,6 +31,7 @@ mod handles;
 mod history;
 mod jobs;
 mod leaderboard;
+pub mod problem;
 mod project_io;
 mod proxies_ui;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod report;
 pub mod session;
 pub mod settings;
 mod setups;
+mod share_ui;
 mod solid_ui;
 mod sound_ui;
 mod soundsync_ui;
@@ -59,6 +61,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::Result;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel};
 
+use self::convert::project_name;
 use crate::engine::{RenderEngine, RenderEvent, RenderTarget};
 use crate::export::ExportHandle;
 use crate::metrics::{MetricsEngine, QualitySample};
@@ -252,6 +255,11 @@ pub struct Controller {
     /// Batch export: jobs still to run after the current one, and how many
     /// the batch had in total.
     export_queue: RefCell<(Vec<crate::export::ExportJob>, usize)>,
+    /// The last error messages, for a report.
+    recent_errors: RefCell<std::collections::VecDeque<String>>,
+    share_job: RefCell<Option<share_ui::ShareJob>>,
+    /// Stops the shared project being unpacked.
+    unpacking: RefCell<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Exports of the running batch that got another name than asked for.
     renamed_exports: RefCell<Vec<String>>,
     /// Where this copy of the app keeps its unsaved work.
@@ -326,6 +334,9 @@ impl Controller {
             metrics,
             export: RefCell::new(None),
             export_queue: RefCell::default(),
+            recent_errors: RefCell::default(),
+            share_job: RefCell::default(),
+            unpacking: RefCell::default(),
             renamed_exports: RefCell::default(),
             recovery: RefCell::new(None),
             pending: RefCell::new(None),
@@ -389,6 +400,8 @@ impl Controller {
         editor::bind(&this, ui);
         compare::bind(&this, ui);
         export_ui::bind(&this, ui);
+        share_ui::bind(&this, ui);
+        problem::bind(&this, ui);
         view::bind(&this, ui);
         tracking_ui::bind(&this, ui);
         history::bind(&this, ui);
@@ -464,10 +477,7 @@ impl Controller {
 
     fn refresh_title(&self) {
         let state = self.state.borrow();
-        let name = state.path.as_ref().and_then(|p| p.file_stem()).map_or_else(
-            || "Untitled".to_owned(),
-            |s| s.to_string_lossy().into_owned(),
-        );
+        let name = project_name(state.path.as_deref()).unwrap_or_else(|| "Untitled".to_owned());
         let title = if state.dirty {
             format!("{name} •")
         } else {

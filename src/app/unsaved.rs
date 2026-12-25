@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use slint::ComponentHandle;
 
+use super::convert::project_name;
 use super::{Controller, with_controller};
 use crate::model::{ClipCut, Project};
 use crate::{AppBridge, AppWindow};
@@ -21,6 +22,8 @@ pub enum Pending {
     New,
     Open,
     OpenPath(PathBuf),
+    /// The project that comes with the app.
+    Example,
     /// Opening the work recovered from an earlier session.
     Restore,
     Close,
@@ -40,7 +43,7 @@ impl Pending {
     fn verb(&self) -> &'static str {
         match self {
             Self::New => "starting a new project",
-            Self::Open | Self::OpenPath(_) => "opening another project",
+            Self::Open | Self::OpenPath(_) | Self::Example => "opening another project",
             Self::Restore => "restoring the recovered work",
             Self::Close => "closing",
             Self::Update => "installing the update",
@@ -222,10 +225,8 @@ impl Controller {
         }
         let (dirty, cutting, name) = {
             let st = self.state.borrow();
-            let name = st.path.as_ref().and_then(|p| p.file_stem()).map_or_else(
-                || "this project".to_owned(),
-                |n| format!("\"{}\"", n.to_string_lossy()),
-            );
+            let name = project_name(st.path.as_deref())
+                .map_or_else(|| "this project".to_owned(), |n| format!("\"{n}\""));
             (st.dirty, st.editor.has_unsaved_clip(), name)
         };
         let verb = action.verb();
@@ -255,6 +256,7 @@ impl Controller {
             }
             Pending::Open => self.spawn(Controller::open_project),
             Pending::OpenPath(path) => self.open_path(path),
+            Pending::Example => self.open_example(),
             Pending::Restore => self.restore_recovery(),
             Pending::Close => self.leave(),
             Pending::Update => self.close_and_install(),

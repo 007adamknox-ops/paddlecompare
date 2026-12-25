@@ -253,6 +253,20 @@ fn slow_playback_uses_the_small_copies() {
     });
 }
 
+/// The file dialog is a stand-in that chooses what is written in `answer`.
+#[test]
+fn a_project_goes_to_somebody_else_in_one_file() {
+    run_apart("sharing", |dir| {
+        fs::create_dir_all(dir.join("mail")).expect("dir");
+        program(
+            &dir.join("bin/zenity"),
+            &format!("cat '{}/answer'", dir.display()),
+        );
+        video(&dir.join("a.mp4"), "320x180", 25, 8, 440)
+            && video(&dir.join("b.mp4"), "320x180", 25, 4, 880)
+    });
+}
+
 struct App {
     ui: AppWindow,
     c: Rc<Controller>,
@@ -641,6 +655,132 @@ fn small_window() {
 #[ignore = "run by slow_playback_uses_the_small_copies"]
 fn slow_playback() {
     play(|dir| async move { slow_playback_script(&dir).await });
+}
+
+#[test]
+#[ignore = "run by a_project_goes_to_somebody_else_in_one_file"]
+fn sharing() {
+    play(|dir| async move { sharing_script(&dir).await });
+}
+
+async fn sharing_script(dir: &Path) {
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let k = app.ui.global::<CompareBridge>();
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    a.invoke_share_project();
+    assert!(!a.get_share_open(), "there is nothing yet");
+
+    // The example is there from the first start on, each time as it was.
+    press(&app, "Try it with the example project");
+    until("the example", || app.project().clips.len() == 3).await;
+    assert_eq!(app.title(), "Untitled");
+    assert!(app.c.state.borrow().path.is_none() && !app.c.state.borrow().dirty);
+    app.show_tab(1);
+    until("its comparison", || k.get_layers().row_count() == 2).await;
+    until("its picture", || k.get_frame().size().width == 1280).await;
+    let l = app.ui.global::<LeaderboardBridge>();
+    app.show_tab(2);
+    assert_eq!(l.get_perfect_rows().row_count(), 1, "Ann's two runs");
+    app.show_tab(0);
+    app.ui.global::<EditorBridge>().invoke_delete_clip(0);
+    a.invoke_open_example();
+    assert_ne!(a.get_unsaved_prompt(), "", "a clip was deleted");
+    a.invoke_unsaved_discard();
+    until("the example again", || app.project().clips.len() == 3).await;
+    a.invoke_new_project();
+    until("a new project", || app.project().sources.is_empty()).await;
+
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "One", [100, 110, 150]);
+    app.cut(1, "Two", [0, 10, 90]);
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+
+    // Only the run that is compared, as "run.paddlecompare".
+    let mail = dir.join("mail");
+    fs::write(dir.join("answer"), mail.join("run").display().to_string()).expect("answer");
+    a.invoke_share_project();
+    assert!(a.get_share_open() && a.get_share_can_cut() && !a.get_share_whole());
+    assert_eq!(
+        a.get_share_compared_label(),
+        "Only the 1 run in Overlay & Compare"
+    );
+    a.set_share_only_compared(true);
+    a.invoke_share_start();
+    let file = mail.join("run.paddlecompare");
+    until("the shared file", || file.exists()).await;
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    assert!(app.status().contains("Ready to send"), "{}", app.status());
+    assert_eq!(app.project().clips.len(), 2, "the project stays as it is");
+
+    // Opened, it is an ordinary project in a folder of its own.
+    app.c.state.borrow_mut().dirty = false;
+    app.c.open_path(file.clone());
+    until("the shared project", || app.title() == "run").await;
+    assert!(app.status().starts_with("Unpacked"), "{}", app.status());
+    let p = app.project();
+    assert_eq!((p.clips.len(), p.sources.len()), (1, 1));
+    let c = &p.clips[0];
+    assert_eq!((c.name.as_str(), c.out_frame - c.in_frame), ("One", 50));
+    assert_eq!(p.sources[0].file_path, mail.join("run/videos/01 a.mp4"));
+    assert_eq!(a.get_error(), "");
+
+    // The same file again opens the same copy.
+    app.c.open_path(file.clone());
+    until("the copy", || app.status().starts_with("Opened your copy")).await;
+
+    // One that did not arrive complete says so, and changes nothing.
+    let bytes = fs::read(&file).expect("read");
+    let half = mail.join("half.paddlecompare");
+    fs::write(&half, &bytes[..bytes.len() / 2]).expect("write");
+    app.c.open_path(half);
+    until("the error", || a.get_error().contains("half")).await;
+    assert_eq!(app.title(), "run");
+    assert!(!mail.join("half").exists());
+
+    // A report has the error, without the name of the file or its folder.
+    a.invoke_report_problem();
+    let report = String::from(a.get_problem_text());
+    assert!(a.get_problem_open());
+    assert!(
+        report.contains(env!("CARGO_PKG_VERSION")) && report.contains("Could not open"),
+        "{report}"
+    );
+    let folder = dir.file_name().expect("name").to_string_lossy();
+    for name in [&*folder, "One", "a.mp4", "run."] {
+        assert!(!report.contains(name), "{name} is in: {report}");
+    }
+    a.set_problem_open(false);
+
+    // Stopped, it leaves nothing behind.
+    a.invoke_dismiss_error();
+    fs::write(
+        dir.join("answer"),
+        mail.join("no.paddlecompare").display().to_string(),
+    )
+    .expect("answer");
+    a.invoke_share_project();
+    a.invoke_share_start();
+    until("the job", || a.get_jobs().row_count() == 1).await;
+    app.c.cancel_share();
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    let left: Vec<_> = fs::read_dir(&mail)
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name())
+        .filter(|n| n.to_string_lossy().contains("no."))
+        .collect();
+    // It may have been done before it heard.
+    assert!(
+        left.is_empty() || app.status().contains("Ready"),
+        "{left:?}, {}",
+        app.status()
+    );
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
 }
 
 async fn slow_playback_script(dir: &Path) {

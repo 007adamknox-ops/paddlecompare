@@ -12,11 +12,13 @@ mod autosplit;
 mod compositor;
 mod dirs;
 mod engine;
+mod example;
 mod export;
 mod metrics;
 mod model;
 mod overlay;
 mod render;
+mod share;
 mod solid;
 #[cfg(feature = "ffmpeg")]
 mod sound;
@@ -39,6 +41,7 @@ fn main() -> Result<()> {
         let _ = std::io::stdout().write_all(text.as_bytes());
         return Ok(());
     }
+    app::problem::watch_for_crashes();
     updates::at_start(|| app::session::others_running(None));
     sys::return_freed_frames();
     // Start the shared worker threads here, at normal priority: threads take

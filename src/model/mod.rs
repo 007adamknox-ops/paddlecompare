@@ -4,6 +4,7 @@
 
 mod calibration;
 mod clip;
+mod cut;
 mod geometry;
 pub mod kinematics;
 pub mod perfect;
@@ -18,9 +19,12 @@ mod zoom;
 
 pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
+#[cfg(feature = "ffmpeg")]
+pub use cut::VideoPart;
 pub use geometry::{LineSeg, NormRect, Pt, angle_at, segment_crossing};
 pub use project::{
-    BlendMode, ClipGroup, ComparisonLayer, LayerSample, Project, Timing, ZoomView, video_file_name,
+    BlendMode, ClipGroup, ComparisonLayer, LayerSample, Project, Timing, ZoomView, fnv1a,
+    video_file_name,
 };
 pub use run::{BoatClass, Discipline, PenaltyStatus, RunMetadata};
 pub use setup::{

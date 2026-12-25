@@ -427,6 +427,15 @@ export component SettingsPage inherits Rectangle {
                                 Text { text: "Version " + SettingsBridge.version; color: Theme.dim2; }
                                 Text { text: "By " + SettingsBridge.author; color: Theme.dim2; }
                                 Text { text: "Kayak run comparison and video compression inspection"; color: Theme.dim2; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    padding-top: 8px;
+                                    alignment: start;
+                                    Button {
+                                        Tooltip { text: @markdown("Put together a text about the app and this computer to send. Nothing is sent by itself"); }
+                                        text: "Report a problem…";
+                                        clicked => { AppBridge.report-problem(); }
+                                    }
+                                }
                             }
                             // Slint's royalty-free licence asks for this in an About screen.
                             AboutSlint { }

@@ -24,6 +24,16 @@ struct AudioOut {
     next_pts: i64,
 }
 
+/// What a video is made for.
+#[derive(Clone, Copy)]
+enum Purpose {
+    Export,
+    /// The long side at most this.
+    Small(u32),
+    Proxy,
+    Shared,
+}
+
 pub struct Mp4Writer {
     audio: Option<AudioOut>,
     octx: ff::format::context::Output,
@@ -41,7 +51,7 @@ impl Mp4Writer {
     /// `w × h` is the RGBA input size; output is cropped/scaled to even
     /// dimensions because 4:2:0 chroma needs them.
     pub fn create(path: &Path, w: u32, h: u32, fps: FrameRate, with_audio: bool) -> Result<Self> {
-        Self::create_with(path, w, h, fps, with_audio, false, None)
+        Self::create_with(path, w, h, fps, with_audio, Purpose::Export)
     }
 
     /// Small file for phones and messaging apps: long side at most
@@ -54,12 +64,24 @@ impl Mp4Writer {
         with_audio: bool,
         max_side: u32,
     ) -> Result<Self> {
-        Self::create_with(path, w, h, fps, with_audio, false, Some(max_side))
+        Self::create_with(path, w, h, fps, with_audio, Purpose::Small(max_side))
     }
 
     /// Fast-seeking proxy: short GOP (12 frames), no B-frames, quick preset.
     pub fn create_proxy(path: &Path, w: u32, h: u32, fps: FrameRate) -> Result<Self> {
-        Self::create_with(path, w, h, fps, false, true, None)
+        Self::create_with(path, w, h, fps, false, Purpose::Proxy)
+    }
+
+    /// For somebody else to look at closely: good quality, quick to seek in,
+    /// and a frame for a frame.
+    pub fn create_shared(
+        path: &Path,
+        w: u32,
+        h: u32,
+        fps: FrameRate,
+        with_audio: bool,
+    ) -> Result<Self> {
+        Self::create_with(path, w, h, fps, with_audio, Purpose::Shared)
     }
 
     fn create_with(
@@ -68,9 +90,12 @@ impl Mp4Writer {
         h: u32,
         fps: FrameRate,
         with_audio: bool,
-        proxy: bool,
-        max_side: Option<u32>,
+        purpose: Purpose,
     ) -> Result<Self> {
+        let max_side = match purpose {
+            Purpose::Small(side) => Some(side),
+            _ => None,
+        };
         // Never let an odd container rate become the file's clock.
         let fps = fps.standardize();
         let scale = max_side.map_or(1.0, |m| (f64::from(m) / f64::from(w.max(h))).min(1.0));
@@ -103,20 +128,30 @@ impl Mp4Writer {
             enc.set_flags(ff::codec::Flags::GLOBAL_HEADER);
         }
         let mut opts = Dictionary::new();
-        if proxy {
-            enc.set_gop(12);
-            enc.set_max_b_frames(0);
-            opts.set("crf", "20");
-            opts.set("preset", "veryfast");
-        } else if max_side.is_some() {
-            opts.set("crf", "26");
-            opts.set("preset", "medium");
-            // Widest phone support.
-            opts.set("profile", "high");
-            opts.set("level", "4.0");
-        } else {
-            opts.set("crf", "18");
-            opts.set("preset", "medium");
+        match purpose {
+            Purpose::Proxy => {
+                enc.set_gop(12);
+                enc.set_max_b_frames(0);
+                opts.set("crf", "20");
+                opts.set("preset", "veryfast");
+            }
+            Purpose::Shared => {
+                enc.set_gop(48);
+                enc.set_max_b_frames(0);
+                opts.set("crf", "21");
+                opts.set("preset", "fast");
+            }
+            Purpose::Small(_) => {
+                opts.set("crf", "26");
+                opts.set("preset", "medium");
+                // Widest phone support.
+                opts.set("profile", "high");
+                opts.set("level", "4.0");
+            }
+            Purpose::Export => {
+                opts.set("crf", "18");
+                opts.set("preset", "medium");
+            }
         }
         // Say which colours the file holds: untagged HD video is shown with
         // different ones by different players.

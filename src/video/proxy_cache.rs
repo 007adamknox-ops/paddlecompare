@@ -216,7 +216,7 @@ const fn reading(hardware: bool) -> super::DecodeOptions {
 /// the processor gives. A proxy is kept and used for months, so a driver that
 /// shows something else must not make it.
 #[cfg(feature = "ffmpeg")]
-fn card_can_help(path: &Path) -> bool {
+pub fn card_can_help(path: &Path) -> bool {
     if !super::hardware_available() {
         return false;
     }

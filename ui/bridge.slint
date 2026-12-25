@@ -173,8 +173,25 @@ export global AppBridge {
     callback discard-recovery();
 
     in property <string> project-name: "Untitled";
-    in property <string> status;
+    in-out property <string> status;
     in-out property <int> proxy-index: 2;
+    // "Report a problem": the dialog, its text and the web page for it.
+    callback report-problem();
+    pure callback problem-address(string) -> string;
+    in-out property <bool> problem-open;
+    in-out property <string> problem-text;
+    // The project that comes with the app, to try things out on.
+    callback open-example();
+    // "Share project": the dialog and what is ticked in it.
+    callback share-project();
+    callback share-start();
+    in-out property <bool> share-open;
+    in property <string> share-text;
+    in property <string> share-compared-label;
+    in-out property <bool> share-only-compared;
+    in property <string> share-whole-label;
+    in-out property <bool> share-whole;
+    in property <bool> share-can-cut: true;
     // Playback fell behind and uses the small copies for now.
     in property <bool> eased;
     in-out property <bool> ease-playback: true;

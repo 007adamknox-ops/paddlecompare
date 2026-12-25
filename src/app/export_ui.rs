@@ -432,6 +432,7 @@ impl Controller {
             .as_ref()
             .is_some_and(|h| !h.is_finished())
             || !self.export_queue.borrow().0.is_empty()
+            || self.share_job.borrow().is_some()
     }
 
     pub(super) fn cancel_export(&self) {

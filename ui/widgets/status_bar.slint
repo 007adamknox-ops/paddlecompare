@@ -80,5 +80,13 @@ export component ErrorBar inherits MessageBar {
     background: Theme.error-bar;
     ink: Theme.error-ink;
     text: "⚠ " + AppBridge.error;
-    Button { text: "Dismiss"; clicked => { AppBridge.dismiss-error(); } }
+    HorizontalLayout {
+        spacing: 8px;
+        Button {
+            Tooltip { text: @markdown("Put together a text about this to send. Nothing is sent by itself"); }
+            text: "Report…";
+            clicked => { AppBridge.report-problem(); }
+        }
+        Button { text: "Dismiss"; clicked => { AppBridge.dismiss-error(); } }
+    }
 }

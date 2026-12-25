@@ -338,15 +338,20 @@ impl Controller {
             self.set_file_error("The recovered work could not be read");
             return;
         };
-        self.open_checked(r.project, r.path, move |c| {
-            c.state.borrow_mut().on_disk = r.on_disk;
-            c.mark_dirty();
-            if c.autosave() {
-                let _ = fs::remove_file(&file);
-            }
-            c.offer_recovery();
-            c.set_status("Recovered unsaved work: save it to keep it");
-        });
+        self.open_checked(
+            r.project,
+            r.path,
+            super::unsaved::Pending::Restore,
+            move |c| {
+                c.state.borrow_mut().on_disk = r.on_disk;
+                c.mark_dirty();
+                if c.autosave() {
+                    let _ = fs::remove_file(&file);
+                }
+                c.offer_recovery();
+                c.set_status("Recovered unsaved work: save it to keep it");
+            },
+        );
     }
 
     pub(super) fn remember_recent(&self, path: &Path) {
@@ -383,6 +388,7 @@ impl Controller {
         self.vmaf.borrow_mut().take();
         self.cancel_export();
         self.export.borrow_mut().take();
+        self.share_job.borrow_mut().take();
         self.remember_position();
         if self.leaving.get() || !self.has_unsaved_work() {
             self.clear_recovery();

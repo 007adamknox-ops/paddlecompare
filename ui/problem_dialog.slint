@@ -1,0 +1,49 @@
+// "Report a problem": the text to send, for reading and changing first.
+
+import { Button, TextEdit } from "std-widgets.slint";
+import { AppBridge } from "bridge.slint";
+import { Theme } from "theme.slint";
+import { Modal } from "widgets/dialog.slint";
+
+export component ProblemDialog inherits Modal {
+    cancelled => { AppBridge.problem-open = false; }
+
+    Rectangle {
+        width: 680px;
+        height: min(560px, root.height - 40px);
+        background: Theme.bg1;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            Text { text: "Report a problem"; color: Theme.text-strong; font-size: 16px; font-weight: 700; }
+            Text {
+                text: "Write what you did and what went wrong, then copy the text into a message or email, or open the problem page on GitHub with it (that needs a free account there, and everyone can read it). The app sends nothing by itself. Names of people, videos and folders were left out; change or delete whatever you like.";
+                color: Theme.soft;
+                wrap: word-wrap;
+            }
+            text := TextEdit {
+                vertical-stretch: 1;
+                accessible-label: "Text of the report";
+                font-size: 12px;
+                text <=> AppBridge.problem-text;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "Close"; clicked => { AppBridge.problem-open = false; } }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: "Open GitHub page";
+                    clicked => { Platform.open-url(AppBridge.problem-address(AppBridge.problem-text)); }
+                }
+                Button {
+                    text: "Copy text";
+                    primary: true;
+                    clicked => { text.select-all(); text.copy(); AppBridge.status = "Copied: paste it into a message or email"; }
+                }
+            }
+        }
+    }
+}

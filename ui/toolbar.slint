@@ -41,9 +41,12 @@ export component Toolbar inherits Rectangle {
                         enabled: AppBridge.recent-projects.length > 0;
                         for path[i] in AppBridge.recent-projects: MenuItem { title: path; activated => { AppBridge.open-recent(i); } }
                     }
+                    MenuItem { title: "Open the example project"; activated => { AppBridge.open-example(); } }
                     MenuSeparator { }
                     MenuItem { title: "Save    " + Shortcut.ctrl("S"); activated => { AppBridge.save-project(); } }
                     MenuItem { title: "Save as…    " + Shortcut.ctrl-shift("S"); activated => { AppBridge.save-project-as(); } }
+                    MenuSeparator { }
+                    MenuItem { title: "Share: project and videos in one file…"; activated => { AppBridge.share-project(); } }
                 }
             }
         }

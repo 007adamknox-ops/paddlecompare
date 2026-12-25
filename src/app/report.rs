@@ -10,6 +10,7 @@ use rfd::AsyncFileDialog;
 use slint::ComponentHandle;
 
 use super::Controller;
+use super::convert::project_name;
 use super::jobs::Job;
 use crate::export::pdf::{A4, Image, Page, save_document, text_width};
 use crate::model::kinematics::{RunSummary, summarize_with};
@@ -610,10 +611,7 @@ impl Controller {
             .map_or_else(|_| String::new(), |d| date(d.as_secs()));
         let (project, title) = {
             let st = self.state.borrow();
-            let title = st.path.as_ref().and_then(|p| p.file_stem()).map_or_else(
-                || "Untitled".to_owned(),
-                |s| s.to_string_lossy().trim_end_matches(".vcproj").to_owned(),
-            );
+            let title = project_name(st.path.as_deref()).unwrap_or_else(|| "Untitled".to_owned());
             (st.project.clone(), title)
         };
         self.job_running(Job::Report, "Writing the report", None);

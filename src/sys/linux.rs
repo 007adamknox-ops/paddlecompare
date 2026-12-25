@@ -54,6 +54,38 @@ pub fn memory() -> Memory {
     }
 }
 
+/// The system and its desktop, for a report: "Fedora Linux 45, GNOME, wayland".
+pub fn name() -> String {
+    let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let name = release
+        .lines()
+        .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+        .map_or("Linux", |n| n.trim_matches('"'))
+        .to_owned();
+    ["XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"]
+        .into_iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .fold(name, |all, part| format!("{all}, {part}"))
+}
+
+/// The graphics cards, for a report.
+pub fn graphics() -> Vec<String> {
+    let nvidia = std::fs::read_dir("/proc/driver/nvidia/gpus")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|card| {
+            let about = std::fs::read_to_string(card.path().join("information")).ok()?;
+            let model = about.lines().find_map(|l| l.strip_prefix("Model:"))?;
+            Some(model.trim().to_owned())
+        });
+    let others = cards()
+        .into_iter()
+        .map(|(_, driver)| driver)
+        .filter(|d| d != "nvidia");
+    nvidia.chain(others).collect()
+}
+
 /// Display drivers without 3D hardware behind them: drawing through OpenGL
 /// would run on the processor, slower than drawing there directly.
 const UNACCELERATED: [&str; 11] = [

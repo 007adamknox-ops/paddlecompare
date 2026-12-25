@@ -53,6 +53,8 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, app, on_dismiss_notice, |c| c.show_notice("", false));
     on!(ctrl, app, on_new_project, |c| c
         .unless_unsaved(Pending::New));
+    on!(ctrl, app, on_open_example, |c| c
+        .unless_unsaved(Pending::Example));
 }
 
 /// Files dropped on the window: a project file opens, videos are imported.
@@ -100,7 +102,7 @@ pub fn command_line_answer(args: impl IntoIterator<Item = std::ffi::OsString>) -
     args.into_iter().find_map(|a| match a.to_str()? {
         "--version" | "-V" => Some(version.clone()),
         "--help" | "-h" => Some(format!(
-            "{version}{}\n\nUsage: paddlecompare [PROJECT.json | VIDEO...]\n\n  -h, --help     Show this help\n  -V, --version  Show the version\n\nLicence: {}\n{}\n",
+            "{version}{}\n\nUsage: paddlecompare [PROJECT | VIDEO...]\n\n  -h, --help     Show this help\n  -V, --version  Show the version\n\nLicence: {}\n{}\n",
             env!("CARGO_PKG_DESCRIPTION"),
             env!("CARGO_PKG_LICENSE"),
             env!("CARGO_PKG_REPOSITORY"),
@@ -131,8 +133,9 @@ pub fn open_files(paths: Vec<PathBuf>) {
 impl Controller {
     fn handle_dropped(self: &Rc<Self>, paths: Vec<PathBuf>) {
         let is_project = |p: &PathBuf| {
-            p.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            crate::share::is_shared(p)
+                || p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
         };
         if let Some(project) = paths.iter().find(|p| is_project(p)) {
             self.unless_unsaved(Pending::OpenPath(project.clone()));
@@ -147,7 +150,7 @@ impl Controller {
             })
             .collect();
         if videos.is_empty() {
-            self.set_status("Nothing to import: choose video files or a project .json");
+            self.set_status("Nothing to import: choose video files or a project");
             return;
         }
         self.spawn(move |c| c.import_paths(videos));
@@ -250,7 +253,7 @@ impl Controller {
     pub(super) async fn open_project(self: Rc<Self>) {
         let Some(file) = AsyncFileDialog::new()
             .set_title("Open project")
-            .add_filter("PaddleCompare project", &["json"])
+            .add_filter("PaddleCompare project", &["json", crate::share::EXTENSION])
             .pick_file()
             .await
         else {
@@ -264,6 +267,16 @@ impl Controller {
     /// file and its videos are checked on another thread; the window shows
     /// "Opening…" with a way out meanwhile.
     pub(super) fn open_path(self: &Rc<Self>, path: PathBuf) {
+        if crate::share::is_shared(&path) {
+            self.open_shared(path, None);
+        } else {
+            self.open_file(path, None);
+        }
+    }
+
+    /// [`open_path`](Self::open_path) for a project file; `said` tells more
+    /// than that it was opened.
+    pub(super) fn open_file(self: &Rc<Self>, path: PathBuf, said: Option<String>) {
         let ticket = self.opening.get() + 1;
         self.opening.set(ticket);
         let name = path.file_name().map_or_else(
@@ -293,7 +306,8 @@ impl Controller {
                     c.state.borrow_mut().on_disk = on_disk;
                     c.remember_recent(&path);
                     c.restore_position(&path);
-                    c.after_opening(summary, format!("Opened {}", path.display()));
+                    let said = said.unwrap_or_else(|| format!("Opened {}", path.display()));
+                    c.after_opening(summary, said);
                 }
                 Ok(Err(e)) => {
                     c.set_file_error(format!("Could not open {}: {e:#}", path.display()));
@@ -304,24 +318,43 @@ impl Controller {
     }
 
     fn cancel_open(&self) {
+        self.unpacking
+            .borrow()
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.opening.set(self.opening.get() + 1);
         self.with_ui(|ui| ui.global::<AppBridge>().set_opening("".into()));
         self.set_status("Opening cancelled");
     }
 
-    /// Opens a project that is already in memory (recovered work) the way
-    /// [`open_path`](Self::open_path) opens a file, then runs `then`.
+    /// Opens the project that comes with the app as one that is not saved yet,
+    /// so that it is always there as it was.
+    pub(super) fn open_example(self: &Rc<Self>) {
+        match crate::example::project() {
+            Ok(project) => self.open_checked(project, None, Pending::Example, |c| {
+                c.set_status("The example project: look around and try things out");
+            }),
+            Err(e) => self.set_file_error(format!("Could not open the example project: {e:#}")),
+        }
+    }
+
+    /// Opens a project that is already in memory the way
+    /// [`open_path`](Self::open_path) opens a file, then runs `then`. If
+    /// something is changed meanwhile, `again` asks about that first.
     pub(super) fn open_checked(
         self: &Rc<Self>,
         project: Project,
         path: Option<PathBuf>,
+        again: Pending,
         then: impl FnOnce(&Rc<Self>) + 'static,
     ) {
         let ticket = self.opening.get() + 1;
         self.opening.set(ticket);
         self.with_ui(|ui| {
-            ui.global::<AppBridge>()
-                .set_opening("recovered work".into())
+            let name = match again {
+                Pending::Example => "the example project",
+                _ => "recovered work",
+            };
+            ui.global::<AppBridge>().set_opening(name.into());
         });
         self.spawn(move |c| async move {
             let (tx, rx) = futures_channel::oneshot::channel();
@@ -338,11 +371,11 @@ impl Controller {
             }
             c.with_ui(|ui| ui.global::<AppBridge>().set_opening("".into()));
             let Ok(loaded) = loaded else {
-                c.set_file_error("Could not open the recovered work");
+                c.set_file_error("Could not open the project");
                 return;
             };
             if !c.may_be_replaced() {
-                c.go_on_with(Pending::Restore);
+                c.go_on_with(again);
                 return;
             }
             let summary = loaded.summary();

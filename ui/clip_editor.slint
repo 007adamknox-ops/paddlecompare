@@ -143,6 +143,18 @@ export component ClipEditor inherits Rectangle {
                         dragged(x, y) => { EditorBridge.canvas-dragged(x, y); }
                         released(x, y) => { EditorBridge.canvas-released(x, y); }
                     }
+                    if EditorBridge.sources.length == 0: VerticalLayout {
+                        y: parent.height / 2 + 24px;
+                        height: self.preferred-height;
+                        HorizontalLayout {
+                            alignment: center;
+                            Button {
+                                Tooltip { text: @markdown("Three drawn runs on a river, already cut and marked"); }
+                                text: "Try it with the example project";
+                                clicked => { AppBridge.open-example(); keys.focus(); }
+                            }
+                        }
+                    }
                     // Active-tool badge: which group and tool the pointer is drawing with.
                     if tool != EditorTool.none: Rectangle {
                         x: 10px;
