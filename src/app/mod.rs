@@ -31,6 +31,9 @@ mod handles;
 mod history;
 mod jobs;
 mod leaderboard;
+mod note_play;
+#[cfg(feature = "ffmpeg")]
+mod note_voice;
 mod notes_ui;
 pub mod problem;
 mod project_io;
@@ -360,6 +363,10 @@ pub struct Controller {
     sound: RefCell<Option<sound_ui::Playing>>,
     #[cfg(feature = "ffmpeg")]
     voice: voice_ui::Voice,
+    /// What notes do while a video plays, for each [`sound_ui::Owner`].
+    note_play: [RefCell<note_play::NotePlay>; 2],
+    #[cfg(feature = "ffmpeg")]
+    note_mic: note_voice::NoteMic,
     updates: RefCell<updates_ui::Updates>,
     /// What is in the open "Official times" window.
     results: RefCell<Option<results_ui::Session>>,
@@ -430,6 +437,9 @@ impl Controller {
             sound: RefCell::new(None),
             #[cfg(feature = "ffmpeg")]
             voice: voice_ui::Voice::default(),
+            note_play: Default::default(),
+            #[cfg(feature = "ffmpeg")]
+            note_mic: note_voice::NoteMic::default(),
             updates: RefCell::default(),
             results: RefCell::default(),
             writing: RefCell::default(),

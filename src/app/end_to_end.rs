@@ -1575,6 +1575,295 @@ fn speaking() {
     play(|dir| async move { speaking_script(&dir).await });
 }
 
+#[test]
+fn a_video_waits_for_notes_that_are_written_or_spoken() {
+    run_apart("freezing", |dir| {
+        let at = dir.display();
+        program(
+            &dir.join("bin/pw-cat"),
+            &format!("exec cat > '{at}'/sound-$$.raw"),
+        );
+        program(
+            &dir.join("bin/pw-record"),
+            &format!(
+                "test -e '{at}/broken' && exit 1\nexec ffmpeg -v error -re -f lavfi -i 'sine=frequency=440:sample_rate=48000:samples_per_frame=480' -af volume=12dB -ac 1 -f f32le -flush_packets 1 -"
+            ),
+        );
+        program(&dir.join("bin/zenity"), &format!("cat '{at}/answer'"));
+        video(&dir.join("a.mp4"), "320x180", 25, 6, 880)
+            && video(&dir.join("b.mp4"), "320x180", 25, 6, 660)
+    });
+}
+
+#[test]
+#[ignore = "run by a_video_waits_for_notes_that_are_written_or_spoken"]
+fn freezing() {
+    play(|dir| async move { freezing_script(&dir).await });
+}
+
+/// Plays from `from` on, and says at which frame the comparison stood still
+/// for longest, for how many seconds, and where it was after `ms`.
+async fn stands_still(app: &App, from: i64, ms: u64) -> (i64, f64, i64) {
+    let master = || app.c.state.borrow().compare.master;
+    app.c.seek_master(from);
+    app.ui.global::<CompareBridge>().invoke_toggle_play();
+    let (began, mut since, mut longest) = (Instant::now(), Instant::now(), (from, 0.0));
+    let mut at = from;
+    while began.elapsed() < Duration::from_millis(ms) {
+        wait(5).await;
+        if master() != at {
+            (at, since) = (master(), Instant::now());
+        }
+        let still = since.elapsed().as_secs_f64();
+        if still > longest.1 {
+            longest = (at, still);
+        }
+    }
+    app.c.pause_compare();
+    (longest.0, longest.1, master())
+}
+
+async fn freezing_script(dir: &Path) {
+    use slint::platform::Key;
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let k = app.ui.global::<CompareBridge>();
+    let n = app.ui.global::<NotesBridge>();
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "Ann", [0, 10, 140]);
+    app.cut(1, "Bea", [0, 10, 140]);
+    app.show_tab(1);
+    k.set_side_tab(4);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    until("the picture", || k.get_frame().size().width > 0).await;
+    let notes = |clip: usize| app.project().clips[clip].moment_notes.clone();
+    let sounds = || {
+        let all = fs::read_dir(dir.join("data/paddlecompare/voice-overs"));
+        all.map_or(0, |all| all.flatten().count())
+    };
+    let played = || {
+        let all = fs::read_dir(dir).expect("dir").flatten();
+        all.filter(|f| f.file_name().to_string_lossy().starts_with("sound-"))
+            .count()
+    };
+    let field = async || {
+        app.key("a");
+        wait(20).await;
+        assert_eq!(n.get_writing(), 1);
+    };
+
+    // Written, for one second in which the video waits: all with the mouse.
+    app.c.seek_master(20);
+    field().await;
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    app.type_text("Low");
+    assert_eq!(n.invoke_time_by_itself(n.get_text(), 0.0), "3");
+    click(&app, "The video freezes");
+    n.set_seconds("1".into());
+    click(&app, "Save note");
+    let note = &notes(0)[0];
+    assert_eq!((note.text.as_str(), note.freeze), ("Low", true));
+    assert_eq!((note.frame, note.seconds), (30, Some(1.0)));
+    let row = n.get_compared_notes().row_data(0).expect("row");
+    assert_eq!(row.about, "freezes 1 s");
+    // Playing waits there, shows it, and goes on by itself.
+    let (at, still, to) = stands_still(&app, 10, 2400).await;
+    assert_eq!(at, 20);
+    assert!((0.95..1.4).contains(&still), "{still}");
+    assert!(to > 30, "{to}");
+    app.c.seek_master(15);
+    k.invoke_toggle_play();
+    until("the note", || app.c.state.borrow().compare.master == 20).await;
+    wait(100).await;
+    assert!(k.get_playing() && n.get_compared_shown().row_count() == 1);
+    // Paused there, playing goes on without waiting again.
+    k.invoke_toggle_play();
+    k.invoke_toggle_play();
+    until("going on", || app.c.state.borrow().compare.master > 22).await;
+    assert_eq!(n.get_compared_shown().row_count(), 0);
+    k.invoke_toggle_play();
+    // Hidden notes hold nothing up, and nor does fast playback.
+    n.set_show(false);
+    assert!(stands_still(&app, 10, 900).await.1 < 0.5);
+    n.set_show(true);
+
+    // Spoken: recorded in the field, heard there, and kept with the note.
+    app.c.seek_master(40);
+    field().await;
+    click(&app, "Record a voice for this note");
+    assert!(n.get_recording() && n.get_waiting());
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    until("the first sound", || !n.get_waiting()).await;
+    wait(900).await;
+    assert!(n.get_level() > 0.5 && !n.get_silent());
+    click(&app, "Stop recording the note");
+    assert!(!n.get_recording() && n.get_voice_seconds() > 0.7);
+    assert_eq!((a.get_error(), sounds()), ("".into(), 1));
+    wait(20).await;
+    click(&app, "Hear the voice of this note");
+    assert!(n.get_listening());
+    until("the end of it", || !n.get_listening()).await;
+    click(&app, "The video freezes");
+    click(&app, "Save note");
+    let voice = notes(0)[1].voice.clone().expect("a voice");
+    assert!((0.7..2.0).contains(&voice.seconds), "{}", voice.seconds);
+    assert!(voice.sound.is_file());
+    let before = played();
+    let (at, still, to) = stands_still(&app, 35, 3200).await;
+    assert_eq!(at, 40);
+    assert!(
+        (voice.seconds - 0.05..voice.seconds + 0.6).contains(&still),
+        "{still} of {}",
+        voice.seconds
+    );
+    assert!(to > 45 && played() > before, "{to}");
+    // Paused in the middle, it goes on with the words that are left.
+    app.c.seek_master(38);
+    k.invoke_toggle_play();
+    until("the voice", || app.c.state.borrow().compare.master == 40).await;
+    wait(400).await;
+    k.invoke_toggle_play();
+    let began = Instant::now();
+    k.invoke_toggle_play();
+    until("the rest", || app.c.state.borrow().compare.master > 40).await;
+    let rest = began.elapsed().as_secs_f64();
+    assert!((0.2..voice.seconds).contains(&rest), "{rest}");
+    k.invoke_toggle_play();
+
+    // It can be changed afterwards: heard while the video goes on.
+    let row = n.get_compared_notes().row_data(1).expect("row");
+    assert!(row.about.starts_with("voice 0:0"), "{}", row.about);
+    n.invoke_change(row);
+    wait(20).await;
+    click(&app, "The video keeps playing");
+    click(&app, "Save note");
+    let before = played();
+    let (_, still, to) = stands_still(&app, 38, 1000).await;
+    assert!(still < 0.5 && to > 50, "{still}, {to}");
+    assert!(played() > before);
+    // The last word is heard before the video ends.
+    let move_note = |to: u64| {
+        app.c.state.borrow_mut().project.clips[0].moment_notes[1].frame = to;
+    };
+    move_note(138);
+    app.c.seek_master(125);
+    k.invoke_toggle_play();
+    until("the last frame", || {
+        app.c.state.borrow().compare.master == 130
+    })
+    .await;
+    wait(200).await;
+    assert!(k.get_playing(), "somebody still speaks");
+    until("the end", || !k.get_playing()).await;
+    move_note(50);
+
+    // What is recorded and not kept is gone, and nothing else is.
+    app.c.seek_master(60);
+    field().await;
+    click(&app, "Record a voice for this note");
+    until("sound", || !n.get_waiting()).await;
+    wait(500).await;
+    assert_eq!(sounds(), 2);
+    app.key(Key::Escape);
+    assert!(!n.get_recording() && n.get_writing() < 0);
+    assert_eq!((sounds(), notes(0).len()), (1, 2));
+    let row = n.get_compared_notes().row_data(1).expect("row");
+    n.invoke_change(row);
+    wait(20).await;
+    app.type_text("Half");
+    n.invoke_choose_run(1);
+    app.key(Key::Escape);
+    assert!(voice.sound.is_file(), "it is still the first run's");
+    // A microphone that does not work says so.
+    fs::write(dir.join("broken"), "").expect("write");
+    field().await;
+    click(&app, "Record a voice for this note");
+    until("the error", || !a.get_error().is_empty()).await;
+    assert!(a.get_error().starts_with("Nothing was recorded"));
+    assert!(!n.get_recording());
+    a.invoke_dismiss_error();
+    app.key(Key::Escape);
+    fs::remove_file(dir.join("broken")).expect("remove");
+
+    // The Clip Editor waits as well.
+    app.show_tab(0);
+    let e = app.ui.global::<EditorBridge>();
+    e.invoke_select_clip(0);
+    app.c.seek_editor(27);
+    e.invoke_toggle_play();
+    let frame = || app.c.state.borrow().editor.frame;
+    until("the note", || frame() == 30).await;
+    let began = Instant::now();
+    wait(200).await;
+    assert_eq!(n.get_clip_shown().row_count(), 1);
+    until("going on", || frame() > 30).await;
+    let still = began.elapsed().as_secs_f64();
+    assert!((0.9..1.5).contains(&still), "{still}");
+    e.invoke_toggle_play();
+    // Without the overlays there is nothing to wait for.
+    e.set_show_overlays(false);
+    app.c.seek_editor(27);
+    e.invoke_toggle_play();
+    let began = Instant::now();
+    until("going by", || frame() > 33).await;
+    assert!(began.elapsed().as_secs_f64() < 0.9);
+    e.invoke_toggle_play();
+    e.set_show_overlays(true);
+
+    // Saved, the sound is beside the project; undo knows it there.
+    app.show_tab(1);
+    fs::write(
+        dir.join("answer"),
+        dir.join("day.json").display().to_string(),
+    )
+    .expect("answer");
+    a.invoke_save_project_as();
+    until("save", || app.c.state.borrow().path.is_some()).await;
+    let there = Project::load(&dir.join("day.json")).expect("load");
+    let sound = |p: &Project| p.sounds().next().expect("one").clone();
+    assert!(sound(&there).starts_with(dir.join("day voice-overs")));
+    assert_eq!(sound(&there), sound(&app.project()));
+    let row = n.get_compared_notes().row_data(1).expect("row");
+    n.invoke_remove(row);
+    assert_eq!(app.project().sounds().count(), 0);
+    wait(1000).await;
+    a.invoke_undo();
+    assert!(sound(&app.project()).is_file());
+
+    // The video has both: it is longer by the second it waits, and the voice
+    // is in its sound.
+    k.set_export_slow(1);
+    fs::write(
+        dir.join("answer"),
+        dir.join("out.mp4").display().to_string(),
+    )
+    .expect("answer");
+    k.invoke_export_mp4();
+    let out = dir.join("out.mp4");
+    until("the video", || out.exists()).await;
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    assert_eq!(a.get_error(), "");
+    let info = crate::video::probe(&out).expect("probe");
+    assert_eq!(info.total_frames, 141 + 25);
+    // The first note is at frame 30 of the video, the second ten frames after
+    // the wait.
+    let from = f64::from(50 + 25) / 25.0;
+    let level = |from: f64| {
+        let s = crate::export::audio::decode_range(&out, from, from + 0.4);
+        let s = s.expect("read").expect("sound").left;
+        (s.iter().map(|s| s * s).sum::<f32>() / s.len() as f32).sqrt()
+    };
+    assert!(level(from + 0.2) > 2.0 * level(0.4), "the voice");
+    assert!(level(1.6) < 0.01, "silent while the video waits");
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
 async fn speaking_script(dir: &Path) {
     let app = start();
     let a = app.ui.global::<AppBridge>();
@@ -2665,6 +2954,7 @@ async fn jobs_script(dir: &Path) {
             }
         }),
         voice: None,
+        said: Vec::new(),
     };
     let (told, events) = std::sync::mpsc::channel();
     let sink = move |event| {

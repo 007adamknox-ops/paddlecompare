@@ -83,8 +83,8 @@ impl Controller {
         plan: impl FnOnce() -> crate::sound::Plan,
     ) {
         use std::time::{Duration, Instant};
-        // The microphone would hear it.
-        if self.voice_recording() {
+        // The microphone would hear it, or nobody could follow a voice note.
+        if self.microphone_on() || self.notes_speaking(owner) {
             self.sound.borrow_mut().take();
             return;
         }

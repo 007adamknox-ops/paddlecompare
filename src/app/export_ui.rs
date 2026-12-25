@@ -12,8 +12,9 @@ use super::compare::{CompareOpts, SolidOpts, build_compare_frame, wipe_line};
 use super::convert::counted;
 use super::jobs::Job;
 use super::{Controller, with_controller};
+use crate::app::notes_ui::NotesShown;
 use crate::export::{self, ExportEvent, ExportFrame, ExportJob, ExportKind};
-use crate::model::Project;
+use crate::model::{NotePlan, Project};
 use crate::overlay::hud_scene;
 use crate::{AppWindow, CompareBridge};
 
@@ -85,25 +86,41 @@ pub(super) fn export_frame(project: &Project, master: i64, opts: &CompareOpts) -
 /// A job writing master frames `lo..=hi` of `project`.
 fn export_job(
     kind: ExportKind,
-    project: Project,
+    mut project: Project,
     (lo, hi): (i64, i64),
     mut opts: CompareOpts,
     slow: u32,
 ) -> ExportJob {
+    let mut plan = NotePlan::default();
     if !matches!(kind, ExportKind::Png(_)) {
-        opts.notes = opts.notes.in_video();
+        opts.notes = opts.notes.in_video(slow);
+        if matches!(kind, ExportKind::Gif(_)) {
+            // It would wait for a voice that nobody hears.
+            for clip in &mut project.clips {
+                clip.silence_notes();
+            }
+        }
+        if opts.notes != NotesShown::Off {
+            let rate = project.master_fps().standardize().as_f64().max(1.0);
+            let stops = project.note_stops(opts.timing);
+            plan = NotePlan::new(&stops, (lo, hi), rate / f64::from(slow.max(1)));
+        }
     }
+    let mut sources = project.source_paths();
+    sources.extend(plan.said.iter().map(|s| s.voice.sound.clone()));
+    let count = usize::try_from(hi - lo + 1).unwrap_or(0) + plan.added();
     ExportJob {
         kind,
-        sources: project.source_paths(),
-        count: usize::try_from(hi - lo + 1).unwrap_or(0),
+        sources,
+        count,
         fps: project.master_fps(),
         ghost_reach: opts
             .ghosts
             .map_or(0, |g| u64::from(g.count) * u64::from(g.spacing)),
-        frame: Box::new(move |i| export_frame(&project, lo + i as i64, &opts)),
         slow,
         voice: None,
+        said: plan.said.clone(),
+        frame: Box::new(move |i| export_frame(&project, lo + plan.picture(i) as i64, &opts)),
     }
 }
 
@@ -207,6 +224,13 @@ impl Controller {
         for job in &jobs {
             if let Err(e) = export::target::refuse_sources(job.kind.path(), &job.sources) {
                 self.set_error(format!("Nothing was exported: {e}"));
+                return;
+            }
+            if let Some(s) = job.said.iter().find(|s| !s.voice.sound.is_file()) {
+                self.set_error(format!(
+                    "Nothing was exported: the sound of a voice note is not where it was: {}. Remove its voice first",
+                    s.voice.sound.display()
+                ));
                 return;
             }
         }
@@ -485,7 +509,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::app::notes_ui::NotesShown;
     use crate::model::Pt;
     use crate::model::{
         Annotation, ClipCut, ComparisonLayer, FrameRate, HullKeyFrame, SourceId, SourceVideo,
@@ -528,6 +551,50 @@ mod tests {
             assert_eq!(noted(kind, here), (20..95).collect::<Vec<_>>());
             assert!(noted(kind, NotesShown::Off).is_empty());
         }
+
+        // For one the video waits, and the frame it waits at comes that often.
+        let note = &mut p.clips[0].moment_notes[0];
+        (note.freeze, note.seconds) = (true, Some(2.0));
+        let job = |p: &Project, kind: fn(PathBuf) -> ExportKind, notes, slow| {
+            let opts = CompareOpts {
+                notes,
+                ..CompareOpts::default()
+            };
+            export_job(kind("/tmp/x".into()), p.clone(), (10, 199), opts, slow)
+        };
+        let shown = |job: &ExportJob| {
+            let frames = (0..job.count).map(|i| (job.frame)(i));
+            let noted = frames
+                .enumerate()
+                .filter(|(_, f)| !f.scene.notes.is_empty());
+            noted
+                .map(|(i, f)| (i, f.spec.layers[0].frame))
+                .collect::<Vec<_>>()
+        };
+        for kind in [ExportKind::Mp4, ExportKind::PhoneMp4, ExportKind::Gif] {
+            let j = job(&p, kind, here, 1);
+            let want: Vec<_> = (10..=60).map(|i| (i, 20)).collect();
+            assert_eq!((j.count, shown(&j)), (190 + 50, want));
+            assert_eq!(job(&p, kind, NotesShown::Off, 1).count, 190);
+        }
+        assert_eq!(job(&p, ExportKind::Png, here, 1).count, 190);
+        // Slow motion makes the runs longer, and not what is written.
+        assert_eq!(job(&p, ExportKind::Mp4, here, 2).count, 190 + 25);
+
+        // A voice is in the sound, and nobody hears it in a GIF.
+        let note = &mut p.clips[0].moment_notes[0];
+        (note.text, note.seconds) = (String::new(), None);
+        note.voice = Some(crate::model::NoteVoice {
+            sound: "/tmp/voice-1.m4a".into(),
+            relative_path: None,
+            seconds: 4.0,
+        });
+        let j = job(&p, ExportKind::Mp4, here, 1);
+        assert_eq!((j.count, j.said.len(), j.said[0].from), (290, 1, 0.4));
+        assert!(j.sources.contains(&"/tmp/voice-1.m4a".into()));
+        assert!(shown(&j).is_empty(), "nothing is written");
+        let j = job(&p, ExportKind::Gif, here, 1);
+        assert_eq!((j.count, j.said.len()), (190, 0));
     }
 
     /// Runs `job` to its end.
@@ -584,6 +651,24 @@ mod tests {
             let (white, tone) = flash_and_tone(&out);
             assert_eq!(white, 30, "{}", video.display());
             assert!((tone - 30.0).abs() < 0.7, "{}: {tone}", video.display());
+            // Also after the video has waited for a note.
+            let mut p = comparing(&video, 1);
+            p.clips[0].put_note(crate::model::MomentNote {
+                freeze: true,
+                seconds: Some(1.0),
+                ..crate::model::MomentNote::written(40, "Here")
+            });
+            let waited = p.master_fps().as_f64().round() as u64;
+            let kind = ExportKind::Mp4(out.clone());
+            let opts = CompareOpts {
+                notes: NotesShown::Here,
+                ..CompareOpts::default()
+            };
+            finish(export_job(kind, p, (20, 80), opts, 1));
+            let (white, tone) = flash_and_tone(&out);
+            assert_eq!(white, 30 + waited, "{}", video.display());
+            let late = tone - (30 + waited) as f64;
+            assert!(late.abs() < 0.7, "{}: {tone}", video.display());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

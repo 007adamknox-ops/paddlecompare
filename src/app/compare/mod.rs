@@ -18,7 +18,7 @@ use super::{Controller, format_seconds, next_shuttle, row, to_i32};
 use crate::metrics::{MetricsEvent, MetricsJob, MetricsSide};
 use crate::model::{
     Annotation, BlendMode, ClipCut, ClipGroup, ClipId, ComparisonLayer, GateKind, LayerSample,
-    Project, Pt, TelestratorShape, Timing,
+    NotesPlaying, Project, Pt, TelestratorShape, Timing,
 };
 use crate::overlay::{
     HullStyle, LAYER_PALETTE, Scene, SetupLayers, annotation_scene, hull_scene, line_gap_scene,
@@ -238,7 +238,12 @@ impl Controller {
             .unwrap_or(3840);
         let playing = {
             let c = &self.state.borrow().compare;
-            c.shuttle != 0 || c.played_to == Some(c.master)
+            let playing = c.shuttle != 0 || c.played_to == Some(c.master);
+            playing.then(|| NotesPlaying {
+                speed: self.chosen_speed() * f64::from(c.shuttle.abs().max(1)),
+                // Backwards or fast it goes past them.
+                freezes: (0..=1).contains(&c.shuttle) && !self.microphone_on(),
+            })
         };
         let opts = CompareOpts {
             timing: Timing {
@@ -269,10 +274,10 @@ impl Controller {
             line_gap: b.get_show_line_gap(),
             hull: b.get_show_hull(),
             hud: b.get_show_hud(),
-            notes: match ui.global::<crate::NotesBridge>().get_show() {
-                false => NotesShown::Off,
-                true if playing => NotesShown::Playing,
-                true => NotesShown::Here,
+            notes: match (ui.global::<crate::NotesBridge>().get_show(), playing) {
+                (false, _) => NotesShown::Off,
+                (true, Some(how)) => NotesShown::Playing(how),
+                (true, None) => NotesShown::Here,
             },
             annotations: b.get_show_annotations(),
             mirror_drawings: b.get_mirror_drawings(),

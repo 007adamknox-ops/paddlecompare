@@ -125,14 +125,32 @@ What you want to tell the paddlers: notes at moments of their runs, and your own
 
 #### Notes
 
-Remarks that belong to one moment of a run, such as *late on the left stroke*. They are the same notes as in the [Clip Editor](clip-editor.md#clip-page).
+Remarks that belong to one moment of a run, such as *late on the left stroke*: written, spoken, or both. They are the same notes as in the [Clip Editor](clip-editor.md#clip-page).
 
 | Control | What it does |
 |---|---|
 | **Write note here… [A]** | Opens a small field over the video for a note at this moment. With more than one layer, first choose which run it is about; a run that has not started yet or is already over cannot be chosen. Hold the pointer over a name to see all of it. `Enter` saves it, `Esc` leaves it, and it is also saved if you change the tab, play a voice-over or close the project. If the run has a note here already, that one opens; saving it empty removes it. |
-| The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
+| The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Below a note stands how long its voice is, and whether it freezes the video. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
 
-While the comparison plays, a note shows at the bottom of the picture for three seconds of the run, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.
+##### The note field
+
+![The field of a note](../images/note-field.png)
+
+| Control | What it does |
+|---|---|
+| **● Record voice** | Records you with the microphone. **■ Stop** ends it. After that you can hear it with **▶ Listen**, or take it away with **✕ Remove voice** and record it again. A voice note can be five minutes long. Not shown in builds without FFmpeg. |
+| **Video: Keeps playing** or **Freezes** | **Keeps playing**: the video goes on while the note shows or is heard. **Freezes**: the video waits at this frame, all runs together, and goes on by itself when the time is over and you have finished speaking. |
+| **Shows for … s** | How long the note stays, in seconds. Empty is automatic: as long as it takes to read, 3 seconds at least, or as long as your voice speaks. *auto 4.5* tells how long that is. Type a number from 0.5 to 60 for a time of your own. A voice is never cut short. |
+
+You can change all of this later with **✎**.
+
+Pausing while the video is frozen and then playing goes on with the run, or first with the words that are left. To leave a voice out, step or click past it. The video's own sound is silent while a voice note speaks. Playing backwards or fast, and recording a voice-over, takes no notice of voices and freezes. **Show → Notes** switches them off with the notes.
+
+##### Where notes show
+
+While the comparison plays, a note shows at the bottom of the picture, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.
+
+Videos you export freeze at the same notes and have the voices in them, with the sound of the video quietly below. A GIF has no sound: it shows only what is written.
 
 In pictures and videos you export, the letters of a note are larger where the picture itself becomes small, for example with several runs side by side, so that it can be read on a phone. Emojis are left out there.
 
@@ -251,7 +269,7 @@ What is drawn over the video, here and in exports.
 | 5 | **┃ Sync markers** | The purple sync and alignment lines. Hiding them keeps the runs synced. |
 | 6 | **‖ Split gates** | The start, split and finish gates drawn in the Clip Editor. |
 | 7 | **⏱ Split-time HUD** | The race clock box. In side by side, top/bottom, grid and pairs it is each clip's time line. |
-| 8 | **✎ Notes** | The [notes](#notes) written at moments of the runs. |
+| 8 | **✎ Notes** | The [notes](#notes) at moments of the runs, with their voices and freezes. |
 
 The defaults for most of these toggles are set in [Settings](settings.md).
 

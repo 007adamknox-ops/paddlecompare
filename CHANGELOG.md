@@ -2,6 +2,26 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.2.1 (not published yet)
+
+### New
+
+- **Freeze the video at a note.** Each note has the choice between *Keeps playing* and
+  *Freezes*. Frozen, the video waits at that picture while the note shows and then
+  goes on by itself, with all runs in step. Exported videos do the same.
+- **Speak a note.** *Record voice* in the note field: a short voice note at one moment
+  of a run, instead of the written one or with it. It is heard while the video plays
+  on, or the video freezes until you have finished.
+- **How long a note shows** now depends on how much there is to read, and you can set
+  the seconds yourself.
+
+### Fixed
+
+- The buttons of popups did not react to the mouse, for example *Save* and *Don't
+  save* when closing the app, or *Remove* for a voice-over. Only the keyboard worked.
+
+Projects with frozen, spoken or timed notes need 0.2.1. All others open as before.
+
 ## 0.2.0 (25 December 2026)
 
 For coaches: write and say what you see, at the moment it happens, and put the

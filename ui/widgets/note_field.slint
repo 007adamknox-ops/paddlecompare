@@ -2,8 +2,24 @@
 
 import { Button, LineEdit } from "std-widgets.slint";
 import { NoteRun, NotesBridge } from "../notes_bridge.slint";
+import { VoiceBridge } from "../voice_bridge.slint";
 import { FocusRing } from "keys.slint";
+import { ToolButton } from "tool_bar.slint";
+import { LevelMeter } from "voice_pill.slint";
 import { Theme } from "../theme.slint";
+
+// One of the two things the video can do at the note.
+component WayButton inherits ToolButton {
+    in property <bool> chosen;
+    active: chosen;
+    min-height: 26px;
+}
+
+component Small inherits Text {
+    color: Theme.subtle;
+    font-size: 12px;
+    vertical-alignment: center;
+}
 
 // Which of the compared runs the note is about.
 component RunButton inherits Rectangle {
@@ -117,6 +133,100 @@ export component NoteField inherits Rectangle {
             }
             Button { text: "Cancel"; clicked => { NotesBridge.leave(); } }
             Button { text: "Save note"; primary: true; clicked => { NotesBridge.done(); } }
+        }
+        if VoiceBridge.available: HorizontalLayout {
+            spacing: 6px;
+            if !NotesBridge.recording && NotesBridge.voice-seconds <= 0: ToolButton {
+                min-height: 26px;
+                icon: "●";
+                text: "Record voice";
+                label: "Record a voice for this note";
+                tip: "Say it instead of writing it, or both";
+                accent: #ff4d4d;
+                clicked => { NotesBridge.record(); }
+            }
+            if !NotesBridge.recording && NotesBridge.voice-seconds <= 0: Small {
+                text: "Say it instead of writing it, or both";
+                color: Theme.muted;
+                font-size: 11px;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if NotesBridge.recording: ToolButton {
+                min-height: 26px;
+                icon: "■";
+                text: "Stop";
+                label: "Stop recording the note";
+                tip: "End the recording and keep it";
+                accent: #ff4d4d;
+                active: true;
+                clicked => { NotesBridge.stop-recording(); }
+            }
+            if NotesBridge.recording: Small {
+                text: NotesBridge.waiting ? "Waiting for the microphone…"
+                    : NotesBridge.silent ? "The microphone is silent: is it switched on?"
+                    : "Recording " + NotesBridge.clock;
+                color: NotesBridge.silent ? Theme.warn : Theme.text;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if NotesBridge.recording: VerticalLayout {
+                alignment: center;
+                LevelMeter { width: 100px; level: NotesBridge.level; ground: Theme.bg4; }
+            }
+            if !NotesBridge.recording && NotesBridge.voice-seconds > 0: ToolButton {
+                min-height: 26px;
+                icon: NotesBridge.listening ? "■" : "▶";
+                text: NotesBridge.listening ? "Stop" : "Listen";
+                label: NotesBridge.listening ? "Stop the voice" : "Hear the voice of this note";
+                tip: NotesBridge.listening ? "Stop the voice" : "Hear what you said";
+                clicked => { NotesBridge.listen(); }
+            }
+            if !NotesBridge.recording && NotesBridge.voice-seconds > 0: Small {
+                text: "Voice " + NotesBridge.voice-length;
+                horizontal-stretch: 1;
+            }
+            if !NotesBridge.recording && NotesBridge.voice-seconds > 0: ToolButton {
+                min-height: 26px;
+                icon: "✕";
+                text: "Remove voice";
+                label: "Remove the voice of this note";
+                tip: "Take the voice away, for example to record it again";
+                clicked => { NotesBridge.remove-voice(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Small { text: "Video:"; }
+            WayButton {
+                text: "Keeps playing";
+                label: "The video keeps playing";
+                tip: "The video goes on while the note shows or is heard";
+                chosen: !NotesBridge.freeze;
+                clicked => { NotesBridge.freeze = false; }
+            }
+            WayButton {
+                text: "Freezes";
+                label: "The video freezes";
+                tip: "The video waits at this frame while the note shows or is heard, and then goes on by itself";
+                chosen: NotesBridge.freeze;
+                clicked => { NotesBridge.freeze = true; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Small { text: "Shows for"; }
+            LineEdit {
+                width: 78px;
+                horizontal-stretch: 0;
+                accessible-label: "Seconds on screen, empty for automatic";
+                placeholder-text: "auto " + NotesBridge.time-by-itself(NotesBridge.text, NotesBridge.voice-seconds);
+                text <=> NotesBridge.seconds;
+                accepted => { NotesBridge.done(); }
+                key-pressed(event) => {
+                    if event.text == Key.Escape { NotesBridge.leave(); return accept; }
+                    reject
+                }
+            }
+            Small { text: "s"; }
         }
     }
 }
