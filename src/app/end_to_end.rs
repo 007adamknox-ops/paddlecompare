@@ -364,10 +364,11 @@ async fn wait(ms: u64) {
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    // Long: a computer with few cores runs all the tests at once.
     let start = Instant::now();
     while !done() {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(60),
             "waited too long: {what}"
         );
         wait(10).await;
@@ -2728,6 +2729,143 @@ fn closing() {
     .expect("event loop");
     slint::run_event_loop_until_quit().expect("event loop");
     println!("SESSION COMPLETE");
+}
+
+#[test]
+fn backgrounds_are_matched_by_the_app_or_by_clicked_points() {
+    run_apart("matching", |dir| {
+        use crate::camera::tests::film;
+        film(&dir.join("a.mp4"), 0.0, false);
+        film(&dir.join("b.mp4"), 12.0, false);
+        film(&dir.join("c.mp4"), 0.0, true);
+        true
+    });
+}
+
+#[test]
+#[ignore = "run by backgrounds_are_matched_by_the_app_or_by_clicked_points"]
+fn matching() {
+    play(|dir| async move { matching_script(&dir).await });
+}
+
+async fn matching_script(dir: &Path) {
+    use crate::camera::tests::{apart, truly_laid};
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let k = app.ui.global::<CompareBridge>();
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let videos = ["a", "b", "c"].map(|v| dir.join(format!("{v}.mp4")));
+    app.c.spawn(move |c| c.import_paths(videos.to_vec()));
+    until("import", || app.project().sources.len() == 3).await;
+    for (n, name) in ["Ann", "Bea", "Cid"].into_iter().enumerate() {
+        app.cut(n as i32, name, [0, 20, 59]);
+    }
+    // Bea's boat, moving with the picture.
+    for (frame, x) in [(10, 0.4), (30, 0.5)] {
+        let key = HullKeyFrame::manual(frame, Pt::new(x, 0.6), Pt::new(x - 0.1, 0.6));
+        app.c.state.borrow_mut().project.clips[1].upsert_hull_key(key);
+    }
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    app.c.seek_master(10);
+    let built = || {
+        let st = app.c.state.borrow();
+        super::compare::build_compare_frame(&st.project, st.compare.master, &app.c.compare_opts())
+    };
+    let warps = || {
+        built()
+            .spec
+            .layers
+            .iter()
+            .filter_map(|l| l.warp)
+            .collect::<Vec<_>>()
+    };
+
+    // Found by itself: the upper run is redrawn as the lower camera saw it.
+    assert!(warps().is_empty());
+    click(&app, "Match backgrounds");
+    assert!(k.get_match_banks());
+    assert_eq!(a.get_jobs().row_count(), 1, "shows in the status bar");
+    until("the backgrounds", || {
+        warps().len() == 1 && a.get_jobs().row_count() == 0
+    })
+    .await;
+    assert_eq!(k.get_banks_note(), "");
+    let truly = truly_laid(30, 12.0, 30);
+    let off = apart(&warps()[0], &truly);
+    assert!(off < 0.015, "{off}");
+    // The boat's line goes with its picture.
+    let bow = truly
+        .inverse()
+        .and_then(|w| w.at(0.5, 0.6))
+        .expect("in view");
+    let near = |p: &Pt| (f64::from(p.x) - bow.0).hypot(f64::from(p.y) - bow.1) < 0.02;
+    let scene = built().scene;
+    assert!(scene.paths.iter().flat_map(|p| &p.points).any(near));
+    // Side by side there is nothing to match, and it says so.
+    k.set_layout(1);
+    k.invoke_toggles_changed();
+    assert!(warps().is_empty() && k.get_banks_note() != "");
+    k.set_layout(0);
+    k.invoke_toggles_changed();
+    assert_eq!((warps().len(), k.get_banks_note().as_str()), (1, ""));
+
+    // Another place: the app finds nothing, and points are clicked.
+    k.invoke_remove_layer(1);
+    k.invoke_add_layer(2);
+    until("the other place", || k.get_banks_note().contains("Cid")).await;
+    assert!(warps().is_empty() && a.get_jobs().row_count() == 0);
+    wait(20).await;
+    click(&app, "Click points…");
+    assert!(k.get_marking() && !k.get_marking_enough());
+    let left = |x: f32, y: f32| k.invoke_canvas_pressed(x / 2.0, y);
+    let right = |x: f32, y: f32| k.invoke_canvas_pressed(0.5 + x / 2.0, y);
+    right(0.5, 0.5);
+    assert!(app.status().contains("first picture"));
+    let things = [(0.2, 0.2), (0.8, 0.3), (0.5, 0.8)];
+    for (n, (x, y)) in things.into_iter().enumerate() {
+        // The first click of a pair can be put right by another.
+        left(x + 0.1, y);
+        left(x, y);
+        assert!(k.get_marking_hint().contains("other picture"));
+        right(x + 0.1, y);
+        assert_eq!(k.get_marking_enough(), n == 2);
+    }
+    wait(20).await;
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    click(&app, "Undo click");
+    assert!(!k.get_marking_enough());
+    right(0.6, 0.8);
+    assert!(app.project().clicked_banks.is_empty());
+    click(&app, "Use points");
+    assert!(!k.get_marking() && k.get_marks_here());
+    let clicked = app.project().clicked_banks;
+    assert_eq!(
+        (clicked.len(), clicked[0].frame_a, clicked[0].frame_b),
+        (1, 30, 30)
+    );
+    let (x, y) = warps()[0].at(0.5, 0.5).expect("in view");
+    assert!((x - 0.6).hypot(y - 0.5) < 0.01, "{x} {y}");
+    assert_eq!(k.get_banks_note(), "");
+    // They are part of the project: undone, done again, and forgotten.
+    a.invoke_undo();
+    assert!(app.project().clicked_banks.is_empty() && warps().is_empty());
+    assert_eq!(app.project().comparison.len(), 2);
+    a.invoke_redo();
+    assert_eq!(app.project().clicked_banks, clicked);
+    wait(20).await;
+    click(&app, "Forget points");
+    assert!(app.project().clicked_banks.is_empty() && !k.get_marks_here());
+    // Going back leaves everything as it was; so does switching off.
+    wait(20).await;
+    click(&app, "Click points…");
+    left(0.5, 0.5);
+    wait(20).await;
+    click(&app, "Cancel");
+    assert!(!k.get_marking() && app.project().clicked_banks.is_empty());
+    click(&app, "Match backgrounds");
+    assert!(!k.get_match_banks() && warps().is_empty() && k.get_banks_note() == "");
 }
 
 async fn jobs_script(dir: &Path) {

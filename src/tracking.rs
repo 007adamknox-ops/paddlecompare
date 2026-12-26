@@ -22,8 +22,9 @@ use std::thread;
 
 use rayon::prelude::*;
 
-use crate::model::{HullKeyFrame, Pt};
-use crate::solid::{self, Mask, River, RiverKey};
+use crate::camera;
+use crate::model::{HullKeyFrame, NormRect, Pt, Warp};
+use crate::solid::{self, Mask, River, Stretch};
 use crate::video::{DecodeOptions, RgbaFrame, open_decoder};
 
 /// When a match is good, and when the boat counts as lost.
@@ -62,6 +63,12 @@ const BY_MOVEMENT: Limits = Limits {
 /// hull placed by hand did, and at most that share of it round the boat.
 const HULL_MOVED: f64 = 0.35;
 const ROUND_MOVED: f64 = 0.4;
+/// Past a camera whose movement is known, a boat that cannot be seen goes on at
+/// its speed for a while. It is often back after a wave, a rock or a blur.
+const FOLLOWED: Limits = Limits {
+    patience: 15,
+    ..BY_MOVEMENT
+};
 /// How much its colour counts for whether something is boat, once it is known
 /// what moved.
 const BY_COLOUR: f32 = 0.5;
@@ -98,6 +105,14 @@ const HIDDEN_PULL: f64 = 4.0;
 /// Misfit added for a place that is not where the boat was heading, per boat
 /// length: it is too heavy to hop aside, but its spray and its paddler do.
 const HOP_PULL: f64 = 0.5;
+/// The same where the camera's own movement is known, and so the boat's speed.
+const FOLLOWED_PULL: f64 = 2.0;
+/// So wide the boat is in the pictures in which what moved is looked for, about.
+const BOAT_WIDTH: f64 = 80.0;
+/// The boat's speed to begin with is found from so many frames together.
+const SPEED_FRAMES: u64 = 8;
+/// No boat goes faster than this, in boat lengths per frame.
+const MOST_SPEED: f64 = 0.12;
 /// The bit at either end of the hull, in boat lengths, that must show some boat …
 const END: f64 = 0.14;
 /// … at least this much, or that end is not where the track says.
@@ -135,6 +150,10 @@ impl TrackJob {
 }
 
 pub enum TrackEvent {
+    /// The camera's movement is being measured, up to 1.
+    Preparing {
+        progress: f32,
+    },
     Keys {
         keys: Vec<HullKeyFrame>,
         progress: f32,
@@ -226,13 +245,23 @@ impl Pose {
     /// (−½ stern … +½ bow) in boat lengths, `v` across it (negative = up in
     /// the picture) in side-on boat lengths.
     pub fn at(&self, u: f64, v: f64) -> (f64, f64) {
+        self.places()(u, v)
+    }
+
+    /// [`Self::at`] for many points.
+    fn places(&self) -> impl Fn(f64, f64) -> (f64, f64) + use<> {
         let (c, s) = (self.angle.cos(), self.angle.sin());
         // Across-axis unit vector that points down the picture.
         let (px, py) = if c >= 0.0 { (-s, c) } else { (s, -c) };
-        (
-            self.cx + self.len * u * c + self.size * v * px,
-            self.cy + self.len * u * s + self.size * v * py,
-        )
+        let Self {
+            cx, cy, len, size, ..
+        } = *self;
+        move |u, v| {
+            (
+                cx + len * u * c + size * v * px,
+                cy + len * u * s + size * v * py,
+            )
+        }
     }
 
     pub fn bow(&self) -> (f64, f64) {
@@ -262,6 +291,8 @@ pub struct Image<'a> {
     px: &'a [u8],
     /// Where the picture differs from the river without the boat, if known.
     moved: Option<&'a Mask>,
+    /// See [`Spot::unsure`].
+    unsure: bool,
 }
 
 /// What there is to see at one point of a picture.
@@ -270,6 +301,8 @@ struct Spot {
     rgb: [f32; 3],
     /// How surely this is not just the river or its bank: 0 … 1.
     moved: Option<f32>,
+    /// Whether that may miss some of the boat.
+    unsure: bool,
 }
 
 impl<'a> Image<'a> {
@@ -279,12 +312,14 @@ impl<'a> Image<'a> {
             h: f.height as usize,
             px: f.pixels(),
             moved: None,
+            unsure: false,
         }
     }
 
-    fn with_moved(f: &'a RgbaFrame, moved: Option<&'a Mask>) -> Self {
+    fn with_moved(f: &'a RgbaFrame, moved: Option<&'a Mask>, unsure: bool) -> Self {
         Self {
             moved,
+            unsure,
             ..Self::new(f)
         }
     }
@@ -292,10 +327,13 @@ impl<'a> Image<'a> {
     /// What is at `(x, y)`, or `None` outside the picture.
     fn spot(&self, x: f64, y: f64) -> Option<Spot> {
         let rgb = self.rgb(x, y)?;
-        let moved = self
-            .moved
-            .map(|m| m.at((x + 0.5) / self.w as f64, (y + 0.5) / self.h as f64));
-        Some(Spot { rgb, moved })
+        let (u, v) = ((x + 0.5) / self.w as f64, (y + 0.5) / self.h as f64);
+        let moved = self.moved.filter(|m| m.knows(u, v)).map(|m| m.at(u, v));
+        Some(Spot {
+            rgb,
+            moved,
+            unsure: self.unsure,
+        })
     }
 
     /// Bilinear RGB at `(x, y)`, or `None` outside the picture.
@@ -420,6 +458,8 @@ impl Colours {
         let colour = self.boatlike[Self::index(spot.rgb)];
         match spot.moved {
             None => colour,
+            // Past a camera that moves, the river is known less well.
+            Some(moved) if spot.unsure => 0.5 * (moved + colour),
             Some(moved) => moved * (1.0 - BY_COLOUR + BY_COLOUR * colour),
         }
     }
@@ -479,8 +519,9 @@ impl Template {
     /// Every `stride`th point of the grid at `pose`: its colour and how surely
     /// it is boat. `None` outside the picture.
     fn look(&self, img: &Image<'_>, colours: &Colours, pose: &Pose, stride: usize) -> Vec<Look> {
+        let place = pose.places();
         let at = |&(u, v): &(f64, f64)| {
-            let (x, y) = pose.at(u, v);
+            let (x, y) = place(u, v);
             let spot = img.spot(x, y)?;
             Some((spot.rgb, colours.boatlike(spot)))
         };
@@ -749,11 +790,15 @@ fn stands_out(img: &Image<'_>, pose: &Pose) -> bool {
             .map(|i| pose.at(at(along, i % 21), at(up, i / 21)))
             .filter_map(|(x, y)| img.spot(x, y)?.moved.map(f64::from))
             .collect();
-        seen.iter().sum::<f64>() / seen.len().max(1) as f64
+        (
+            seen.iter().sum::<f64>() / seen.len().max(1) as f64,
+            seen.len(),
+        )
     };
-    let hull = moved((-0.48, 0.48), (-0.04, 0.0));
-    let round = 0.5 * (moved((-1.0, -0.6), (-0.3, 0.0)) + moved((0.6, 1.0), (-0.3, 0.0)));
-    hull >= HULL_MOVED && round <= ROUND_MOVED * hull
+    let (hull, known) = moved((-0.48, 0.48), (-0.04, 0.0));
+    let ends = [(-1.0, -0.6), (0.6, 1.0)].map(|along| moved(along, (-0.3, 0.0)));
+    let round = 0.5 * (ends[0].0 + ends[1].0);
+    known >= 21 * 21 / 2 && hull >= HULL_MOVED && round <= ROUND_MOVED * hull
 }
 
 impl Limits {
@@ -825,7 +870,7 @@ impl Lengths {
 fn run(job: &TrackJob, cancel: &AtomicBool, sink: &impl Fn(TrackEvent)) -> String {
     let options = DecodeOptions {
         max_width: Some(960),
-        cache_radius: 4,
+        cache_radius: SPEED_FRAMES + 2,
         cache_budget_bytes: 128 << 20,
         hardware: false,
         proxy_epoch: 0,
@@ -842,29 +887,285 @@ fn run(job: &TrackJob, cancel: &AtomicBool, sink: &impl Fn(TrackEvent)) -> Strin
         options
     };
     // The camera may not have stood still, or the clip may be too short.
-    let key = RiverKey {
+    let key = Stretch {
         path: job.path.clone(),
         first: job.clip.0,
         last: job.clip.1,
     };
-    let river = solid::learn(&key, cancel).ok();
-    match open_decoder(&job.path, options) {
-        Ok(mut decoder) => follow(job, cancel, sink, river.as_deref(), |n| {
-            decoder.frame(n).ok()
-        }),
-        Err(e) => format!("Tracking failed: {e}"),
+    let river = solid::learn(&key, cancel).ok().filter(|r| r.is_steady());
+    let mut decoder = match open_decoder(&job.path, options) {
+        Ok(d) => d,
+        Err(e) => return format!("Tracking failed: {e}"),
+    };
+    let frame_at = |n: u64| decoder.frame(n).ok();
+    if let Some(river) = river {
+        let still = StillCamera(&river);
+        return follow(job, cancel, sink, still, frame_at);
+    }
+    let path = camera::learn(&key, cancel, |done| {
+        sink(TrackEvent::Preparing { progress: done });
+    });
+    // A boat that fills the picture needs less detail.
+    let across = f64::from((job.start.bow.x - job.start.stern.x).abs());
+    let width = (BOAT_WIDTH / across.max(0.01))
+        .clamp(0.25 * f64::from(solid::WIDTH), f64::from(solid::WIDTH));
+    let small = open_decoder(
+        &job.path,
+        DecodeOptions {
+            max_width: Some(width as u32),
+            ..options
+        },
+    );
+    match (path, small) {
+        (Ok(path), Ok(mut small)) => {
+            let moving = MovingCamera::new(&path, job.clip, |n| small.frame(n).ok());
+            follow(job, cancel, sink, moving, frame_at)
+        }
+        _ => follow(job, cancel, sink, UnknownCamera, frame_at),
     }
 }
 
+/// What is known of the camera and of the river it filmed.
+trait Surroundings {
+    /// Whether the camera's own movement is known where it moves, so that the
+    /// boat's can be told from it.
+    const FOLLOWED: bool = false;
+    /// Where the things in one frame are in another.
+    fn warp(&self, _from: u64, _to: u64) -> Warp {
+        Warp::IDENTITY
+    }
+    /// What is not just the river or its bank in this frame. The boat is about
+    /// at `boat` and goes on by `speed` each frame, past the bank.
+    fn moved(
+        &mut self,
+        _n: u64,
+        _frame: &RgbaFrame,
+        _boat: &Pose,
+        _speed: (f64, f64),
+    ) -> Option<Mask> {
+        None
+    }
+}
+
+/// Nothing at all.
+struct UnknownCamera;
+
+impl Surroundings for UnknownCamera {}
+
+/// A camera on a tripod: the river is the same in all frames.
+struct StillCamera<'a>(&'a River);
+
+impl Surroundings for StillCamera<'_> {
+    fn moved(
+        &mut self,
+        _n: u64,
+        frame: &RgbaFrame,
+        _boat: &Pose,
+        _speed: (f64, f64),
+    ) -> Option<Mask> {
+        Some(self.0.boat_in(frame, 0.5))
+    }
+}
+
+/// A camera that turns and zooms: the river is what the frames before and after
+/// show of it, laid over the one in question.
+struct MovingCamera<'a, F> {
+    path: &'a camera::Path,
+    clip: (u64, u64),
+    /// Small pictures of the clip.
+    small: F,
+    seen: Vec<(u64, RgbaFrame)>,
+}
+
+impl<'a, F: FnMut(u64) -> Option<RgbaFrame>> MovingCamera<'a, F> {
+    /// So many of the camera's pictures on either side may be looked at, two
+    /// seconds …
+    const REACH: u64 = 60;
+    /// … but only so many of those, spread evenly.
+    const MOST: usize = 40;
+
+    fn new(path: &'a camera::Path, clip: (u64, u64), small: F) -> Self {
+        Self {
+            path,
+            clip,
+            small,
+            seen: Vec::new(),
+        }
+    }
+
+    /// The frames that show some of what is at these places in frame `n`.
+    fn showing(&self, n: u64, places: &[(f64, f64)]) -> Vec<u64> {
+        let every = self.path.step();
+        let middle = n / every;
+        let shows = |f: &u64| {
+            let inside = |t: f64| (0.0..=1.0).contains(&t);
+            let warp = self.path.warp(n, *f);
+            (self.clip.0..=self.clip.1).contains(f)
+                && self.path.is_followed(*f, n)
+                && (places.iter().filter_map(|p| warp.at(p.0, p.1)))
+                    .any(|(x, y)| inside(x) && inside(y))
+        };
+        let all: Vec<u64> = (middle.saturating_sub(Self::REACH)..=middle + Self::REACH)
+            .map(|i| i * every)
+            .filter(shows)
+            .collect();
+        let count = all.len().min(Self::MOST);
+        (0..count)
+            .map(|i| all[i * (all.len() - 1) / (count - 1).max(1)])
+            .collect()
+    }
+}
+
+impl<F: FnMut(u64) -> Option<RgbaFrame>> Surroundings for MovingCamera<'_, F> {
+    const FOLLOWED: bool = true;
+
+    fn warp(&self, from: u64, to: u64) -> Warp {
+        self.path.warp(from, to)
+    }
+
+    fn moved(&mut self, n: u64, frame: &RgbaFrame, boat: &Pose, speed: (f64, f64)) -> Option<Mask> {
+        let (w, h) = (f64::from(frame.width), f64::from(frame.height));
+        let places = [boat.bow(), (boat.cx, boat.cy), boat.stern()].map(|(x, y)| (x / w, y / h));
+        let wanted = self.showing(n, &places);
+        let near = (Self::REACH + 2) * self.path.step();
+        self.seen.retain(|(f, _)| f.abs_diff(n) <= near);
+        let mut over = Vec::with_capacity(wanted.len());
+        for &f in &wanted {
+            let known = self.seen.iter().find(|(s, _)| *s == f);
+            let picture = match known {
+                Some((_, picture)) => picture.clone(),
+                None => {
+                    let picture = (self.small)(f)?;
+                    self.seen.push((f, picture.clone()));
+                    picture
+                }
+            };
+            over.push((picture, self.path.warp(n, f)));
+        }
+        // Where the boat was then, there is no river to see.
+        let (c, s) = (boat.angle.cos(), boat.angle.sin());
+        let hidden = |k: usize, x: f64, y: f64| {
+            let on = wanted[k] as f64 - n as f64;
+            let dx = x * w - boat.cx - speed.0 * on;
+            let dy = y * h - boat.cy - speed.1 * on;
+            let (along, down) = (dx * c + dy * s, (dy * c - dx * s) * c.signum());
+            along.abs() < 0.56 * boat.len && (-0.42 * boat.size..0.1 * boat.size).contains(&down)
+        };
+        // Beyond this nothing is asked.
+        let (across, up) = (0.9 * boat.len, 0.25 * boat.len + 0.45 * boat.size);
+        let part = NormRect {
+            x: ((boat.cx - across) / w) as f32,
+            y: ((boat.cy - up) / h) as f32,
+            w: (2.0 * across / w) as f32,
+            h: (2.0 * up / h) as f32,
+        };
+        Some(River::from_moving(&over, part, hidden)?.boat_in(frame, 0.5))
+    }
+}
+
+/// The pose with everything in the picture moved by the camera.
+fn carried(pose: &Pose, warp: &Warp, (w, h): (f64, f64)) -> Pose {
+    let end = |(x, y): (f64, f64)| warp.at(x / w, y / h).map(|(x, y)| (x * w, y * h));
+    let (Some(bow), Some(stern)) = (end(pose.bow()), end(pose.stern())) else {
+        return *pose;
+    };
+    let there = Pose::from_ends(bow, stern);
+    Pose {
+        size: pose.size * there.len / pose.len.max(4.0),
+        ..there
+    }
+}
+
+/// How far the boat goes from frame to frame past the bank, just after the
+/// keyframe: the speed at which most of what is there goes on together, better
+/// than it would stay where it is. `None` if nothing does.
+fn first_speed(
+    job: &TrackJob,
+    around: &impl Surroundings,
+    first: &RgbaFrame,
+    start: &Pose,
+    frame_at: &mut impl FnMut(u64) -> Option<RgbaFrame>,
+) -> Option<(f64, f64)> {
+    /// So much nearer to the first colour, of 255, for a grid point on average.
+    const LEAST_GAIN: f64 = 2.0;
+    const ALONG: i32 = 60;
+    const UP: i32 = 4;
+    let count = SPEED_FRAMES.min(job.end.abs_diff(job.start.frame));
+    if count < 3 {
+        return None;
+    }
+    let mut seen = Vec::new();
+    let (mut pose, mut last) = (*start, job.start.frame);
+    for k in 1..=count {
+        let n = if job.backward() {
+            job.start.frame - k
+        } else {
+            job.start.frame + k
+        };
+        let img = frame_at(n)?;
+        let size = (f64::from(img.width), f64::from(img.height));
+        pose = carried(&pose, &around.warp(last, n), size);
+        last = n;
+        seen.push((k as f64, img, pose));
+    }
+    let first = Image::new(first);
+    let grid: Vec<_> = (grid().into_iter())
+        .filter(|(u, v)| u.abs() < 0.5 && *v < 0.05)
+        .filter_map(|(u, v)| {
+            let (x, y) = start.at(u, v);
+            Some(((u, v), first.rgb(x, y)?))
+        })
+        .collect();
+    // How far every point is from its first colour at this speed.
+    let away = |x: f64, y: f64| -> Vec<f64> {
+        let mut sums = vec![(0.0, 0.0); grid.len()];
+        for (k, img, pose) in &seen {
+            let img = Image::new(img);
+            let there = Pose {
+                cx: pose.cx + x * k * pose.len,
+                cy: pose.cy + y * k * pose.len,
+                ..*pose
+            };
+            let place = there.places();
+            for (sum, ((u, v), was)) in sums.iter_mut().zip(&grid) {
+                let (x, y) = place(*u, *v);
+                if let Some(is) = img.rgb(x, y) {
+                    let d: f32 = (0..3).map(|c| (is[c] - was[c]).abs()).sum();
+                    sum.0 += (f64::from(d) / 3.0).min(COLOUR_DIFF);
+                    sum.1 += 1.0;
+                }
+            }
+        }
+        // Seldom in the picture is no better than a poor match.
+        let least = 0.5 * seen.len() as f64;
+        let mean = |(d, n): (f64, f64)| if n < least { COLOUR_DIFF } else { d / n };
+        sums.into_iter().map(mean).collect()
+    };
+    let still = away(0.0, 0.0);
+    let step = MOST_SPEED / f64::from(ALONG);
+    let speeds: Vec<(f64, f64)> = (-UP..=UP)
+        .flat_map(|y| (-ALONG..=ALONG).map(move |x| (f64::from(x) * step, f64::from(y) * step)))
+        .collect();
+    let gain = |&(x, y): &(f64, f64)| {
+        let better = still.iter().zip(away(x, y)).map(|(s, d)| (s - d).max(0.0));
+        better.sum::<f64>() / grid.len().max(1) as f64
+    };
+    let (best, gain) = (speeds.par_iter())
+        .map(|s| (s, gain(s)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (gain >= LEAST_GAIN).then_some((best.0 * start.len, best.1 * start.len))
+}
+
 /// Tracks the boat through the pictures `frame_at` gives. Returns how it ended.
-fn follow(
+fn follow<S: Surroundings>(
     job: &TrackJob,
     cancel: &AtomicBool,
     sink: &impl Fn(TrackEvent),
-    river: Option<&River>,
+    mut around: S,
     mut frame_at: impl FnMut(u64) -> Option<RgbaFrame>,
 ) -> String {
     let step = job.step.max(1);
+    let followed = S::FOLLOWED;
     let Some(first) = frame_at(job.start.frame) else {
         return "Tracking failed: could not decode the keyframe".into();
     };
@@ -875,14 +1176,36 @@ fn follow(
         y: (y / fh) as f32,
     };
     let mut pose = Pose::from_ends(to_px(job.start.bow), to_px(job.start.stern));
-    // What stands still cannot be the boat, but only if the camera stood still.
-    let river = river.filter(|r| r.is_steady());
-    let first_moved = river.map(|r| r.boat_in(&first, 0.5));
-    let image = Image::with_moved(&first, first_moved.as_ref());
+    // Against the bank, a boat keeps its speed.
+    let back = job.backward();
+    // By frame number, not in the order they are looked at.
+    let ahead = |(x, y): (f64, f64)| if back { (-x, -y) } else { (x, y) };
+    let speed = if followed {
+        first_speed(job, &around, &first, &pose, &mut frame_at)
+    } else {
+        None
+    };
+    // What stands still cannot be the boat.
+    let first_moved = around.moved(
+        job.start.frame,
+        &first,
+        &pose,
+        ahead(speed.unwrap_or_default()),
+    );
+    let image = Image::with_moved(&first, first_moved.as_ref(), followed);
     let clear = stands_out(&image, &pose);
-    let river = river.filter(|_| clear);
-    let limits = if clear { BY_MOVEMENT } else { BY_COLOURS };
-    let image = if clear { image } else { Image::new(&first) };
+    let limits = if followed {
+        FOLLOWED
+    } else if clear {
+        BY_MOVEMENT
+    } else {
+        BY_COLOURS
+    };
+    let image = if clear || followed {
+        image
+    } else {
+        Image::new(&first)
+    };
     let mut looks = Looks::learn(&image, &pose);
     if !looks.anchor.known.contains(&true) {
         return "Tracking failed: the keyframe's boat is outside the picture".into();
@@ -891,7 +1214,8 @@ fn follow(
         return "Tracking failed: the keyframe's boat has the same colours as the water".into();
     }
     // Per-frame motion, growth and turn, for predicting the next pose.
-    let (mut vx, mut vy, mut turn) = (0.0f64, 0.0f64, 0.0f64);
+    let known_speed = speed.is_some();
+    let ((mut vx, mut vy), mut turn) = (speed.unwrap_or_default(), 0.0f64);
     let (mut longer, mut bigger) = (1.0f64, 1.0f64);
 
     let mut lengths = Lengths::new(job.start.frame, pose.len);
@@ -900,7 +1224,6 @@ fn follow(
     // Frames in a row without the boat.
     let mut missing = 0;
 
-    let back = job.backward();
     let total = job.end.abs_diff(job.start.frame).max(1);
     let mut batch = Vec::new();
     let mut frame = job.start.frame;
@@ -924,23 +1247,41 @@ fn follow(
         let Some(img) = frame_at(next) else {
             break "decode error".to_owned();
         };
-        let moved = river.map(|r| r.boat_in(&img, 0.5));
-        let image = Image::with_moved(&img, moved.as_ref());
+        // Where it would be if only the camera had moved; its own motion comes
+        // on top.
+        let before = carried(&pose, &around.warp(frame, next), (fw, fh));
         let guess = Pose {
-            cx: pose.cx + vx,
-            cy: pose.cy + vy,
-            len: pose.len * longer,
-            size: pose.size * bigger,
-            angle: pose.angle + turn,
+            cx: before.cx + vx,
+            cy: before.cy + vy,
+            len: before.len * longer,
+            size: before.size * bigger,
+            angle: before.angle + turn,
         };
+        let moved = if clear || followed {
+            around.moved(next, &img, &guess, ahead((vx, vy)))
+        } else {
+            None
+        };
+        let image = Image::with_moved(&img, moved.as_ref(), followed);
         // Search far enough for fast boats, scaled with how big the boat looks.
         // How fast it goes is not known yet in the first frames.
-        let new = 1.0 - (frame.abs_diff(job.start.frame) as f64 / 3.0).min(1.0);
+        let new = if known_speed {
+            0.0
+        } else {
+            1.0 - (frame.abs_diff(job.start.frame) as f64 / 3.0).min(1.0)
+        };
         let least = if clear { 2.0 } else { 6.0 };
         let reach = vx.hypot(vy) * 0.8 + guess.len * (0.06 + 0.06 * new);
-        let hop_pull = if clear { HOP_PULL * (1.0 - new) } else { 0.0 };
+        let hop_pull = if followed {
+            FOLLOWED_PULL
+        } else if clear {
+            HOP_PULL
+        } else {
+            0.0
+        };
+        let hop_pull = hop_pull * (1.0 - new);
         let (found, misfit, seen) =
-            looks.find(&image, &pose, &guess, reach.clamp(least, 60.0), hop_pull);
+            looks.find(&image, &before, &guess, reach.clamp(least, 60.0), hop_pull);
         if seen < MIN_VISIBLE {
             break format!("the boat left the picture at frame {next}");
         }
@@ -958,6 +1299,14 @@ fn follow(
             }
         }
         let doubt = limits.doubt(misfit, there);
+        if followed && doubt >= 1.0 {
+            found = Pose {
+                len: before.len,
+                size: before.size,
+                angle: before.angle,
+                ..guess
+            };
+        }
         missing = if doubt >= 1.0 { missing + 1 } else { 0 };
         let since = if missing >= limits.patience {
             // Hidden bit by bit, it seems to shrink before it fits badly. Where
@@ -978,11 +1327,11 @@ fn follow(
         }
         fits.push((next, misfit, there));
         // Smooth the motion model so one noisy match does not throw the next guess.
-        vx = 0.6 * vx + 0.4 * (found.cx - pose.cx);
-        vy = 0.6 * vy + 0.4 * (found.cy - pose.cy);
-        longer = 0.7 * longer + 0.3 * (found.len / pose.len);
-        bigger = 0.7 * bigger + 0.3 * (found.size / pose.size);
-        turn = 0.7 * turn + 0.3 * (found.angle - pose.angle);
+        vx = 0.6 * vx + 0.4 * (found.cx - before.cx);
+        vy = 0.6 * vy + 0.4 * (found.cy - before.cy);
+        longer = 0.7 * longer + 0.3 * (found.len / before.len);
+        bigger = 0.7 * bigger + 0.3 * (found.size / before.size);
+        turn = 0.7 * turn + 0.3 * (found.angle - before.angle);
         pose = found;
         if there >= LEARN_THERE && (doubt < LEARN_DOUBT || !clear) {
             looks.keep_up(&image, &pose);
@@ -1109,7 +1458,11 @@ mod tests {
             x: x / 480.0,
             y: 0.5,
         };
-        [("by colours", None), ("by movement", Some(&river))].map(|(how, river)| {
+        [
+            ("by colours", None),
+            ("by movement", Some(&river).filter(|r| r.is_steady())),
+        ]
+        .map(|(how, river)| {
             let (keys, end) = track_from((at(110.0), at(10.0)), frames, river, picture);
             (how, keys, end)
         })
@@ -1121,6 +1474,18 @@ mod tests {
         ends: (Pt, Pt),
         frames: u64,
         river: Option<&River>,
+        picture: impl Fn(u64) -> RgbaFrame,
+    ) -> (Vec<HullKeyFrame>, String) {
+        match river {
+            Some(r) => track_in(ends, frames, StillCamera(r), picture),
+            None => track_in(ends, frames, UnknownCamera, picture),
+        }
+    }
+
+    fn track_in(
+        ends: (Pt, Pt),
+        frames: u64,
+        around: impl Surroundings,
         picture: impl Fn(u64) -> RgbaFrame,
     ) -> (Vec<HullKeyFrame>, String) {
         let job = TrackJob {
@@ -1138,11 +1503,10 @@ mod tests {
         let sink = |e: TrackEvent| match e {
             TrackEvent::Keys { keys, .. } => clip.borrow_mut().hull_keys.extend(keys),
             TrackEvent::Doubtful { after, last } => clip.borrow_mut().doubt_hull(after, last),
-            TrackEvent::Finished { .. } => {}
+            TrackEvent::Preparing { .. } | TrackEvent::Finished { .. } => {}
         };
-        let end = follow(&job, &AtomicBool::new(false), &sink, river, |n| {
-            Some(picture(n))
-        });
+        let stop = AtomicBool::new(false);
+        let end = follow(&job, &stop, &sink, around, |n| Some(picture(n)));
         (clip.into_inner().hull_keys, end)
     }
 
@@ -1324,7 +1688,7 @@ mod tests {
         // No foam near the ends in this one.
         let img = bank(40, true, 0.0);
         let moved = river.boat_in(&img, 0.5);
-        let img = Image::with_moved(&img, Some(&moved));
+        let img = Image::with_moved(&img, Some(&moved), false);
         let to_px = |p: Pt| (f64::from(p.x) * 480.0, f64::from(p.y) * 160.0);
         let (bow, stern) = nearer_ends(40);
         let boat = Pose::from_ends(to_px(bow), to_px(stern));
@@ -1346,8 +1710,46 @@ mod tests {
         assert_eq!(looks.end(&img, &gone, 1.0), None);
     }
 
+    /// How a camera that turns by `pan` pixels a frame along [`bank`] moved.
+    fn learn_path(pan: f64) -> camera::Path {
+        let mut watch = camera::Watch::default();
+        let frame = |n: u64| bank(n, true, pan * n as f64);
+        watch.add(&(0..86).map(frame).collect::<Vec<_>>());
+        watch.finish(0, 1).expect("a path")
+    }
+
     #[test]
-    fn what_moved_is_only_used_when_the_camera_stands_still() {
+    fn follows_a_boat_that_the_camera_turns_with() {
+        let path = learn_path(3.0);
+        assert!(!path.is_still() && path.is_followed(0, 85));
+        let picture = |n| bank(n, true, 3.0 * n as f64);
+        let around = MovingCamera::new(&path, (0, 85), |n| Some(picture(n)));
+        let (keys, end) = track_in(nearer_ends(0), 85, around, picture);
+        assert!(!end.contains("lost"), "{end}");
+        assert!(keys.len() >= 15, "{} keys, {end}", keys.len());
+        for k in &keys {
+            let off = off_nearer(k);
+            // Its edges are less clear than past a river that was learned, so
+            // the ends drift slowly.
+            let most = if k.frame <= 30 { 0.1 } else { 0.2 };
+            assert!(off < most, "frame {}: {off:.2} boat lengths off", k.frame);
+        }
+    }
+
+    #[test]
+    fn a_boat_that_vanishes_is_lost_with_a_turning_camera_too() {
+        let path = learn_path(3.0);
+        let picture = |n| bank(n, n < 40, 3.0 * n as f64);
+        let around = MovingCamera::new(&path, (0, 85), |n| Some(picture(n)));
+        let (keys, end) = track_in(nearer_ends(0), 85, around, picture);
+        assert!(end.contains("lost the boat"), "{end}");
+        for k in keys.iter().filter(|k| k.frame > 45) {
+            assert!(k.is_doubtful(), "frame {}", k.frame);
+        }
+    }
+
+    #[test]
+    fn a_river_is_only_learned_when_the_camera_stands_still() {
         let still = learn_bank(0.0);
         assert!(still.is_steady());
         for n in [0, 30, 60] {
@@ -1356,7 +1758,7 @@ mod tests {
             let to_px = |p: Pt| (f64::from(p.x) * 480.0, f64::from(p.y) * 160.0);
             let (bow, stern) = nearer_ends(n);
             let pose = Pose::from_ends(to_px(bow), to_px(stern));
-            let img = Image::with_moved(&img, Some(&moved));
+            let img = Image::with_moved(&img, Some(&moved), false);
             assert!(stands_out(&img, &pose), "frame {n}");
             // Where there is only bank and water, nothing does.
             let empty = Pose {

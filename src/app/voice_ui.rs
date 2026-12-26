@@ -813,6 +813,9 @@ mod ffmpeg {
             // Nothing is learned in the background here.
             solid.wait = true;
         }
+        if let Some(banks) = &mut opts.banks {
+            banks.wait = true;
+        }
         let heard = || {
             let layer = project.comparison.first()?;
             let video = project.clip_source(project.clip(layer.clip_id)?)?;

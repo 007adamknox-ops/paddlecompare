@@ -24,7 +24,7 @@ impl Controller {
     // ── Telestrator ────────────────────────────────────────────────────────
 
     /// Telestrator toolbar: selecting the active shape again puts the pen down.
-    pub(super) fn select_tele_tool(&self, requested: TeleTool) {
+    pub(in crate::app) fn select_tele_tool(&self, requested: TeleTool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let b = ui.global::<CompareBridge>();
         let tool = if b.get_active_tele_tool() == requested {

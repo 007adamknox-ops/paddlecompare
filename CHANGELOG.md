@@ -2,6 +2,19 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## Not released yet
+
+### New
+
+- **Match backgrounds.** Overlay runs filmed by a camera that turned and zoomed to
+  follow the boat: every run is shown with the bank, trees and rocks in the same place.
+  Where the app is not sure, you click a few fixed things in both runs.
+- **Tracking with a moving camera.** *Auto-track* now allows for a camera that turns or
+  zooms. The points are less exact than with a camera that stands still.
+
+Projects with clicked points, or with voice-overs that show matched backgrounds, need
+this version. All others open as before.
+
 ## 0.2.1 (25 December 2026)
 
 ### New

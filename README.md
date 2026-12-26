@@ -52,6 +52,7 @@ comparison.
 - Overlay, side by side, top and bottom, grid or pairs
 - Line runs up on a start line, a gate or a sound such as the start beep
 - Adjust how see-through each run is, or use *Solid boats* to keep every boat clear and blend only the river
+- Use *Match backgrounds* to lay runs over each other when the camera turned or zoomed to follow the boat
 - Split-screen wipe, magnifier, ghost trail and camera-shake correction
 - Close-up that follows the boat
 

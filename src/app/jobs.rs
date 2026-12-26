@@ -22,12 +22,13 @@ pub(super) enum Job {
     Vmaf,
     Sound,
     River,
+    Banks,
     Update,
     Share,
 }
 
 impl Job {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Import,
         Self::Export,
         Self::Report,
@@ -38,6 +39,7 @@ impl Job {
         Self::Vmaf,
         Self::Sound,
         Self::River,
+        Self::Banks,
         Self::Update,
         Self::Share,
     ];
@@ -118,6 +120,7 @@ impl Controller {
             Job::Vmaf => self.cancel_vmaf(),
             Job::Sound => self.cancel_sound_sync(),
             Job::River => self.cancel_solid_boats(),
+            Job::Banks => self.cancel_matching(),
             Job::Update => self.cancel_update_download(),
             Job::Share => self.cancel_share(),
             Job::Import | Job::Report => {}

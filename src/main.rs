@@ -9,6 +9,7 @@ mod app;
 #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
 mod audiosync;
 mod autosplit;
+mod camera;
 mod compositor;
 mod dirs;
 mod engine;

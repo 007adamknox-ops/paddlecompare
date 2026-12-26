@@ -70,7 +70,7 @@ export component ComparisonView inherits Rectangle {
                             overlay-paths: CompareBridge.overlay-paths;
                             overlay-labels: CompareBridge.overlay-labels;
                             notes: NotesBridge.compared-shown;
-                            crosshair: CompareBridge.active-tele-tool != TeleTool.none;
+                            crosshair: CompareBridge.marking || CompareBridge.active-tele-tool != TeleTool.none;
                             placeholder: CompareBridge.layers.length > 0 ? "Loading the picture…" : "Add two or more extracted clips as layers";
                             loupe-enabled: CompareBridge.loupe-enabled;
                             loupe-zoom: zooms[CompareBridge.loupe-zoom-index];

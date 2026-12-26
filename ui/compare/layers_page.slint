@@ -63,6 +63,57 @@ export component LayersPage inherits ComparePage {
                 font-size: 11px;
                 wrap: word-wrap;
             }
+            if CompareBridge.layers.length > 1: HorizontalLayout {
+                spacing: 8px;
+                Toggle {
+                    Tooltip { text: @markdown("Line the runs up by the bank, trees and rocks, whatever each camera did. For cameras that turned and zoomed from about the same spot"); }
+                    horizontal-stretch: 0;
+                    text: "Match backgrounds";
+                    checked <=> CompareBridge.match-banks;
+                    enabled: !CompareBridge.marking;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if !CompareBridge.marking && CompareBridge.marks-here: Button {
+                    Tooltip { text: @markdown("Forget the points you clicked in these runs"); }
+                    text: "Forget points";
+                    clicked => { CompareBridge.forget-marks(); root.refocus(); }
+                }
+                if !CompareBridge.marking && (CompareBridge.match-banks || CompareBridge.marks-here): Button {
+                    Tooltip { text: @markdown("Click the same fixed things in two runs, where the app cannot line them up by itself"); }
+                    text: "Click points…";
+                    clicked => { CompareBridge.start-marking(); root.refocus(); }
+                }
+            }
+            if CompareBridge.marking: VerticalLayout {
+                spacing: 6px;
+                Text { text: CompareBridge.marking-hint; color: Theme.warn; font-size: 12px; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button {
+                        Tooltip { text: @markdown("Match the backgrounds by these points"); }
+                        text: "Use points";
+                        primary: true;
+                        enabled: CompareBridge.marking-enough;
+                        clicked => { CompareBridge.finish-marking(); root.refocus(); }
+                    }
+                    Button {
+                        Tooltip { text: @markdown("Take back the last click"); }
+                        text: "Undo click";
+                        clicked => { CompareBridge.unmark(); root.refocus(); }
+                    }
+                    Button {
+                        Tooltip { text: @markdown("Go back without using these points"); }
+                        text: "Cancel";
+                        clicked => { CompareBridge.cancel-marking(); root.refocus(); }
+                    }
+                }
+            }
+            if !CompareBridge.marking && CompareBridge.match-banks && CompareBridge.banks-note != "": Text {
+                text: CompareBridge.banks-note;
+                color: Theme.warn;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
             for layer[i] in CompareBridge.layers: VerticalLayout {
                 padding-bottom: 4px;
                 LayerRow {

@@ -7,21 +7,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::jobs::Job;
 use super::{Controller, with_controller};
 use crate::CompareBridge;
-use crate::solid::{self, RiverKey};
+use crate::solid::{self, Stretch};
 use slint::ComponentHandle;
 
 /// Background learning of rivers.
 #[derive(Default)]
 pub(super) struct Learning {
-    running: Option<(RiverKey, Arc<AtomicBool>)>,
+    running: Option<(Stretch, Arc<AtomicBool>)>,
     /// Clips it did not work for, each reported once; not tried again until
     /// switched off and on.
-    failed: Vec<RiverKey>,
+    failed: Vec<Stretch>,
 }
 
 impl Controller {
     /// Learns the next of the rivers the comparison is waiting for.
-    pub(super) fn learn_rivers(&self, missing: Vec<(RiverKey, String)>) {
+    pub(super) fn learn_rivers(&self, missing: Vec<(Stretch, String)>) {
         let mut l = self.learning.borrow_mut();
         // The clip being learned may have been removed or cut differently.
         if let Some((key, cancel)) = &l.running {
@@ -54,7 +54,7 @@ impl Controller {
         }
     }
 
-    fn on_river_learned(&self, key: &RiverKey, name: &str, error: Option<String>) {
+    fn on_river_learned(&self, key: &Stretch, name: &str, error: Option<String>) {
         {
             let mut l = self.learning.borrow_mut();
             // Switched off, or changed to another clip, in the meantime.

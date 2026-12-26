@@ -324,6 +324,9 @@ pub struct TalkView {
     /// Solid boats, with their sensitivity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solid: Option<f32>,
+    /// Match backgrounds.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub banks: bool,
     pub trails: bool,
     pub line_gap: bool,
     pub hull: bool,
@@ -848,6 +851,27 @@ pub mod tests {
         let mut v = talk();
         v.sound = dir.join("talks/gate 3.m4a");
         p.voice_overs.push(v.clone());
+        assert_eq!(version(&p), 4);
+        // Backgrounds that are matched came with 0.3.0.
+        p.voice_overs[0].view.banks = true;
+        assert_eq!((version(&p), p.app_needed()), (6.into(), "0.3.0"));
+        assert!(
+            Project::load(&file).expect("opens").voice_overs[0]
+                .view
+                .banks
+        );
+        p.voice_overs[0].view.banks = false;
+        p.clicked_banks.push(crate::model::ClickedBanks {
+            a: SourceId(3),
+            b: SourceId(4),
+            frame_a: 1,
+            frame_b: 2,
+            points: vec![(Pt::new(0.1, 0.2), Pt::new(0.3, 0.4))],
+        });
+        assert_eq!(version(&p), 6);
+        let there = Project::load(&file).expect("opens");
+        assert_eq!(there.clicked_banks, p.clicked_banks);
+        p.clicked_banks.clear();
         assert_eq!(version(&p), 4);
         p.clips[0].put_note(MomentNote {
             frame: 7,

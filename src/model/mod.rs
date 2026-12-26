@@ -2,6 +2,7 @@
 //! sources are referenced by path and every cut, gate and annotation is plain
 //! metadata in normalised frame coordinates.
 
+mod banks;
 mod calibration;
 mod clip;
 pub mod coaching;
@@ -17,8 +18,10 @@ mod stops;
 pub mod strokes;
 mod telestrator;
 pub mod timeline;
+pub mod warp;
 mod zoom;
 
+pub use banks::ClickedBanks;
 pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
 pub use coaching::{
@@ -39,4 +42,5 @@ pub use setup::{
 pub use source::{FrameRate, SourceId, SourceVideo};
 pub use stops::{NotePlan, NoteStop, Said, note_stops, stops_on_way};
 pub use telestrator::{Annotation, TelestratorShape};
+pub use warp::Warp;
 pub use zoom::{MAX_ZOOM, ZoomMode, ZoomPath, zoom_rect};

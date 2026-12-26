@@ -26,7 +26,7 @@ Place a few keys like this along the run, or go straight to auto-tracking.
 
 The timeline shows every key: **white** = placed by hand, **green / amber / red** = added by the tracker, by how sure it was. Check the amber and red ones: press **N** to jump to the next one, then click the bow and stern again, or **✓ It's right** if the point is good.
 
-Tracking works best when the camera stands still on a tripod or a rock: the app then learns what the river looks like without the boat, and is not misled by the bank behind it. Start on a frame where the boat is not tiny. If a splash hides the boat for a moment, the tracker goes on, but marks the points after it to check, and says from which frame.
+Tracking works best when the camera stands still on a tripod or a rock: the app then learns what the river looks like without the boat, and is not misled by the bank behind it. If the camera turns or zooms to follow the boat, the app measures that first and allows for it. Such a track is less exact and drifts a little, so place bow and stern by hand about every second and a half, and check the points marked amber or red. Start on a frame where the boat is not tiny. If a splash hides the boat for a moment, the tracker goes on, but marks the points after it to check, and says from which frame.
 
 **Fixing a bad stretch:** go to a frame where the tracker went wrong, place a correct bow and stern by hand, then click **↻ Re-track to next key**. Use **∼ Smooth** to even out jitter (keys you placed by hand stay put). With no tool selected you can also drag any existing bow or stern point to move it.
 
