@@ -333,8 +333,9 @@ impl Controller {
         };
         if let Some((name, talks)) = silent {
             self.set_status(format!(
-                "Removed {name} and {} (Ctrl+Z brings them back)",
-                counted(talks, "voice-over")
+                "Removed {name} and {} ({} brings them back)",
+                counted(talks, "voice-over"),
+                crate::sys::ctrl!("Z")
             ));
         }
         self.mark_dirty();

@@ -340,15 +340,6 @@ impl Controller {
                 return;
             };
             let (la, lb) = (&p.comparison[ia], &p.comparison[ib]);
-            let (lo, hi) = p.comparison_range(timing);
-            let first = (lo..=hi).find_map(|m| {
-                Some((
-                    m,
-                    p.layer_sample(la, m, timing)?.frame,
-                    p.layer_sample(lb, m, timing)?.frame,
-                ))
-            });
-            let Some((m0, fa, fb)) = first else { return };
             let side =
                 |l: &ComparisonLayer| -> Option<(PathBuf, crate::model::FrameRate, u32, u32)> {
                     let s = p.clip_source(p.clip(l.clip_id)?)?;
@@ -357,10 +348,15 @@ impl Controller {
             let (Some(a), Some(b)) = (side(la), side(lb)) else {
                 return;
             };
-            let frames = (hi - m0 + 1).max(1);
-            (a, b, fa, fb, m0, frames, st.compare.metrics_generation)
+            let pairs = in_step(&pairs(p, la, lb, timing), a.1, b.1).to_vec();
+            (a, b, pairs, st.compare.metrics_generation)
         };
-        let ((pa, fpa, w, h), (pb, fpb, _, _), fa, fb, m0, frames, generation) = job;
+        let ((pa, fpa, w, h), (pb, fpb, _, _), pairs, generation) = job;
+        let (Some(&(_, fa, fb)), Some(&(_, last, _))) = (pairs.first(), pairs.last()) else {
+            self.set_status(NEVER_TOGETHER);
+            return;
+        };
+        let frames = last - fa + 1;
         if self.vmaf.borrow().is_some() {
             self.set_status("VMAF is already running");
             return;
@@ -417,7 +413,7 @@ impl Controller {
                 let scores = v["frames"].as_array().map(|a| a.iter().filter_map(|f| f["metrics"]["vmaf"].as_f64()).collect());
                 Ok(Some(scores.unwrap_or_default()))
             })();
-            let _ = slint::invoke_from_event_loop(move || with_controller(|c| c.on_vmaf_done(project_no, generation, m0, result)));
+            let _ = slint::invoke_from_event_loop(move || with_controller(|c| c.on_vmaf_done(project_no, generation, &pairs, result)));
         });
         *self.vmaf.borrow_mut() = Some(VmafRun {
             ffmpeg,
@@ -441,7 +437,7 @@ impl Controller {
         &self,
         project_no: u64,
         generation: u64,
-        m0: i64,
+        pairs: &[(i64, u64, u64)],
         result: anyhow::Result<Option<Vec<f64>>>,
     ) {
         if self.project_no.get() != project_no {
@@ -455,20 +451,27 @@ impl Controller {
                 if st.compare.metrics_generation != generation {
                     return;
                 }
-                let have: HashSet<i64> = st.compare.metrics.iter().map(|s| s.master).collect();
-                for (k, score) in scores.iter().enumerate() {
-                    let master = m0 + k as i64;
-                    if let Some(s) = st.compare.metrics.iter_mut().find(|s| s.master == master) {
-                        s.vmaf = Some(*score);
-                    } else if !have.contains(&master) {
-                        st.compare.metrics.push(crate::metrics::QualitySample {
-                            master,
-                            psnr: f64::NAN,
-                            ssim: f64::NAN,
-                            vmaf: Some(*score),
-                        });
+                let first = pairs.first().map_or(0, |p| p.1);
+                let mut at: HashMap<i64, f64> = pairs
+                    .iter()
+                    .filter_map(|&(m, a, _)| {
+                        Some((m, *scores.get(usize::try_from(a - first).ok()?)?))
+                    })
+                    .collect();
+                for s in &mut st.compare.metrics {
+                    if let Some(score) = at.remove(&s.master) {
+                        s.vmaf = Some(score);
                     }
                 }
+                let alone = at
+                    .into_iter()
+                    .map(|(master, score)| crate::metrics::QualitySample {
+                        master,
+                        psnr: f64::NAN,
+                        ssim: f64::NAN,
+                        vmaf: Some(score),
+                    });
+                st.compare.metrics.extend(alone);
                 let avg = scores.iter().sum::<f64>() / scores.len() as f64;
                 let low = scores.iter().copied().fold(f64::INFINITY, f64::min);
                 format!(
@@ -503,6 +506,33 @@ impl Controller {
     }
 }
 
+/// The longest stretch in which both layers go on side by side, as two files
+/// do that are played from there: a pause of one, or gate-lock, ends it.
+fn in_step(
+    pairs: &[(i64, u64, u64)],
+    fps_a: crate::model::FrameRate,
+    fps_b: crate::model::FrameRate,
+) -> &[(i64, u64, u64)] {
+    // Between two frame rates the nearest frame is up to one off.
+    let slack = 1.01 / fps_a.as_f64().min(fps_b.as_f64()).max(1.0);
+    let apart = |&(_, a, b): &(i64, u64, u64)| {
+        fps_b.frame_to_seconds(b as i64) - fps_a.frame_to_seconds(a as i64)
+    };
+    let (mut best, mut from) = (0..0, 0);
+    for i in 0..pairs.len() {
+        let on = i > from
+            && pairs[i].0 == pairs[i - 1].0 + 1
+            && (apart(&pairs[i]) - apart(&pairs[from])).abs() <= slack;
+        if !on {
+            from = i;
+        }
+        if i + 1 - from > best.len() {
+            best = from..i + 1;
+        }
+    }
+    &pairs[best]
+}
+
 /// The value the sparkline shows: 0 PSNR, 1 SSIM, 2 VMAF.
 pub(super) fn metric_value(s: &crate::metrics::QualitySample, kind: i32) -> Option<f64> {
     let v = match kind {
@@ -511,4 +541,54 @@ pub(super) fn metric_value(s: &crate::metrics::QualitySample, kind: i32) -> Opti
         _ => s.psnr,
     };
     v.is_finite().then_some(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{FrameRate, SourceId, SourceVideo};
+
+    #[test]
+    fn only_frames_that_belong_together_are_measured() {
+        let mut p = Project::new();
+        let source = p.add_source(SourceVideo {
+            id: SourceId(0),
+            file_path: "/v/a.mp4".into(),
+            display_name: "a".into(),
+            total_frames: 1000,
+            fps: FrameRate::new(25, 1),
+            width: 64,
+            height: 36,
+            rotation: 0,
+            lens: None,
+            relative_path: None,
+        });
+        // B begins 5 frames after A, and ends 10 before it.
+        for (first, last) in [(100, 200), (105, 190)] {
+            let mut c = ClipCut::new(p.new_clip_id(), source);
+            (c.in_frame, c.out_frame, c.sync_frame) = (first, last, 150);
+            p.comparison.push(ComparisonLayer::new(c.id, 1.0));
+            p.upsert_clip(c);
+        }
+        let of = |p: &Project, pauses| {
+            let timing = Timing {
+                pauses,
+                ..Timing::default()
+            };
+            pairs(p, &p.comparison[0], &p.comparison[1], timing)
+        };
+        let fps = FrameRate::new(25, 1);
+        let all = of(&p, false);
+        assert_eq!((all.len(), all[0]), (86, (-45, 105, 105)));
+        assert_eq!(in_step(&all, fps, fps), all);
+        // A waits two seconds at frame 170: from then on it is behind.
+        p.clips[0].toggle_pause(170);
+        let all = of(&p, true);
+        let same = in_step(&all, fps, fps);
+        assert_eq!((same[0].1, same.last().map(|p| p.2)), (105, Some(171)));
+        // Between frame rates, one of them may be a frame off now and then.
+        let mixed: Vec<_> = (0..300u64).map(|m| (m as i64, m, m * 2 + m % 2)).collect();
+        assert_eq!(in_step(&mixed, fps, FrameRate::new(50, 1)).len(), 300);
+        assert!(in_step(&[], fps, fps).is_empty());
+    }
 }

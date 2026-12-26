@@ -46,9 +46,24 @@ pub fn write_safely(path: &Path, part: &Path, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())?;
     to_disk(&file)?;
     drop(file);
-    fs::rename(part, path)?;
+    rename_patiently(part, path)?;
     folder_to_disk(path);
     Ok(())
+}
+
+/// Virus scanners on Windows look into a new file for a moment, and it cannot
+/// be renamed meanwhile.
+pub fn rename_patiently(from: &Path, to: &Path) -> io::Result<()> {
+    let tries = if cfg!(windows) { 8 } else { 1 };
+    let mut result = fs::rename(from, to);
+    for _ in 1..tries {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        result = fs::rename(from, to);
+    }
+    result
 }
 
 /// Sends a file that was just written to the disk without waiting for it.

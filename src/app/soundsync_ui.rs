@@ -125,7 +125,7 @@ impl Controller {
         self.with_ui(|ui| ui.global::<CompareBridge>().set_sound_syncing(false));
     }
 
-    fn on_sound_synced(
+    pub(super) fn on_sound_synced(
         &self,
         run: &Arc<AtomicBool>,
         pairs: &[(ClipId, ClipId)],
@@ -197,6 +197,8 @@ impl Controller {
             }
         }
         self.mark_dirty();
+        // The offsets count from sync 1.
+        self.with_ui(|ui| ui.global::<CompareBridge>().set_sync_slot(0));
         self.refresh_compare_structure();
         self.refresh_compare_frame();
         let text = format!("Synced by sound to layer 1:\n{}", report.join("\n"));

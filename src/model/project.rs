@@ -676,7 +676,12 @@ impl Project {
         }
         out.version = out.version_needed();
         let text = serde_json::to_string_pretty(&out)?;
-        crate::sys::write_safely(path, &path.with_extension("json.tmp"), &text)
+        // Through a link, the file it points to is the one replaced.
+        let file = match path.canonicalize() {
+            Ok(file) if path.is_symlink() => file,
+            _ => path.to_path_buf(),
+        };
+        crate::sys::write_safely(&file, &file.with_extension("json.tmp"), &text)
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(fnv1a(text.as_bytes()))
     }
@@ -1112,6 +1117,22 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_a_project_stays_one() {
+        let dir = std::env::temp_dir().join(format!("pc-link-{}", std::process::id()));
+        fs::create_dir_all(dir.join("real")).expect("dir");
+        let (file, link) = (dir.join("real/day.json"), dir.join("day.json"));
+        Project::new().save(&file).expect("save");
+        std::os::unix::fs::symlink(&file, &link).expect("link");
+        let mut p = Project::load(&link).expect("load");
+        p.add_source(source("/v/a.mp4", FrameRate::new(25, 1)));
+        p.save(&link).expect("save");
+        assert!(link.is_symlink());
+        assert_eq!(Project::load(&file).expect("load").sources.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     fn source(path: &str, fps: FrameRate) -> SourceVideo {
         SourceVideo {

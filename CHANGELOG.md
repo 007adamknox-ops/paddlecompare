@@ -22,8 +22,29 @@ backgrounds need this version. All others open as before.
 
 ### Fixed
 
+Found by going through the whole app:
+
 - After opening another project, a run could show the video of the project that was open
   before.
+- *Undo* after going to another run could make the run a part of the wrong video. It also
+  lost videos again that you had found with *Locate…*.
+- Two gates with the same name mixed up their times in the leaderboard and the report,
+  and a new gate could get a name that was taken.
+- The leaderboard sorts penalties by their seconds, and runs without a value come last.
+- The chart of time lost at each gate, and the split times in the report, left out runs
+  if the first run had no time at some gate.
+- The PDF report cut off long notes on a run. They get a page of their own now.
+- In side-by-side layouts a run could have the name and times of another one with the
+  same colour, for example with seven or more runs.
+- The picture quality check compared pictures that do not belong together if one run
+  starts or ends before the other. It also went on after another group was loaded.
+- **Sync by sound** gave a wrong result while the runs were lined up on sync 2 or 3.
+- A bow or stern point that you moved by hand stayed on the list of points to check,
+  and *Smooth track* moved it again.
+- A name with a dot in it, such as "Run 1.2", lost its ending when exporting.
+- Videos that you add while small preview files are being made get theirs too.
+- On Windows a project could fail to save while a virus scanner was looking at it. Saving
+  through a link no longer replaces the link.
 
 ## 0.2.1 (25 December 2026)
 

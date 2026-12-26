@@ -3,6 +3,24 @@
 use super::*;
 use crate::app::jobs::Job;
 
+pub(super) const NEVER_TOGETHER: &str =
+    "A and B are never seen at the same moment: line their clips up first";
+
+/// The comparison frames at which both layers run, with the frame of each. One
+/// that waits for the other before its In or after its Out is not measured.
+pub(super) fn pairs(
+    p: &Project,
+    a: &ComparisonLayer,
+    b: &ComparisonLayer,
+    timing: Timing,
+) -> Vec<(i64, u64, u64)> {
+    let (lo, hi) = p.comparison_range(timing);
+    let frame = |l, m| Some(p.layer_sample(l, m, timing).filter(|s| !s.held)?.frame);
+    (lo..=hi)
+        .filter_map(|m| Some((m, frame(a, m)?, frame(b, m)?)))
+        .collect()
+}
+
 impl Controller {
     // ── Quality metrics ───────────────────────────────────────────────────
 
@@ -29,16 +47,12 @@ impl Controller {
                 self.set_status("Pick two different layers for A and B");
                 return;
             }
-            let (lo, hi) = p.comparison_range(timing);
-            let pairs: Vec<(i64, u64, u64)> = (lo..=hi)
-                .filter_map(|m| {
-                    Some((
-                        m,
-                        p.layer_sample(la, m, timing)?.frame,
-                        p.layer_sample(lb, m, timing)?.frame,
-                    ))
-                })
-                .collect();
+            let pairs = pairs(p, la, lb, timing);
+            if pairs.is_empty() {
+                drop(st);
+                self.set_status(NEVER_TOGETHER);
+                return;
+            }
             let side = |l: &ComparisonLayer| {
                 let c = p.clip(l.clip_id)?;
                 let s = p.clip_source(c)?;

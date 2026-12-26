@@ -577,7 +577,10 @@ impl Controller {
         }
         let picked = file.path().to_path_buf();
         let folder = picked.parent().map(Path::to_path_buf);
-        let mut found = 0;
+        // The open clip is read again below.
+        self.commit_draft();
+        self.observe_history();
+        let mut found = Vec::new();
         {
             let mut st = self.state.borrow_mut();
             for source in st
@@ -597,11 +600,12 @@ impl Controller {
                         .filter(|p| p.exists())
                 };
                 if let Some(path) = candidate {
-                    source.file_path = path;
-                    found += 1;
+                    source.file_path.clone_from(&path);
+                    found.push((source.id, path));
                 }
             }
         }
+        self.history.borrow_mut().videos_found(&found);
         // The videos were not readable when the project opened: check them now.
         let project = self.state.borrow().project.clone();
         let (tx, rx) = futures_channel::oneshot::channel();
@@ -651,7 +655,7 @@ impl Controller {
             .into_iter()
             .map(|(_, name)| name)
             .collect();
-        let found = counted(found, "video");
+        let found = counted(found.len(), "video");
         let cut = (shortened > 0).then(|| shortened_text(shortened));
         if left.is_empty() {
             let but = cut.map(|t| format!(", but {t}")).unwrap_or_default();
@@ -678,6 +682,7 @@ impl Controller {
     pub(super) fn replace_project(&self, project: Project, path: Option<PathBuf>) {
         self.remember_position();
         self.show_notice("", false);
+        self.drop_question();
         super::lens_ui::forget_offers();
         self.stop_project_jobs();
         self.close_results();

@@ -466,7 +466,7 @@ impl Controller {
         self.editor_overlay.show(&scene);
     }
 
-    pub(super) fn request_editor_frame(&self) {
+    pub(in crate::app) fn request_editor_frame(&self) {
         let st = self.state.borrow();
         match st.editor.active.and_then(|id| st.project.source(id)) {
             Some(source) => self.engine.request_editor(EditorJob {

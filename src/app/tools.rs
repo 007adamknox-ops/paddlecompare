@@ -325,11 +325,8 @@ impl Controller {
                     .filter(|m| matches!(m, TriggerMarker::Point { .. }))
                     .count()
                     + 1;
-                s.markers.push(TriggerMarker::Point {
-                    id,
-                    name: format!("Point {n}"),
-                    at: b,
-                });
+                let name = s.free_name(n, |n| format!("Point {n}"));
+                s.markers.push(TriggerMarker::Point { id, name, at: b });
             }),
             AlignTool::Line => self.edit_setup(|s| {
                 let n = s
@@ -338,9 +335,10 @@ impl Controller {
                     .filter(|m| matches!(m, TriggerMarker::Line { .. }))
                     .count()
                     + 1;
+                let name = s.free_name(n, |n| format!("Line {n}"));
                 s.markers.push(TriggerMarker::Line {
                     id,
-                    name: format!("Line {n}"),
+                    name,
                     line: LineSeg::new(a, b),
                 });
             }),
@@ -354,10 +352,8 @@ impl Controller {
                     let name = match kind {
                         GateKind::Start => "Gate 1 · Start".to_owned(),
                         GateKind::Split => {
-                            format!(
-                                "Gate {} · Split",
-                                s.gates.iter().filter(|g| g.kind == GateKind::Split).count() + 2
-                            )
+                            let n = s.gates.iter().filter(|g| g.kind == GateKind::Split).count();
+                            s.free_name(n + 2, |n| format!("Gate {n} · Split"))
                         }
                         GateKind::Finish => "Finish".to_owned(),
                     };

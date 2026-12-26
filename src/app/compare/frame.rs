@@ -159,7 +159,7 @@ pub struct FrameBundle {
     /// Overlays in normalised canvas coordinates (tiles already mapped).
     pub scene: Scene,
     /// HUD lines for the overlay layout (tiled layouts caption each tile instead).
-    pub hud: Vec<(String, [u8; 3])>,
+    pub hud: Vec<HudLine>,
     pub samples: Vec<Option<LayerSample>>,
     /// Rivers "Solid boats" still has to learn, with their clip's name.
     pub rivers_missing: Vec<(Stretch, String)>,
@@ -605,13 +605,16 @@ pub(super) fn build_compare_frame_with(
                 }
                 let mut tile = tile.clip_to_unit();
                 if opts.hud {
-                    let clock = hud.first().filter(|_| slot == 0);
-                    let line =
-                        |i: usize| hud.iter().skip(1).find(|(_, c)| *c == project.layer_rgb(i));
+                    // By run and not by colour: two can have the same one.
+                    let line = |i: Option<usize>| {
+                        let found = hud.iter().find(|(run, _)| *run == i);
+                        found.map(|(_, line)| line)
+                    };
+                    let clock = line(None).filter(|_| slot == 0);
                     let lines = clock
                         .into_iter()
-                        .chain(under.and_then(|(k, ..)| line(k)))
-                        .chain(line(i));
+                        .chain(under.and_then(|(k, ..)| line(Some(k))))
+                        .chain(line(Some(i)));
                     for (n, (text, c)) in lines.enumerate() {
                         tile.label(
                             Pt {
@@ -694,7 +697,11 @@ pub(super) fn build_compare_frame_with(
             c,
         );
     }
-    let hud = if tiled { Vec::new() } else { hud };
+    let hud = if tiled {
+        Vec::new()
+    } else {
+        hud.into_iter().map(|(_, line)| line).collect()
+    };
     scene.scale_widths(opts.line_scale);
     FrameBundle {
         spec,
@@ -903,16 +910,22 @@ pub(super) fn cached_splits(project: &Project, timing: Timing) -> Splits {
     })
 }
 
-/// Chronometer and split HUD, one coloured line per layer.
+/// A line of the HUD and its colour.
+pub type HudLine = (String, [u8; 3]);
+
+/// Chronometer (`None`) and split HUD, one coloured line per layer.
 pub(super) fn hud_lines(
     project: &Project,
     master: i64,
     samples: &[Option<LayerSample>],
     timing: Timing,
-) -> Vec<(String, [u8; 3])> {
+) -> Vec<(Option<usize>, HudLine)> {
     let fps = project.master_fps();
     let master_s = fps.frame_to_seconds(master);
-    let mut lines = vec![(format!("t {}", format_seconds(master_s)), [230, 230, 230])];
+    let mut lines = vec![(
+        None,
+        (format!("t {}", format_seconds(master_s)), [230, 230, 230]),
+    )];
     let splits = cached_splits(project, timing);
 
     for (i, (layer, sample)) in project.comparison.iter().zip(samples).enumerate() {
@@ -971,7 +984,7 @@ pub(super) fn hud_lines(
         if let Some(rem) = s.paused_remaining {
             let _ = write!(text, "  PAUSE +{rem:.1}s");
         }
-        lines.push((text, project.layer_rgb(i)));
+        lines.push((Some(i), (text, project.layer_rgb(i))));
     }
     lines
 }
@@ -1013,6 +1026,29 @@ mod tests {
             .iter()
             .flat_map(|p| p.points.iter().map(|q| q.x))
             .collect()
+    }
+
+    #[test]
+    fn every_tile_has_the_caption_of_its_own_run() {
+        let (mut p, a, b) = two_clip_project();
+        for (id, name) in [(a, "Ana"), (b, "Ben")] {
+            p.clip_mut(id).expect("clip").run.paddler_name = name.into();
+        }
+        // One colour for both, as for the first and the seventh run.
+        p.comparison[1].color = Some(p.layer_rgb(0));
+        let opts = CompareOpts {
+            layout: Layout::SideBySide,
+            hud: true,
+            ..CompareOpts::default()
+        };
+        let labels = build_compare_frame(&p, 0, &opts).scene.labels;
+        let x = |name: &str| {
+            let mut found = labels.iter().filter(|l| l.text.contains(name));
+            let x = found.next().expect(name).at.x;
+            assert!(found.next().is_none(), "{name} twice");
+            x
+        };
+        assert!(x("Ana") < 0.5 && x("Ben") > 0.5);
     }
 
     #[test]

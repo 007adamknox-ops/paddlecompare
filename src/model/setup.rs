@@ -152,6 +152,28 @@ impl CameraSetup {
         self.boat_ruler_m = None;
     }
 
+    /// The name for a new gate or marker: that of number `n`, or of the next
+    /// number that is not taken, as after one before it was deleted.
+    pub fn free_name(&self, n: usize, name: impl Fn(usize) -> String) -> String {
+        let taken = |name: &String| {
+            let mut names = (self.markers.iter().map(TriggerMarker::name))
+                .chain(self.gates.iter().map(|g| g.name.as_str()));
+            names.any(|n| n == name)
+        };
+        (n..).map(name).find(|n| !taken(n)).unwrap_or_default()
+    }
+
+    /// The name of gate `index`, told from others before it that are called
+    /// the same.
+    pub fn gate_label(&self, index: usize) -> String {
+        let name = &self.gates[index].name;
+        let before = self.gates[..index].iter().filter(|g| g.name == *name);
+        match before.count() {
+            0 => name.clone(),
+            n => format!("{name} ({})", n + 1),
+        }
+    }
+
     /// Start first, finish last; splits keep their drawing order.
     pub fn sort_gates(&mut self) {
         self.gates.sort_by_key(|g| g.kind.order());

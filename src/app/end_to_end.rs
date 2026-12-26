@@ -25,6 +25,9 @@ use crate::{
 
 const DIR: &str = "RVC_TEST_DIR";
 
+mod any_order;
+mod together;
+
 /// A test video with a tone; `false` if there is no ffmpeg program here.
 fn video(path: &Path, picture: &str, rate: u32, seconds: u32, tone: u32) -> bool {
     Command::new("ffmpeg")
@@ -78,7 +81,8 @@ fn program(path: &Path, script: &str) {
 /// loop per process, and the app's folders are chosen by environment
 /// variables. `prepare` fills the test's folder first.
 fn run_apart(name: &str, prepare: impl FnOnce(&Path) -> bool) {
-    let dir = env::temp_dir().join(format!("rvc-{name}-{}", std::process::id()));
+    let folder = name.replace("::", "-");
+    let dir = env::temp_dir().join(format!("rvc-{folder}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("bin")).expect("dir");
     if !prepare(&dir) {
