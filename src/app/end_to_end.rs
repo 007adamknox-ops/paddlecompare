@@ -364,10 +364,11 @@ async fn wait(ms: u64) {
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    // Long: a computer with few cores runs all the tests at once.
     let start = Instant::now();
     while !done() {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(60),
             "waited too long: {what}"
         );
         wait(10).await;
