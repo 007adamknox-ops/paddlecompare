@@ -86,15 +86,15 @@ impl Stream {
     }
 }
 
-struct Klv<'a> {
-    key: [u8; 4],
-    kind: u8,
+pub struct Klv<'a> {
+    pub key: [u8; 4],
+    pub kind: u8,
     size: usize,
-    data: &'a [u8],
+    pub data: &'a [u8],
 }
 
 /// Splits `data` into KLV entries (stops at the first malformed one).
-fn entries(data: &[u8]) -> Vec<Klv<'_>> {
+pub fn entries(data: &[u8]) -> Vec<Klv<'_>> {
     let mut out = Vec::new();
     let mut at = 0;
     while at + 8 <= data.len() {

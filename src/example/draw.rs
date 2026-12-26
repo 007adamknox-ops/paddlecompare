@@ -496,6 +496,7 @@ fn project(video: &Path, runs: &[(u64, Vec<Boat>)], frames: u64) -> Project {
         width: W as u32,
         height: H as u32,
         rotation: 0,
+        lens: None,
         relative_path: None,
     });
     let lines = [

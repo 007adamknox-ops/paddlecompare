@@ -21,7 +21,7 @@ impl Controller {
             .map(|s| SourceItem {
                 name: s.display_name.clone().into(),
                 info: s.summary().into(),
-                thumb: self.thumb(&s.file_path, s.total_frames / 10),
+                thumb: self.thumb(s, s.total_frames / 10),
             })
             .collect();
         let active = st
@@ -66,9 +66,7 @@ impl Controller {
                     )
                     .into(),
                     badge: badge.trim().to_owned().into(),
-                    thumb: src
-                        .map(|s| self.thumb(&s.file_path, c.sync_frame))
-                        .unwrap_or_default(),
+                    thumb: src.map(|s| self.thumb(s, c.sync_frame)).unwrap_or_default(),
                 }
             })
             .collect();
@@ -370,6 +368,7 @@ impl Controller {
             b.set_tool_hint(tool.hint(points).into());
             b.set_shape_in_progress(points > 0 && tool.collects_points());
         });
+        self.show_lens();
         self.refresh_clip_notes();
         self.refresh_editor_overlay();
     }
@@ -473,6 +472,7 @@ impl Controller {
             Some(source) => self.engine.request_editor(EditorJob {
                 source: source.id,
                 path: source.file_path.clone(),
+                lens: source.lens,
                 frame: st.editor.frame,
             }),
             None => self.with_ui(|ui| ui.global::<EditorBridge>().set_frame(Image::default())),

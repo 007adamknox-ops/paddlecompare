@@ -100,6 +100,7 @@ impl Controller {
                     });
                     continue;
                 }
+                super::lens_ui::look_at(&path);
                 let found = gpmf::read(&path).ok().flatten().filter(|t| !t.is_empty());
                 let _ = slint::invoke_from_event_loop(move || {
                     SCANNING.with(|s| s.borrow_mut().remove(&path));

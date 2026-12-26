@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use crate::compositor::stabilize::{DEFAULT_RADIUS, Template};
 use crate::compositor::{self, Boat, LayerInput, Region};
-use crate::model::{BlendMode, NormRect, SourceId, Warp};
+use crate::model::{BlendMode, Lens, NormRect, SourceId, Warp};
 use crate::solid::{Mask, River};
 use crate::video::{
     DecodeError, DecodeOptions, DecoderKey, DecoderPool, FrameRequest, Lane, RgbaFrame,
@@ -21,6 +21,8 @@ pub struct LayerSpec {
     pub lane: usize,
     pub source: SourceId,
     pub path: PathBuf,
+    /// Whose bend is taken out of the pictures.
+    pub lens: Option<Lens>,
     pub frame: u64,
     /// Reference frame for stabilisation.
     pub sync_frame: u64,
@@ -305,6 +307,7 @@ impl Canvas {
 
 struct Reference {
     source: SourceId,
+    lens: Option<Lens>,
     sync_frame: u64,
     roi: NormRect,
     template: Option<Template>,
@@ -337,6 +340,7 @@ impl Renderer {
         &mut self,
         source: SourceId,
         path: &std::path::Path,
+        lens: Option<Lens>,
         frame: u64,
     ) -> Result<RgbaFrame, DecodeError> {
         let key = DecoderKey {
@@ -344,7 +348,7 @@ impl Renderer {
             lane: Lane::Editor,
         };
         self.pool.focus([key]);
-        self.pool.frame(key, path, frame)
+        self.pool.frame(key, path, lens, frame)
     }
 
     /// One unit of background prefetch work on the first key that has any.
@@ -355,7 +359,8 @@ impl Renderer {
     fn shift_for(&mut self, layer: &LayerSpec, frame: &RgbaFrame) -> (i32, i32) {
         let Some(roi) = layer.roi else { return (0, 0) };
         let stale = self.references.get(&layer.lane).is_none_or(|r| {
-            r.source != layer.source || r.sync_frame != layer.sync_frame || r.roi != roi
+            let was = (r.source, r.lens, r.sync_frame, r.roi);
+            was != (layer.source, layer.lens, layer.sync_frame, roi)
         });
         if stale {
             let key = DecoderKey {
@@ -364,13 +369,14 @@ impl Renderer {
             };
             let template = self
                 .pool
-                .frame(key, &layer.path, layer.sync_frame)
+                .frame(key, &layer.path, layer.lens, layer.sync_frame)
                 .ok()
                 .and_then(|reference| Template::capture(&reference, roi));
             self.references.insert(
                 layer.lane,
                 Reference {
                     source: layer.source,
+                    lens: layer.lens,
                     sync_frame: layer.sync_frame,
                     roi,
                     template,
@@ -573,6 +579,7 @@ impl Renderer {
                     lane: self.play_lane(l),
                 },
                 path: &l.path,
+                lens: l.lens,
                 index: l.frame,
                 extras: l.ghosts.iter().map(|g| g.frame).collect(),
             })
@@ -582,6 +589,7 @@ impl Renderer {
         requests.extend(sharp.map(|(key, l)| FrameRequest {
             key,
             path: &l.path,
+            lens: l.lens,
             index: l.frame,
             extras: Vec::new(),
         }));

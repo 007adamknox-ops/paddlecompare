@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ClipId, Pt, angle_at};
+use super::{ClipId, Moved, Pt, angle_at};
 
 /// A telestrator shape plus where it belongs. Coordinates are normalised to
 /// one clip's frame, so the same drawing lands in the same spot of every tile
@@ -137,26 +137,26 @@ impl TelestratorShape {
         part
     }
 
-    /// Moves the drawing with a picture turned clockwise by `degrees`.
-    pub fn turn(&mut self, degrees: u16) {
-        let turn = |p: &mut Pt| *p = p.turned(degrees);
+    /// Moves the drawing with the picture it is on.
+    pub fn move_with(&mut self, by: Moved) {
+        let shift = |p: &mut Pt| *p = by.of(*p);
         match self {
             Self::Line { from, to, .. }
             | Self::Arrow { from, to, .. }
             | Self::Measure { from, to, .. } => {
-                turn(from);
-                turn(to);
+                shift(from);
+                shift(to);
             }
-            Self::Point { at, .. } | Self::Text { at, .. } => turn(at),
-            Self::Freehand { points, .. } => points.iter_mut().for_each(turn),
+            Self::Point { at, .. } | Self::Text { at, .. } => shift(at),
+            Self::Freehand { points, .. } => points.iter_mut().for_each(shift),
             Self::Circle { center, edge, .. } => {
-                turn(center);
-                turn(edge);
+                shift(center);
+                shift(edge);
             }
             Self::AngleProtractor { a, vertex, b, .. } => {
-                turn(a);
-                turn(vertex);
-                turn(b);
+                shift(a);
+                shift(vertex);
+                shift(b);
             }
         }
     }

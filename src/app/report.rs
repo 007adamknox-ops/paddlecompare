@@ -770,6 +770,7 @@ mod tests {
             width: 1920,
             height: 1080,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let line = LineSeg::new(Pt::new(0.1, 0.1), Pt::new(0.1, 0.9));

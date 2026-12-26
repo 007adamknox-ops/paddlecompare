@@ -192,8 +192,10 @@ pub(super) fn lowest_shown(project: &Project, samples: &[Option<LayerSample>]) -
 pub(super) fn bank_pair(project: &Project, under: usize, over: usize) -> Option<BankPair> {
     let stretch = |i: usize| {
         let clip = project.clip(project.comparison.get(i)?.clip_id)?;
+        let source = project.clip_source(clip)?;
         Some(Stretch {
-            path: project.clip_source(clip)?.file_path.clone(),
+            path: source.file_path.clone(),
+            lens: source.lens,
             first: clip.in_frame,
             last: clip.out_frame,
         })
@@ -445,6 +447,7 @@ pub(super) fn build_compare_frame_with(
             let boat = solid.filter(|_| layer.visible).and_then(|o| {
                 let key = Stretch {
                     path: source.file_path.clone(),
+                    lens: source.lens,
                     first: clip.in_frame,
                     last: clip.out_frame,
                 };
@@ -465,6 +468,7 @@ pub(super) fn build_compare_frame_with(
                 lane,
                 source: s.source,
                 path: source.file_path.clone(),
+                lens: source.lens,
                 frame: s.frame,
                 sync_frame: clip.sync_frame,
                 opacity: slots[lane]
@@ -986,6 +990,7 @@ mod tests {
             width: 1920,
             height: 1080,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let mut ids = Vec::new();

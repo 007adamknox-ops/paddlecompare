@@ -1,4 +1,5 @@
-// Zoom page: a close-up that follows the boat.
+// Zoom page: a close-up that follows the boat, and pictures of wide-angle lenses
+// made straight.
 
 import { Slider } from "std-widgets.slint";
 import { EditorBridge, EditorTool } from "../bridge.slint";
@@ -98,6 +99,44 @@ export component ZoomTab inherits EditorTab {
                 }
                 PanelCaption { text: "\{round(EditorBridge.zoom-smoothing * 10) / 10} s"; vertical-alignment: center; min-width: 34px; }
             }
+        }
+    }
+
+    ToolPanel {
+        title: "Wide-angle lens";
+        subtitle: "Takes the bend out of a GoPro's or other action camera's picture";
+        accent: Accent.line;
+        active: EditorBridge.lens-on;
+
+        ToolButton {
+            tip: EditorBridge.lens-on
+                ? "Show this video as it was filmed. Everything marked on it stays in place"
+                : "Make straight lines straight in the whole video. The middle stays as big as it is, the edges show a little less";
+            icon: "▭";
+            text: EditorBridge.lens-on ? "Straightened" : "Straighten";
+            accent: Accent.line;
+            active: EditorBridge.lens-on;
+            enabled: EditorBridge.active-source >= 0;
+            clicked => { EditorBridge.set-straightened(!EditorBridge.lens-on); root.refocus(); }
+        }
+        if EditorBridge.lens-on: HorizontalLayout {
+            spacing: 6px;
+            PanelCaption { text: "Lens sees"; vertical-alignment: center; min-width: 62px; }
+            Slider { accessible-label: "Lens sees";
+                Tooltip { text: @markdown("How much the lens sees from corner to corner. Move it until something straight, such as a bridge or the horizon, looks straight near the edge too"); }
+                minimum: 60;
+                maximum: 165;
+                value <=> EditorBridge.lens-degrees;
+                changed => { EditorBridge.lens-edited(); }
+                released => { EditorBridge.lens-released(); root.refocus(); }
+            }
+            PanelCaption { text: "\{round(EditorBridge.lens-degrees)}°"; vertical-alignment: center; min-width: 34px; }
+        }
+        if EditorBridge.lens-note != "": Text {
+            text: EditorBridge.lens-note;
+            color: Theme.dim;
+            font-size: 10px;
+            wrap: word-wrap;
         }
     }
 }

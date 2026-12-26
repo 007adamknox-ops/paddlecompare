@@ -783,6 +783,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let kinds = [GateKind::Start, GateKind::Split, GateKind::Finish];

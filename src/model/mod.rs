@@ -9,6 +9,7 @@ pub mod coaching;
 mod cut;
 mod geometry;
 pub mod kinematics;
+mod lens;
 pub mod perfect;
 mod project;
 mod run;
@@ -31,6 +32,7 @@ pub use coaching::{
 #[cfg(feature = "ffmpeg")]
 pub use cut::VideoPart;
 pub use geometry::{LineSeg, NormRect, Pt, angle_at, segment_crossing};
+pub use lens::{Lens, Moved};
 pub use project::{
     BlendMode, ClipGroup, ComparisonLayer, LayerSample, PROJECT_FORMAT_VERSION, Project, Timing,
     ZoomView, fnv1a, video_file_name,

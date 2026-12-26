@@ -50,7 +50,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, app, on_locate_missing, |c| c
         .spawn(Controller::locate_missing));
     on!(ctrl, app, on_cancel_open, |c| c.cancel_open());
-    on!(ctrl, app, on_dismiss_notice, |c| c.show_notice("", false));
+    on!(ctrl, app, on_dismiss_notice, |c| c.dismiss_notice());
     on!(ctrl, app, on_new_project, |c| c
         .unless_unsaved(Pending::New));
     on!(ctrl, app, on_open_example, |c| c
@@ -233,6 +233,7 @@ impl Controller {
         if !added.is_empty() {
             self.mark_changed();
         }
+        self.filmed_ones_are_new(&added);
         self.refresh_sources();
         if !added.is_empty() {
             self.auto_build_proxies();
@@ -508,6 +509,7 @@ impl Controller {
             a.set_notice(text.into());
             a.set_notice_can_save(can_save);
             a.set_notice_can_locate(false);
+            a.set_notice_can_straighten(false);
         });
     }
 
@@ -676,6 +678,7 @@ impl Controller {
     pub(super) fn replace_project(&self, project: Project, path: Option<PathBuf>) {
         self.remember_position();
         self.show_notice("", false);
+        super::lens_ui::forget_offers();
         self.stop_project_jobs();
         self.close_results();
         self.close_note();
@@ -853,6 +856,7 @@ fn probe_source(path: &Path) -> Result<SourceVideo, video::DecodeError> {
         width: info.width,
         height: info.height,
         rotation: info.rotation,
+        lens: None,
         relative_path: None,
     })
 }
@@ -963,6 +967,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         }
     }

@@ -3,8 +3,8 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use super::{DecodeError, DecodeOptions, FrameDecoder, RgbaFrame, open_decoder};
-use crate::model::SourceId;
+use super::{DecodeError, DecodeOptions, FrameDecoder, RgbaFrame, open_decoder, straighten};
+use crate::model::{Lens, SourceId};
 
 /// Which consumer owns a decoder. Each comparison layer gets its own lane, so
 /// two clips cut from the *same* source don't thrash one decoder with seeks.
@@ -37,6 +37,8 @@ pub struct DecoderPool {
 pub struct FrameRequest<'a> {
     pub key: DecoderKey,
     pub path: &'a Path,
+    /// Whose bend is taken out of the pictures.
+    pub lens: Option<Lens>,
     pub index: u64,
     /// Further frames of the same video shown with it (strobe ghosts).
     pub extras: Vec<u64>,
@@ -129,11 +131,13 @@ impl DecoderPool {
         &mut self,
         key: DecoderKey,
         path: &Path,
+        lens: Option<Lens>,
         index: u64,
     ) -> Result<RgbaFrame, DecodeError> {
         let request = FrameRequest {
             key,
             path,
+            lens,
             index,
             extras: Vec::new(),
         };
@@ -182,9 +186,9 @@ impl DecoderPool {
                 let extras = r
                     .extras
                     .iter()
-                    .map(|&i| decoder.extra_frame(i).ok())
+                    .map(|&i| Some(straighten(decoder.extra_frame(i).ok()?, r.lens)))
                     .collect();
-                (frame, extras)
+                (straighten(frame, r.lens), extras)
             });
             (r.key, Some(decoder), result)
         };
@@ -267,6 +271,7 @@ mod tests {
                         lane: Lane::Layer(i),
                     },
                     path,
+                    lens: None,
                     index,
                     extras: Vec::new(),
                 });

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Calibration, LineSeg, NormRect, Pt, Ruler};
+use super::{Calibration, LineSeg, Moved, NormRect, Pt, Ruler};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,21 +157,21 @@ impl CameraSetup {
         self.gates.sort_by_key(|g| g.kind.order());
     }
 
-    /// The same setup on the picture turned clockwise by `degrees`.
-    pub fn turned(mut self, degrees: u16) -> Self {
+    /// The same setup after what became of the pictures it is on.
+    pub fn moved(mut self, by: Moved) -> Self {
         for m in &mut self.markers {
             match m {
-                TriggerMarker::Point { at, .. } => *at = at.turned(degrees),
-                TriggerMarker::Line { line, .. } => *line = line.turned(degrees),
+                TriggerMarker::Point { at, .. } => *at = by.of(*at),
+                TriggerMarker::Line { line, .. } => *line = line.moved(by),
             }
         }
         for g in &mut self.gates {
-            g.line = g.line.turned(degrees);
+            g.line = g.line.moved(by);
         }
         self.calibration = self.calibration.map(|c| match c {
             Calibration::TwoPoint { a, b, meters } => Calibration::TwoPoint {
-                a: a.turned(degrees),
-                b: b.turned(degrees),
+                a: by.of(a),
+                b: by.of(b),
                 meters,
             },
             Calibration::Plane {
@@ -179,16 +179,16 @@ impl CameraSetup {
                 width_m,
                 length_m,
             } => Calibration::Plane {
-                quad: quad.map(|p| p.turned(degrees)),
+                quad: quad.map(|p| by.of(p)),
                 width_m,
                 length_m,
             },
         });
-        self.horizon = self.horizon.map(|l| l.turned(degrees));
+        self.horizon = self.horizon.map(|l| l.moved(by));
         for p in self.water_features.iter_mut().flat_map(|f| &mut f.points) {
-            *p = p.turned(degrees);
+            *p = by.of(*p);
         }
-        self.stabilize_roi = self.stabilize_roi.map(|r| r.turned(degrees));
+        self.stabilize_roi = self.stabilize_roi.map(|r| r.moved(by));
         self
     }
 

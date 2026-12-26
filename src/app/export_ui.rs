@@ -529,6 +529,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let mut clip = ClipCut::new(p.new_clip_id(), source);
@@ -627,6 +628,7 @@ mod tests {
             width: info.width,
             height: info.height,
             rotation: info.rotation,
+            lens: None,
             relative_path: None,
         });
         for _ in 0..runs {
@@ -766,6 +768,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let mut ids = Vec::new();

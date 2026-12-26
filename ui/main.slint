@@ -77,6 +77,12 @@ export component AppWindow inherits Window {
                         primary: true;
                         clicked => { AppBridge.locate-missing(); }
                     }
+                    if AppBridge.notice-can-straighten: Button {
+                        Tooltip { text: @markdown("Show these videos without the bend. The Zoom page has a switch for each video"); }
+                        text: "Straighten";
+                        primary: true;
+                        clicked => { AppBridge.straighten-found(); }
+                    }
                     if AppBridge.notice-can-save: Button {
                         Tooltip { text: @markdown("Save the project now so the change is kept"); }
                         text: "Save now"; primary: true;
