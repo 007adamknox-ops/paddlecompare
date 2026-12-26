@@ -266,6 +266,28 @@ pub fn page() -> String {
     format!("{REPO}/releases/latest")
 }
 
+/// Where the RPM tells Fedora to look for new versions.
+const SOURCE: &str = "/etc/yum.repos.d/paddlecompare.repo";
+
+/// Whether new versions of this copy come with the system's updates.
+pub fn come_with_the_system() -> bool {
+    let app = std::env::current_exe().unwrap_or_default();
+    cfg!(target_os = "linux")
+        && app.starts_with("/usr/bin")
+        && std::fs::read_to_string(SOURCE).is_ok_and(|s| is_on(&s))
+}
+
+/// Whether the update source that `text` describes is used.
+fn is_on(text: &str) -> bool {
+    let set = |l: &str| {
+        let value = l.trim().strip_prefix("enabled")?.trim_start();
+        let value = value.strip_prefix('=')?.trim().to_lowercase();
+        Some(!matches!(value.as_str(), "0" | "false" | "no" | "off"))
+    };
+    // The last one counts, and without any it is used.
+    !text.is_empty() && text.lines().filter_map(set).next_back().unwrap_or(true)
+}
+
 /// How this copy came to the computer, in words.
 pub fn how_installed() -> &'static str {
     let app = std::env::current_exe().unwrap_or_default();
@@ -411,6 +433,20 @@ pub mod tests {
     use velopack::sources::FileSource;
 
     use super::*;
+
+    #[test]
+    fn the_update_source_can_be_switched_off() {
+        let ours = include_str!("../packaging/linux/fedora/paddlecompare.repo");
+        assert!(is_on(ours));
+        assert!(!is_on(&ours.replace("enabled=1", "enabled = 0")));
+        assert!(!is_on(&ours.replace("enabled=1", "enabled=False")));
+        assert!(is_on("[paddlecompare]\n") && !is_on(""));
+        // The key the packages are checked with is where the RPM puts it.
+        let key = "/etc/pki/rpm-gpg/RPM-GPG-KEY-paddlecompare";
+        assert!(ours.contains(&format!("gpgkey=file://{key}")));
+        let package = include_str!("../Cargo.toml");
+        assert!(package.contains(key) && package.contains(SOURCE));
+    }
 
     #[test]
     fn only_a_higher_version_is_news() {

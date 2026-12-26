@@ -11,6 +11,8 @@ What changed for people who use PaddleCompare, newest first.
   Where the app is not sure, you click a few fixed things in both runs.
 - **Tracking with a moving camera.** *Auto-track* now allows for a camera that turns or
   zooms. The points are less exact than with a camera that stands still.
+- **Updates on Fedora.** The RPM now adds its own update source, so later versions come
+  with your system's other updates. This version has to be installed by hand once more.
 
 Projects with clicked points, or with voice-overs that show matched backgrounds, need
 this version. All others open as before.

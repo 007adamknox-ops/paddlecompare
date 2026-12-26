@@ -156,13 +156,20 @@ It uses the FFmpeg libraries and the `ffmpeg` program. Either
 [RPM Fusion](https://rpmfusion.org)'s `ffmpeg` or Fedora's own `ffmpeg-free`
 provides them. With `ffmpeg-free` some formats cannot be read or written.
 
+From 0.3.0 on, new versions come with your system's other updates (`sudo dnf
+upgrade`, or the *Software* app). The first time, `dnf` asks whether to trust the
+key of "PaddleCompare releases". Its fingerprint is
+`1CD1 80A3 AD33 E7B9 3BA9 9033 E901 592E EAE2 EA06`.
+If you have an older version, install the new one by hand once. To keep a version,
+write `enabled=0` in `/etc/yum.repos.d/paddlecompare.repo`.
+
 ### New versions
 
 `paddlecompare --version` tells which version you have; the
 [changelog](CHANGELOG.md) says what is new in it. The app asks GitHub for a newer
 version when it starts and tells you if there is one; *Settings → General → New
-versions* turns that off. All but the RPM have FFmpeg in them and update
-themselves.
+versions* turns that off. The RPM is updated by Fedora. All others have FFmpeg in
+them and update themselves.
 
 ## Author
 
