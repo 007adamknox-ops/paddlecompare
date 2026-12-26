@@ -26,6 +26,8 @@ enum Stage {
     Ready,
     /// There is one, but not for this copy to install.
     OnThePage,
+    /// There is one, and the system's updates bring it.
+    WithTheSystem,
 }
 
 /// The new version, once one was found.
@@ -105,6 +107,13 @@ impl Controller {
             self.show_update(
                 Stage::Found,
                 format!("PaddleCompare {version} is available."),
+            );
+        } else if updates::come_with_the_system() {
+            self.show_update(
+                Stage::WithTheSystem,
+                format!(
+                    "PaddleCompare {version} is available. It comes with your next system update."
+                ),
             );
         } else {
             self.show_update(

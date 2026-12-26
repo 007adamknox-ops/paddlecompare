@@ -32,7 +32,7 @@ jobs:
         run: |
           dnf -y install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-45.noarch.rpm
           dnf -y install git gcc gcc-c++ clang-devel pkgconf-pkg-config ffmpeg-devel rpm-build \
-            fontconfig-devel freetype-devel libxkbcommon-devel wayland-devel libX11-devel dejavu-sans-fonts
+            fontconfig-devel freetype-devel libxkbcommon-devel wayland-devel libX11-devel dejavu-sans-fonts createrepo_c
 
       - uses: actions/checkout@v7
 
@@ -64,11 +64,49 @@ jobs:
       - name: Build
         run: cargo build --locked --release
 
+      - name: Packaging tool
+        run: cargo install --locked cargo-generate-rpm
+
+      # Signed: dnf only takes updates that are. Two more to try that with, one
+      # of them not signed.
       - name: RPM
+        env:
+          KEY: ${{ secrets.RPM_SIGNING_KEY }}
         run: |
-          cargo install --locked cargo-generate-rpm
-          cargo generate-rpm
+          if [ -z "$KEY" ]; then
+            echo "::warning::The secret RPM_SIGNING_KEY is missing: nobody gets this RPM as an update"
+            case "$GITHUB_REF" in refs/tags/*) exit 1 ;; esac
+            cargo generate-rpm
+            exit
+          fi
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$KEY" > "$key"
+          cargo generate-rpm --signing-key "$key"
+          mkdir newer foreign
+          cargo generate-rpm --signing-key "$key" -s 'version = "98.0.0"' -o newer/
+          cargo generate-rpm -s 'version = "99.0.0"' -o foreign/
           ls -l target/generate-rpm
+
+      - name: The list Fedora finds it by
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          packaging/linux/fedora/source.sh target/generate-rpm/*.rpm \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$version/" fedora-list
+
+      - name: Install and update it
+        run: |
+          if [ -d newer ]; then
+            packaging/linux/fedora/try-source.sh target/generate-rpm/*.rpm newer/*.rpm foreign/*.rpm
+          else
+            dnf -y install target/generate-rpm/*.rpm
+          fi
+          paddlecompare --version
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fedora-list
+          path: fedora-list
 
       - uses: actions/upload-artifact@v7
         with:
@@ -326,6 +364,11 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
+          name: fedora-list
+          path: fedora-list
+
+      - uses: actions/download-artifact@v8
+        with:
           name: paddlecompare-windows-installer
           path: windows
 
@@ -372,3 +415,7 @@ jobs:
               sed "s|](docs/|]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/|g"
           } > notes.md
           gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --draft=false --latest
+
+      # Only now can the RPM be downloaded.
+      - name: Tell Fedora
+        run: packaging/linux/fedora/publish-source.sh fedora-list
