@@ -108,7 +108,7 @@ pub(super) fn boat_around(
         sl += weight * (bx - tx).hypot(by - ty);
         sw += weight;
     }
-    (sw > 0.0).then(|| ((sx / sw / w, sy / sw / h), sl / sw))
+    (sw > 0.0).then_some(((sx / sw / w, sy / sw / h), sl / sw))
 }
 
 #[cfg(test)]
