@@ -2,7 +2,7 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## Not released yet
+## 0.3.0 (not released yet)
 
 ### New
 
@@ -11,11 +11,14 @@ What changed for people who use PaddleCompare, newest first.
   Where the app is not sure, you click a few fixed things in both runs.
 - **Tracking with a moving camera.** *Auto-track* now allows for a camera that turns or
   zooms. The points are less exact than with a camera that stands still.
+- **Straight pictures from a GoPro.** Takes out the bend of a wide-angle lens. The app
+  offers it for videos straight from the camera; edited videos have a switch and a
+  slider on the *Zoom* page. Everything you marked moves along.
 - **Updates on Fedora.** The RPM now adds its own update source, so later versions come
   with your system's other updates. This version has to be installed by hand once more.
 
-Projects with clicked points, or with voice-overs that show matched backgrounds, need
-this version. All others open as before.
+Projects with straightened videos, clicked points, or voice-overs that show matched
+backgrounds need this version. All others open as before.
 
 ## 0.2.1 (25 December 2026)
 
