@@ -50,7 +50,7 @@ paddlecompare/
 │   ├── editor/                   # side_panel (page tabs), clip_tab (marks, strokes, run form), course_tab (gates, markers, river, ROI, saved setups),
 │   │                             #   boat_tab (tracking incl. track all, calibration, waterline), zoom_tab, calibration_wizard, copy_dialog (copy marks and details to other clips), rows (bin/marker/gate rows, Accent, ToolHelp)
 │   ├── comparison_view.slint     # Canvas, HUD, timeline, transport and graphs (speed/gap/stroke rate)
-│   ├── compare/                  # tool_row (Draw / Layout / Inspect / Show), side_panel (page tabs), layers_page (solid boats switch, + groups), sync_page (sync 1/2/3, by sound, pauses, gate-lock),
+│   ├── compare/                  # tool_row (Draw / Layout / Inspect / Show), side_panel (page tabs), layers_page (solid boats switch, match backgrounds + clicking points, + groups), sync_page (sync 1/2/3, by sound, pauses, gate-lock),
 │   │                             #   quality_page (PSNR/SSIM/VMAF, worst frames, frame-type strips), export_page (in/out range, batch, phone MP4, GIF), shared
 │   ├── theatre_view.slint        # Full-window video with auto-hiding transport (theatre mode)
 │   ├── viewer_window.slint       # Pop-out comparison viewer window (second screen / TV)
@@ -70,7 +70,7 @@ paddlecompare/
     │                             #   clock (real-time playback), jobs (status-bar jobs with cancel, error bar, confirm dialog), view (theatre/pop-out),
     │                             #   history (undo/redo incl. settings), session (autosave, recovery per running copy, recent, per-project position), settings (saved preferences),
     │                             #   setups (saved camera setups), unsaved ("Save changes?", also about a clip being cut), updates_ui (new version banner, "Check now"; installing asks what closing asks), telemetry_ui (GoPro GPS speed, find strokes), thumbs (+ filmstrip), sound_ui (sound during playback),
-    │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui, fonts (adds ui/fonts/symbols.ttf),
+    │                             #   tracking_ui (incl. track all), autosplit_ui, soundsync_ui, solid_ui (learns rivers in the background), banks_ui (match backgrounds: background job, clicking fixed points), proxies_ui (+ auto build, size limit), report (2-page PDF), export_ui, fonts (adds ui/fonts/symbols.ttf),
     │                             #   leaderboard (filters, perfect runs), project_io (+ locate moved videos, "Open with" files, the example), notes_ui (notes at moments of a run), note_play (the video waits at notes, voices are heard), note_voice (speaking a note), voice_ui (recording and replaying voice-overs; a replay is a project of its own on screen: use AppState::shown), results_ui (official times), share_ui (share a project, open a shared one),
     │                             #   problem (report text without names or folders, note of the last crash),
     │                             #   end_to_end (tests: the real window without a screen, import to crash recovery, background jobs), by_keyboard (test: shared controls by keyboard), readable (test: contrast of small text)
@@ -80,13 +80,14 @@ paddlecompare/
     ├── share.rs                  # A project with its videos in one `.paddlecompare` file (a zip): writing it (only the runs, or whole videos) and unpacking one from somebody else safely
     ├── example/                  # The example project in the app: example.paddlecompare and draw.rs (test code), which draws its video (`cargo test make_the_example -- --ignored`)
     ├── solid.rs                  # "Solid boats": learns a clip's river (median of 25 frames + how restless each spot is), finds the boat in a frame as a mask
+    ├── camera/                   # How a camera that turns and zooms moved: corners matched between pictures (corners, turn), a path per clip (learn), two clips of one place tied together (link, banks)
     ├── tracking.rs               # Background whole-boat tracker (forwards/backwards, scored keys; bow may leave the frame; uses solid.rs's river when the camera stands still) → hull keyframes, zoom-follow
     ├── sound.rs                  # Sound during playback: decoded ahead, kept in step with the picture; sent to pw-cat on Linux (sound/pipewire.rs), to the sound device through cpal elsewhere (sound/device.rs); sound/spoken.rs plays a voice-over, where the picture follows the voice
     ├── voice.rs                  # Recording a voice-over: voice/recorder.rs writes what a Source hears (voice/pipewire.rs: pw-record on Linux, voice/device.rs: cpal elsewhere, made-up sound in tests), voice/files.rs says where the sound files lie and which may go
     ├── results/                  # Official results: reads a race's results list (pdf.rs and font.rs: a small PDF reader that trusts nothing; page.rs finds the rows and headings on its pages; csv.rs; table.rs: what headings and rows mean; classes.rs: names of classes) and pairs it with the runs (pair.rs: offers nothing, or says what to check, where it is not sure); other people's names are never kept
     ├── audiosync.rs              # Sync by sound: onset curves + best-lag match between two soundtracks
     ├── autosplit.rs              # Motion-activity scan that splits long footage into runs
-    ├── model/                    # Non-destructive project data model, timing (pauses, gate-lock, sync 1–3), penalties, calibration, kinematics (smoothed speed), strokes (auto detection), zoom-follow crop path,
+    ├── model/                    # Non-destructive project data model, timing (pauses, gate-lock, sync 1–3), penalties, calibration, kinematics (smoothed speed), strokes (auto detection), zoom-follow crop path, clicked fixed points (banks), warps between two camera views (warp),
     │                             #   perfect (best parts of several runs added up), cut (a copy with only some clips and the parts of videos they show), coaching (notes at moments, voice-overs, official results)
     ├── overlay/                  # Renderer-agnostic overlay scene (gates, water, trails, telestrator, HUD) for Slint and export
     ├── video/                    # ffmpeg-next decoders (NVDEC on NVIDIA; other cards VAAPI on Linux, Direct3D 11 on Windows, VideoToolbox on macOS; CPU fallback; never NVIDIA through VAAPI: wrong frames after seeks), decoder pool, saved proxy cache, ±60 frame ring buffer,

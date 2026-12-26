@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use super::{ClipCut, ClipId, Project, SourceId};
+use super::{ClickedBanks, ClipCut, ClipId, Project, SourceId};
 
 #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
 /// Part of a video that a cut project uses in place of the whole.
@@ -41,6 +41,8 @@ impl Project {
         let clips = &self.clips;
         self.sources
             .retain(|s| clips.iter().any(|c| c.source_video_id == s.id));
+        let there = |id: SourceId| self.sources.iter().any(|s| s.id == id);
+        self.clicked_banks.retain(|c| there(c.a) && there(c.b));
     }
 
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
@@ -49,6 +51,8 @@ impl Project {
     /// The new videos still have to be made and their paths and sizes set.
     pub fn cut_videos(&mut self, spare_s: f64) -> Vec<VideoPart> {
         let mut parts = Vec::new();
+        // The parts of each old video.
+        let mut now = Vec::new();
         let used: Vec<(ClipId, SourceId, (u64, u64))> = self
             .clips
             .iter()
@@ -96,6 +100,7 @@ impl Project {
                 }
                 self.change_spoken(&inside, move_along);
                 self.sources.push(new);
+                now.push((old.id, id, first..=last));
                 parts.push(VideoPart {
                     source: id,
                     from: old.file_path.clone(),
@@ -104,6 +109,25 @@ impl Project {
                 });
             }
         }
+        let place = |video: SourceId, frame: u64| {
+            let part = |n: &&(SourceId, SourceId, std::ops::RangeInclusive<u64>)| {
+                n.0 == video && n.2.contains(&frame)
+            };
+            let (_, id, frames) = now.iter().find(part)?;
+            Some((*id, frame - frames.start()))
+        };
+        self.clicked_banks = (self.clicked_banks.drain(..))
+            .filter_map(|c| {
+                let ((a, frame_a), (b, frame_b)) = (place(c.a, c.frame_a)?, place(c.b, c.frame_b)?);
+                Some(ClickedBanks {
+                    a,
+                    b,
+                    frame_a,
+                    frame_b,
+                    ..c
+                })
+            })
+            .collect();
         parts
     }
 

@@ -19,6 +19,8 @@ pub(super) struct Tracking {
     /// `None` = the clip being cut, not saved yet.
     clip: Option<ClipId>,
     handle: TrackHandle,
+    /// What the status bar says while it runs.
+    status: slint::SharedString,
 }
 
 impl EditorSession {
@@ -379,6 +381,7 @@ impl Controller {
             source,
             clip,
             handle,
+            status: status.into(),
         });
         self.with_ui(|ui| {
             let b = ui.global::<EditorBridge>();
@@ -464,6 +467,23 @@ impl Controller {
             return;
         };
         match event {
+            TrackEvent::Preparing { progress } => {
+                // From here on the bar starts over, for the tracking itself.
+                let (status, progress) = if progress < 1.0 {
+                    ("Measuring how the camera moved…".into(), progress)
+                } else {
+                    let tracker = self.tracker.borrow();
+                    (
+                        tracker
+                            .as_ref()
+                            .map(|t| t.status.clone())
+                            .unwrap_or_default(),
+                        0.0,
+                    )
+                };
+                self.with_ui(|ui| ui.global::<EditorBridge>().set_track_progress(progress));
+                self.job_running(Job::Track, status, Some(progress));
+            }
             TrackEvent::Keys { keys, progress } => {
                 let added = self.change_tracked(source, clip, |to| {
                     keys.into_iter().for_each(|k| to.upsert_hull_key(k));

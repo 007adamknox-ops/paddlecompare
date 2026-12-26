@@ -552,6 +552,19 @@ export global CompareBridge {
     in property <bool> opacity-even: true;   // every visible layer has the same share
     callback even-opacity();
     in property <string> solid-note;   // why it shows nothing right now
+    // Every run as the lowest layer's camera saw it.
+    in-out property <bool> match-banks;
+    in property <string> banks-note;   // why it shows nothing, or is not sure
+    // Clicking the same fixed things in two pictures shown side by side.
+    in property <bool> marking;
+    in property <string> marking-hint;
+    in property <bool> marking-enough;
+    in property <bool> marks-here;     // something was clicked in these clips
+    callback start-marking();
+    callback unmark();
+    callback cancel-marking();
+    callback finish-marking();
+    callback forget-marks();
     in-out property <bool> show-water: true;
     in-out property <bool> show-gates: true;
     // Purple/pink sync & alignment markers: display only, syncing still uses them.

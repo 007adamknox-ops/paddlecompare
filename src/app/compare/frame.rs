@@ -4,9 +4,10 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
+use crate::camera::{self, BankPair, Banks, Clicked, Laid};
 use crate::model::{CameraSetup, NormRect, TalkView};
-use crate::render::BoatFinder;
-use crate::solid::RiverKey;
+use crate::render::{BoatFinder, Ghost};
+use crate::solid::Stretch;
 
 /// Strobe settings: `count` ghosts, `spacing` source frames apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,14 @@ pub struct SolidOpts {
     pub sensitivity: f32,
     /// Learn a river that is still missing on the spot (exports) instead of
     /// showing that layer without it for now (live view).
+    pub wait: bool,
+}
+
+/// "Match backgrounds": every run as the camera of the lowest one saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BankOpts {
+    /// Find out on the spot what is not known yet (exports) instead of showing
+    /// those runs as they are for now (live view).
     pub wait: bool,
 }
 
@@ -53,6 +62,7 @@ pub struct CompareOpts {
     pub wipe: Option<Wipe>,
     pub ghosts: Option<GhostOpts>,
     pub solid: Option<SolidOpts>,
+    pub banks: Option<BankOpts>,
     /// Canvas width cap for the live preview; `None` (exports) = full resolution.
     pub max_width: Option<u32>,
 }
@@ -72,6 +82,7 @@ impl CompareOpts {
             stabilize: self.stabilize,
             ghosts: self.ghosts.map(|g| (g.count, g.spacing)),
             solid: self.solid.map(|s| s.sensitivity),
+            banks: self.banks.is_some(),
             trails: self.trails,
             line_gap: self.line_gap,
             hull: self.hull,
@@ -119,6 +130,9 @@ impl CompareOpts {
                 sensitivity: sensitivity.clamp(0.0, 1.0),
                 wait: self.solid.is_some_and(|s| s.wait),
             }),
+            banks: v.banks.then_some(BankOpts {
+                wait: self.banks.is_some_and(|b| b.wait),
+            }),
             // Belong to this window.
             line_scale: self.line_scale,
             max_width: self.max_width,
@@ -148,7 +162,83 @@ pub struct FrameBundle {
     pub hud: Vec<(String, [u8; 3])>,
     pub samples: Vec<Option<LayerSample>>,
     /// Rivers "Solid boats" still has to learn, with their clip's name.
-    pub rivers_missing: Vec<(RiverKey, String)>,
+    pub rivers_missing: Vec<(Stretch, String)>,
+    /// Pairs "Match backgrounds" still has to look at, with the upper clip's
+    /// name.
+    pub banks_missing: Vec<(BankPair, String)>,
+    /// Layers it is not sure about here, and whether it knows anything of them.
+    pub banks_unsure: Vec<(usize, bool)>,
+}
+
+/// Why "Match backgrounds" can do nothing for the comparison as it is shown.
+pub(super) fn banks_blocked(project: &Project, opts: &CompareOpts) -> Option<&'static str> {
+    if opts.layout.is_tiled() && opts.layout != Layout::Pairs {
+        Some("Choose the Overlay or Pairs layout to match backgrounds")
+    } else if project.comparison.iter().filter(|l| l.visible).count() < 2 {
+        Some("Show two or more layers to match backgrounds")
+    } else {
+        None
+    }
+}
+
+/// The lowest layer that is shown and has a picture now: the one whose view the
+/// others are brought to.
+pub(super) fn lowest_shown(project: &Project, samples: &[Option<LayerSample>]) -> Option<usize> {
+    let mut layers = project.comparison.iter().zip(samples);
+    layers.position(|(l, s)| l.visible && s.is_some())
+}
+
+/// The pair of these two layers' clips.
+pub(super) fn bank_pair(project: &Project, under: usize, over: usize) -> Option<BankPair> {
+    let stretch = |i: usize| {
+        let clip = project.clip(project.comparison.get(i)?.clip_id)?;
+        Some(Stretch {
+            path: project.clip_source(clip)?.file_path.clone(),
+            first: clip.in_frame,
+            last: clip.out_frame,
+        })
+    };
+    Some(BankPair {
+        under: stretch(under)?,
+        over: stretch(over)?,
+    })
+}
+
+/// How a layer is brought to the view of the lowest one.
+struct Brought {
+    banks: Arc<Banks>,
+    /// Whether this is the lowest one itself.
+    is_lowest: bool,
+    laid: Laid,
+}
+
+impl Brought {
+    /// From the lowest layer's view now to this layer's frame `frame`, while it
+    /// shows `now`.
+    fn to_frame(&self, now: u64, frame: u64) -> Warp {
+        let path = if self.is_lowest {
+            &self.banks.under
+        } else {
+            &self.banks.over
+        };
+        self.laid.warp.then(&path.warp(now, frame))
+    }
+
+    /// The clip with its boat where it was past the bank, as seen now.
+    fn carried(&self, clip: &ClipCut, now: u64) -> ClipCut {
+        let carry = |k: &HullKeyFrame| {
+            let back = self.to_frame(now, k.frame).inverse()?;
+            Some(HullKeyFrame {
+                bow: back.pt(k.bow)?,
+                stern: back.pt(k.stern)?,
+                ..*k
+            })
+        };
+        ClipCut {
+            hull_keys: clip.hull_keys.iter().filter_map(carry).collect(),
+            ..clip.clone()
+        }
+    }
 }
 
 /// Why "Solid boats" can do nothing for the comparison as it is shown now.
@@ -248,6 +338,79 @@ pub(super) fn build_compare_frame_with(
         .filter(|_| solid_blocked(project, opts).is_none());
     let mut rivers_missing = Vec::new();
 
+    let matching = opts
+        .banks
+        .filter(|_| banks_blocked(project, opts).is_none());
+    let (mut banks_missing, mut banks_unsure) = (Vec::new(), Vec::new());
+    let mut brought: Vec<Option<Brought>> = samples.iter().map(|_| None).collect();
+    if let Some(how) = matching
+        && let Some(lowest) = lowest_shown(project, &samples)
+        && let Some(LayerSample {
+            frame,
+            source,
+            crop,
+            ..
+        }) = samples[lowest]
+    {
+        for i in lowest + 1..samples.len() {
+            let layer = &project.comparison[i];
+            let Some(sample) = samples[i].as_mut().filter(|_| layer.visible) else {
+                continue;
+            };
+            let Some(pair) = bank_pair(project, lowest, i) else {
+                continue;
+            };
+            let known = camera::matched(&pair).or_else(|| {
+                how.wait
+                    .then(|| camera::match_banks(&pair, &AtomicBool::new(false), |_| ()))
+            });
+            let banks = match known {
+                Some(Ok(banks)) => banks,
+                Some(Err(_)) => {
+                    banks_unsure.push((i, false));
+                    continue;
+                }
+                None => {
+                    let name = project.clip(layer.clip_id).map(|c| c.name.clone());
+                    banks_missing.push((pair, name.unwrap_or_default()));
+                    continue;
+                }
+            };
+            let (under, over) = ((source, &pair.under), (sample.source, &pair.over));
+            let clicked = project.clicked_banks(
+                (under.0, under.1.first..=under.1.last),
+                (over.0, over.1.first..=over.1.last),
+            );
+            let clicked: Vec<Clicked<'_>> = (clicked.iter())
+                .map(|c| Clicked {
+                    under: c.frame_a,
+                    over: c.frame_b,
+                    points: &c.points,
+                })
+                .collect();
+            let laid = banks.laid(frame, sample.frame, &clicked);
+            if laid.is_none_or(|l| !l.sure) {
+                banks_unsure.push((i, laid.is_some()));
+            }
+            let Some(laid) = laid else { continue };
+            // All of them show the same part of the same view.
+            sample.crop = crop;
+            brought[lowest].get_or_insert_with(|| Brought {
+                banks: Arc::clone(&banks),
+                is_lowest: true,
+                laid: Laid {
+                    warp: Warp::IDENTITY,
+                    sure: true,
+                },
+            });
+            brought[i] = Some(Brought {
+                banks,
+                is_lowest: false,
+                laid,
+            });
+        }
+    }
+
     let layers = project
         .comparison
         .iter()
@@ -270,13 +433,17 @@ pub(super) fn build_compare_frame_with(
                                 .filter(|f| *f >= clip.in_frame)?;
                             // Oldest ghosts faintest.
                             let age = (k - 1) as f32 / g.count as f32;
-                            Some((f, 0.45 - 0.33 * age))
+                            Some(Ghost {
+                                frame: f,
+                                opacity: 0.45 - 0.33 * age,
+                                warp: brought[lane].as_ref().map(|b| b.to_frame(s.frame, f)),
+                            })
                         })
                         .collect()
                 })
                 .unwrap_or_default();
             let boat = solid.filter(|_| layer.visible).and_then(|o| {
-                let key = RiverKey {
+                let key = Stretch {
                     path: source.file_path.clone(),
                     first: clip.in_frame,
                     last: clip.out_frame,
@@ -309,6 +476,9 @@ pub(super) fn build_compare_frame_with(
                 tile: slots[lane],
                 ghosts,
                 crop: s.crop,
+                warp: (brought[lane].as_ref())
+                    .filter(|b| !b.is_lowest)
+                    .map(|b| b.laid.warp),
                 boat,
             })
         })
@@ -316,7 +486,8 @@ pub(super) fn build_compare_frame_with(
     let spec = CompositeSpec {
         layers,
         wipe: if tiled { None } else { opts.wipe },
-        stabilize: opts.stabilize,
+        // Shake is matched too, and the camera is free to turn.
+        stabilize: opts.stabilize && matching.is_none(),
         layout: opts.layout,
         tiles,
         max_width: opts.max_width,
@@ -353,14 +524,19 @@ pub(super) fn build_compare_frame_with(
         horizon_deg: setup.horizon_deg(w, h),
         ..HullStyle::default()
     };
+    // Each layer's clip, with its boat in the view it is shown in.
+    let clips: Vec<Option<Cow<'_, ClipCut>>> = (project.comparison.iter().zip(&samples))
+        .zip(&brought)
+        .map(|((layer, sample), brought)| {
+            let clip = project.clip(layer.clip_id)?;
+            Some(match brought.as_ref().zip(sample.as_ref()) {
+                Some((b, s)) => Cow::Owned(b.carried(clip, s.frame)),
+                None => Cow::Borrowed(clip),
+            })
+        })
+        .collect();
     // The run under every pair: its clip and sample.
-    let under = paired.and_then(|i| {
-        Some((
-            i,
-            project.clip(project.comparison[i].clip_id)?,
-            samples[i].as_ref()?,
-        ))
-    });
+    let under = paired.and_then(|i| Some((i, clips[i].as_deref()?, samples[i].as_ref()?)));
 
     let mut scene = Scene::default();
     // Notes of the stacked overlay: of all runs together.
@@ -373,7 +549,7 @@ pub(super) fn build_compare_frame_with(
         );
     }
     for (i, (layer, sample)) in project.comparison.iter().zip(&samples).enumerate() {
-        let (Some(s), Some(clip)) = (sample, project.clip(layer.clip_id)) else {
+        let (Some(s), Some(clip)) = (sample, clips[i].as_deref()) else {
             continue;
         };
         if !layer.visible {
@@ -455,7 +631,8 @@ pub(super) fn build_compare_frame_with(
                 noted.extend(notes);
                 scene.extend(hull_scene(clip, style, w, h).through_crop(s.crop));
                 if i > 0
-                    && let Some(gap) = base.and_then(|base| gap_to(base, base_crop))
+                    && let Some(base) = clips.first().and_then(Option::as_deref)
+                    && let Some(gap) = gap_to(base, base_crop)
                 {
                     scene.extend(gap);
                 }
@@ -519,6 +696,8 @@ pub(super) fn build_compare_frame_with(
         hud,
         samples,
         rivers_missing,
+        banks_missing,
+        banks_unsure,
     }
 }
 

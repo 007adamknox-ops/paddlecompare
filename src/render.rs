@@ -9,7 +9,7 @@ use rayon::prelude::*;
 
 use crate::compositor::stabilize::{DEFAULT_RADIUS, Template};
 use crate::compositor::{self, Boat, LayerInput, Region};
-use crate::model::{BlendMode, NormRect, SourceId};
+use crate::model::{BlendMode, NormRect, SourceId, Warp};
 use crate::solid::{Mask, River};
 use crate::video::{
     DecodeError, DecodeOptions, DecoderKey, DecoderPool, FrameRequest, Lane, RgbaFrame,
@@ -33,12 +33,24 @@ pub struct LayerSpec {
     /// every pair is compared with: that one is in all tiles.
     pub tile: Option<usize>,
     /// Strobe ghosts: earlier source frames drawn faintly over this layer,
-    /// oldest first, as `(frame, opacity)`.
-    pub ghosts: Vec<(u64, f32)>,
+    /// oldest first.
+    pub ghosts: Vec<Ghost>,
     /// Zoom-follow crop (normalised) shown instead of the whole frame.
     pub crop: Option<NormRect>,
+    /// Shown as another camera saw it: where the things in that view are in
+    /// this layer's frame. `crop` is then a part of that view.
+    pub warp: Option<Warp>,
     /// Draw this layer's boat at full strength.
     pub boat: Option<BoatFinder>,
+}
+
+/// An earlier frame drawn faintly over a layer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ghost {
+    pub frame: u64,
+    pub opacity: f32,
+    /// Like [`LayerSpec::warp`], for this frame.
+    pub warp: Option<Warp>,
 }
 
 /// What a layer's boat is found with ("Solid boats").
@@ -196,8 +208,8 @@ struct DecodedLayer<'a> {
     frame: RgbaFrame,
     /// Camera shake to undo, in frame pixels.
     shift: (i32, i32),
-    /// Earlier frames drawn faintly over it, with their opacity.
-    ghosts: Vec<(RgbaFrame, f32)>,
+    /// Earlier frames drawn faintly over it.
+    ghosts: Vec<(RgbaFrame, Ghost)>,
 }
 
 /// Canvas size and tiling of one composite.
@@ -419,19 +431,31 @@ impl Renderer {
         let (width, height) = (canvas.width, canvas.height);
 
         // Zoomed layers: cut out the crop and scale it to the area it fills.
-        let zoom = |frame: &RgbaFrame, layer: &LayerSpec| match layer.crop {
-            Some(crop) => {
-                let (w, h) = canvas.fill_size(layer);
-                compositor::resample_crop(frame, crop, w, h)
+        const WHOLE: NormRect = NormRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        let zoom = |frame: &RgbaFrame, layer: &LayerSpec, warp: Option<Warp>| {
+            let (w, h) = canvas.fill_size(layer);
+            match (warp, layer.crop) {
+                (Some(warp), crop) => {
+                    compositor::resample_through(frame, crop.unwrap_or(WHOLE), &warp, w, h)
+                }
+                (None, Some(crop)) => compositor::resample_crop(frame, crop, w, h),
+                (None, None) => frame.clone(),
             }
-            None => frame.clone(),
         };
         let pictures: Vec<(RgbaFrame, Vec<RgbaFrame>)> = decoded
             .iter()
             .map(|d| {
                 (
-                    zoom(&d.frame, d.spec),
-                    d.ghosts.iter().map(|(g, _)| zoom(g, d.spec)).collect(),
+                    zoom(&d.frame, d.spec, d.spec.warp),
+                    d.ghosts
+                        .iter()
+                        .map(|(g, how)| zoom(g, d.spec, how.warp))
+                        .collect(),
                 )
             })
             .collect();
@@ -440,10 +464,12 @@ impl Renderer {
         let boats: Vec<Option<Mask>> = decoded
             .par_iter()
             .map(|d| {
-                d.spec
-                    .boat
-                    .as_ref()
-                    .map(|b| b.river.boat_in(&d.frame, b.sensitivity))
+                let finder = d.spec.boat.as_ref()?;
+                let mask = finder.river.boat_in(&d.frame, finder.sensitivity);
+                Some(match &d.spec.warp {
+                    Some(warp) => mask.through(warp),
+                    None => mask,
+                })
             })
             .collect();
 
@@ -454,12 +480,7 @@ impl Renderer {
                 -(layer.shift.0 as f32) * width as f32 / frame.width as f32,
                 -(layer.shift.1 as f32) * height as f32 / frame.height as f32,
             );
-            let crop = layer.spec.crop.unwrap_or(NormRect {
-                x: 0.0,
-                y: 0.0,
-                w: 1.0,
-                h: 1.0,
-            });
+            let crop = layer.spec.crop.unwrap_or(WHOLE);
             let boat = boats[i].as_ref().map(|mask| Boat { mask, crop });
             for (opacity, blend, region) in canvas.placements(layer.spec, i, spec.wipe) {
                 inputs.push(LayerInput {
@@ -472,10 +493,10 @@ impl Renderer {
                 });
                 // Ghosts sit over their own layer, faded with it, so the boat shows
                 // at earlier positions while the static background stays put.
-                for (ghost, (_, faint)) in ghosts.iter().zip(&layer.ghosts) {
+                for (ghost, (_, how)) in ghosts.iter().zip(&layer.ghosts) {
                     inputs.push(LayerInput {
                         frame: ghost,
-                        opacity: faint * opacity,
+                        opacity: how.opacity * opacity,
                         blend: BlendMode::Normal,
                         offset,
                         region,
@@ -553,7 +574,7 @@ impl Renderer {
                 },
                 path: &l.path,
                 index: l.frame,
-                extras: l.ghosts.iter().map(|&(f, _)| f).collect(),
+                extras: l.ghosts.iter().map(|g| g.frame).collect(),
             })
             .collect();
         // A layer already zoomed in is decoded at full size anyway.
@@ -584,7 +605,7 @@ impl Renderer {
                     let ghosts = extras
                         .into_iter()
                         .zip(&layer.ghosts)
-                        .filter_map(|(g, &(_, opacity))| Some((g?, opacity)))
+                        .filter_map(|(picture, how)| Some((picture?, *how)))
                         .collect();
                     decoded.push(DecodedLayer {
                         spec: layer,

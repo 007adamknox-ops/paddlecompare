@@ -7,16 +7,18 @@ use serde::{Deserialize, Serialize};
 
 use super::timeline::{clip_to_master, master_to_clip};
 use super::{
-    Annotation, CameraSetup, ClipCut, ClipId, FrameRate, GateKind, LineSeg, NormRect, Pt, SourceId,
-    SourceVideo, TriggerGate, TriggerMarker, VoiceOver, zoom_rect,
+    Annotation, CameraSetup, ClickedBanks, ClipCut, ClipId, FrameRate, GateKind, LineSeg, NormRect,
+    Pt, SourceId, SourceVideo, TriggerGate, TriggerMarker, VoiceOver, zoom_rect,
 };
 
 /// v2: camera setups, run metadata, pauses. v3: point/line trigger markers,
 /// gate distances, line/point telestrator shapes (older builds can't read them).
 /// v4: notes at a moment, voice-overs, official times. v5: notes that are
-/// spoken, for which the video waits, or that say how long they stay.
-pub const PROJECT_FORMAT_VERSION: u32 = 5;
-/// The newest ones that versions before 0.2.1 and before 0.2.0 open.
+/// spoken, for which the video waits, or that say how long they stay. v6:
+/// backgrounds that are matched.
+pub const PROJECT_FORMAT_VERSION: u32 = 6;
+/// The newest ones that versions before 0.3.0, 0.2.1 and 0.2.0 open.
+const BEFORE_BANKS: u32 = 5;
 const BEFORE_NOTE_TIMES: u32 = 4;
 const BEFORE_COACHING: u32 = 3;
 
@@ -288,6 +290,9 @@ pub struct Project {
     /// Spoken comments on the comparison.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub voice_overs: Vec<VoiceOver>,
+    /// Fixed things clicked in two videos, to match their backgrounds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clicked_banks: Vec<ClickedBanks>,
     /// The gates gate-lock goes by, in a copy that shows a voice-over. Else
     /// they are those of the course.
     #[serde(skip)]
@@ -398,6 +403,14 @@ impl Project {
             retimed.push(clip.id);
         }
         self.change_spoken(&retimed, retime);
+        for c in &mut self.clicked_banks {
+            for (_, frame) in [(c.a, &mut c.frame_a), (c.b, &mut c.frame_b)]
+                .into_iter()
+                .filter(|(video, _)| *video == id)
+            {
+                *frame = remap(*frame);
+            }
+        }
         let ratio = fps.as_f64() / old.as_f64();
         let spoken = self.voice_overs.iter_mut().flat_map(VoiceOver::layers_mut);
         for layer in self
@@ -635,8 +648,10 @@ impl Project {
     /// The oldest version of the file format that knows everything in the
     /// project: an older one would open the file and lose the rest.
     pub fn version_needed(&self) -> u32 {
-        if self.has_note_times() {
+        if self.has_banks() {
             PROJECT_FORMAT_VERSION
+        } else if self.has_note_times() {
+            BEFORE_BANKS
         } else if self.has_coaching() {
             BEFORE_NOTE_TIMES
         } else {
@@ -647,10 +662,17 @@ impl Project {
     /// The version of the app that opens it, or any after that.
     pub fn app_needed(&self) -> &'static str {
         match self.version_needed() {
-            PROJECT_FORMAT_VERSION => "0.2.1",
+            PROJECT_FORMAT_VERSION => "0.3.0",
+            BEFORE_BANKS => "0.2.1",
             BEFORE_NOTE_TIMES => "0.2.0",
             _ => "0.1.2",
         }
+    }
+
+    /// Whether there is anything in it that came with 0.3.0.
+    fn has_banks(&self) -> bool {
+        let shown = |v: &VoiceOver| v.view.banks || v.changes.iter().any(|c| c.view.banks);
+        !self.clicked_banks.is_empty() || self.voice_overs.iter().any(shown)
     }
 
     /// Whether there is anything in it that came with 0.2.1.
@@ -781,6 +803,7 @@ impl Project {
             self.remove_clip(clip);
         }
         self.sources.retain(|s| s.id != id);
+        self.clicked_banks.retain(|c| c.a != id && c.b != id);
     }
 
     /// Frame rate of the master comparison clock: that of the base layer's source.

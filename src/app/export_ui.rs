@@ -8,7 +8,7 @@ use std::rc::Rc;
 use rfd::AsyncFileDialog;
 use slint::ComponentHandle;
 
-use super::compare::{CompareOpts, SolidOpts, build_compare_frame, wipe_line};
+use super::compare::{BankOpts, CompareOpts, SolidOpts, build_compare_frame, wipe_line};
 use super::convert::counted;
 use super::jobs::Job;
 use super::{Controller, with_controller};
@@ -283,6 +283,7 @@ impl Controller {
         CompareOpts {
             max_width: None,
             solid: opts.solid.map(|s| SolidOpts { wait: true, ..s }),
+            banks: opts.banks.map(|_| BankOpts { wait: true }),
             ..opts
         }
     }
