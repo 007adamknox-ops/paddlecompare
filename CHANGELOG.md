@@ -20,6 +20,11 @@ What changed for people who use PaddleCompare, newest first.
 Projects with straightened videos, clicked points, or voice-overs that show matched
 backgrounds need this version. All others open as before.
 
+### Fixed
+
+- After opening another project, a run could show the video of the project that was open
+  before.
+
 ## 0.2.1 (25 December 2026)
 
 ### New

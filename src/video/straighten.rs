@@ -7,6 +7,21 @@ use crate::model::Lens;
 
 /// Steps between the middle and the corners that are worked out exactly.
 const STEPS: usize = 1024;
+/// Pixels next to each other of which only the first is worked out exactly.
+const RUN: usize = 16;
+
+/// The four bytes of a pixel with room between them, to work on all at once.
+fn spread_out(px: &[u8]) -> u64 {
+    let v = u64::from(u32::from_le_bytes([px[0], px[1], px[2], px[3]]));
+    let v = (v | (v << 16)) & 0x0000_FFFF_0000_FFFF;
+    (v | (v << 8)) & 0x00FF_00FF_00FF_00FF
+}
+
+/// From `a` (0) to `b` (256), for all four bytes.
+fn between(a: u64, b: u64, t: u64) -> u64 {
+    const HALF: u64 = 0x0080_0080_0080_0080;
+    ((a * (256 - t) + b * t + HALF) >> 8) & 0x00FF_00FF_00FF_00FF
+}
 
 /// The picture `lens` would have taken if it kept straight lines straight, or
 /// `frame` itself without a lens.
@@ -21,28 +36,45 @@ pub fn straighten(frame: RgbaFrame, lens: Option<Lens>) -> RgbaFrame {
         .collect();
     let (mx, my) = ((w - 1) as f32 / 2.0, (h - 1) as f32 / 2.0);
     let share = STEPS as f32 / ((w * w + h * h) as f32 / 4.0);
+    // Where a pixel of the straight picture comes from, in 65536ths.
+    let from = |x: usize, y: usize| {
+        let (dx, dy) = (x as f32 - mx, y as f32 - my);
+        let at = (dx * dx + dy * dy) * share;
+        let i = (at as usize).min(STEPS);
+        let by = table[i] + (table[i + 1] - table[i]) * (at - i as f32);
+        ((mx + dx * by) * 65536.0, (my + dy * by) * 65536.0)
+    };
+    // Never outside, whatever the rounding does.
+    let (right, bottom) = (((w - 1) << 16) as i64, ((h - 1) << 16) as i64);
     let src = frame.pixels();
     let mut out = vec![0u8; w * h * 4];
     out.par_chunks_exact_mut(w * 4)
         .enumerate()
         .for_each(|(y, row)| {
-            let dy = y as f32 - my;
-            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let dx = x as f32 - mx;
-                let at = (dx * dx + dy * dy) * share;
-                let i = (at as usize).min(STEPS);
-                let by = table[i] + (table[i + 1] - table[i]) * (at - i as f32);
-                // Always inside: everything comes from nearer the middle.
-                let (sx, sy) = ((mx + dx * by).max(0.0), (my + dy * by).max(0.0));
-                let (x0, y0) = ((sx as usize).min(w - 2), (sy as usize).min(h - 2));
-                let tx = ((sx - x0 as f32) * 256.0) as u32;
-                let ty = ((sy - y0 as f32) * 256.0) as u32;
-                let top = &src[(y0 * w + x0) * 4..][..8];
-                let bottom = &src[((y0 + 1) * w + x0) * 4..][..8];
-                for k in 0..4 {
-                    let a = u32::from(top[k]) * (256 - tx) + u32::from(top[k + 4]) * tx;
-                    let b = u32::from(bottom[k]) * (256 - tx) + u32::from(bottom[k + 4]) * tx;
-                    px[k] = ((a * (256 - ty) + b * ty + (1 << 15)) >> 16) as u8;
+            // The bend is so gentle that a few pixels lie on a line.
+            for (n, some) in row.chunks_mut(RUN * 4).enumerate() {
+                let (a, b) = (from(n * RUN, y), from((n + 1) * RUN, y));
+                let (mut sx, mut sy) = (a.0 as i64, a.1 as i64);
+                let on = |a: f32, b: f32| ((b - a) / RUN as f32) as i64;
+                let (step_x, step_y) = (on(a.0, b.0), on(a.1, b.1));
+                for px in some.as_chunks_mut::<4>().0 {
+                    let (px_x, px_y) = (sx.clamp(0, right), sy.clamp(0, bottom));
+                    let x0 = ((px_x >> 16) as usize).min(w - 2);
+                    let y0 = ((px_y >> 16) as usize).min(h - 2);
+                    let tx = (px_x - ((x0 as i64) << 16)) as u64 >> 8;
+                    let ty = (px_y - ((y0 as i64) << 16)) as u64 >> 8;
+                    let top = &src[(y0 * w + x0) * 4..][..8];
+                    let under = &src[((y0 + 1) * w + x0) * 4..][..8];
+                    let across = |two: &[u8]| {
+                        let (left, right) = two.split_at(4);
+                        between(spread_out(left), spread_out(right), tx)
+                    };
+                    let v = between(across(top), across(under), ty);
+                    // The four bytes next to each other again.
+                    let v = (v | (v >> 8)) & 0x0000_FFFF_0000_FFFF;
+                    *px = ((v | (v >> 16)) as u32).to_le_bytes();
+                    sx += step_x;
+                    sy += step_y;
                 }
             }
         });

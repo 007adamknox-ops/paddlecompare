@@ -12,7 +12,7 @@ use super::jobs::Job;
 use super::{Controller, with_controller};
 use crate::CompareBridge;
 use crate::camera::{self, BankPair};
-use crate::model::{ClickedBanks, ClipId, NormRect, Pt};
+use crate::model::{ClickedBanks, ClipId, Lens, NormRect, Pt};
 use crate::overlay::Scene;
 use crate::render::Layout;
 
@@ -33,6 +33,8 @@ struct Marking {
     /// Where the comparison was when it began; the clicks only count there.
     master: i64,
     lowest: ClipId,
+    /// How the layers' pictures were straightened.
+    lenses: Vec<Option<Lens>>,
     /// The other layer: the one clicked first.
     other: Option<ClipId>,
     points: Vec<(Pt, Option<Pt>)>,
@@ -176,6 +178,7 @@ impl Controller {
         self.matching.borrow_mut().marking = Some(Marking {
             master: self.state.borrow().compare.master,
             lowest,
+            lenses: self.lenses_compared(),
             other: None,
             points: Vec::new(),
         });
@@ -249,16 +252,18 @@ impl Controller {
     pub(super) fn check_marking(&self) {
         let master = self.state.borrow().compare.master;
         let lowest = self.lowest_clip();
+        let lenses = self.lenses_compared();
         let mut m = self.matching.borrow_mut();
         let Some(marking) = &mut m.marking else {
             return;
         };
-        if (marking.master, Some(marking.lowest)) == (master, lowest) {
+        if (marking.master, Some(marking.lowest), &marking.lenses) == (master, lowest, &lenses) {
             return;
         }
         m.marking = lowest.map(|lowest| Marking {
             master,
             lowest,
+            lenses,
             other: None,
             points: Vec::new(),
         });

@@ -500,6 +500,14 @@ impl Project {
         if let Some(by) = together {
             self.setup = shared.clone().moved(by);
         }
+        // What others see through this very lens is already where it belongs,
+        // as with a second video from the same spot that is only straightened now.
+        let lens_of = |id: SourceId| self.sources.iter().find(|s| s.id == id).map(|s| s.lens);
+        let made_for: Vec<Option<Lens>> = (self.clips.iter())
+            .filter(|c| c.setup_override.is_none() && move_of(c.source_video_id).is_none())
+            .filter_map(|c| lens_of(c.source_video_id))
+            .collect();
+        let fits = |by: Moved| matches!(by, Moved::Lens { to, .. } if made_for.contains(&to));
         let mut clips: Vec<(ClipId, Moved)> = Vec::new();
         for clip in &mut self.clips {
             let Some(by) = move_of(clip.source_video_id) else {
@@ -511,7 +519,7 @@ impl Project {
             }
             if let Some(own) = clip.setup_override.take() {
                 clip.setup_override = Some(own.moved(by));
-            } else if together.is_none() && shared != CameraSetup::default() {
+            } else if together.is_none() && shared != CameraSetup::default() && !fits(by) {
                 clip.setup_override = Some(shared.clone().moved(by));
             }
         }
@@ -929,8 +937,8 @@ impl Project {
     /// Whether two clips were filmed from the same spot (same camera setup and
     /// picture size), so one's zoom window fits the other.
     pub fn same_camera(&self, a: &ClipCut, b: &ClipCut) -> bool {
-        let size = |c: &ClipCut| self.clip_source(c).map(|s| (s.width, s.height));
-        self.setup_for(a) == self.setup_for(b) && size(a) == size(b)
+        let picture = |c: &ClipCut| (self.clip_source(c)).map(|s| (s.width, s.height, s.lens));
+        self.setup_for(a) == self.setup_for(b) && picture(a) == picture(b)
     }
 
     /// How layer `index` is framed while a zoom is on.
@@ -1493,6 +1501,35 @@ mod tests {
         let back = p.clip(ca).expect("a").hull_keys[0].bow;
         assert!((back.x - spot.x).abs() < 1e-5 && (back.y - spot.y).abs() < 1e-5);
         assert_eq!(p.app_needed(), "0.1.2");
+    }
+
+    #[test]
+    fn a_second_video_from_the_same_spot_joins_the_first_when_straightened() {
+        let mut p = Project::new();
+        let lens = Some(Lens::new(123.0));
+        let a = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+        p.set_lenses(&[(a, lens)]);
+        let ca = clip(&mut p, a, 10);
+        // The gates were set on the straight picture of the first.
+        p.setup.markers = vec![TriggerMarker::Point {
+            id: 1,
+            name: "Pole".into(),
+            at: Pt { x: 0.1, y: 0.2 },
+        }];
+        let b = p.add_source(source("/tmp/b.mp4", FrameRate::new(25, 1)));
+        let cb = clip(&mut p, b, 10);
+        let same = |p: &Project| {
+            let of = |id| p.clip(id).expect("clip");
+            p.same_camera(of(ca), of(cb))
+        };
+        assert!(!same(&p), "one is bent");
+        let setup = p.setup.clone();
+        p.set_lenses(&[(b, lens)]);
+        assert!(p.clip(cb).expect("b").setup_override.is_none());
+        assert!(p.setup == setup && same(&p));
+        // Straightened by another lens, it needs marks of its own.
+        p.set_lenses(&[(b, Some(Lens::new(100.0)))]);
+        assert!(p.clip(cb).expect("b").setup_override.is_some());
     }
 
     #[test]

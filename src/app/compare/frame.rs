@@ -563,9 +563,11 @@ pub(super) fn build_compare_frame_with(
         let setup = project.setup_for(clip);
         let style = hull_style(i, setup, s);
         // Racing-line comparison with the run in `to` that lies under this one.
-        let gap_to = |to: &ClipCut, crop: Option<NormRect>| {
+        let gap_to = |(k, to): (usize, &ClipCut), crop: Option<NormRect>| {
             let mapper = setup.calibration.and_then(|c| c.mapper(w, h));
-            (opts.line_gap && project.same_camera(to, clip))
+            // Not between one that was brought to another view and one that was not.
+            let same_view = brought[k].is_some() == brought[i].is_some();
+            (opts.line_gap && same_view && project.same_camera(to, clip))
                 .then(|| line_gap_scene(to, clip, mapper.as_ref(), w, h).through_crop(crop))
         };
         match slots[i] {
@@ -596,8 +598,8 @@ pub(super) fn build_compare_frame_with(
                     own.extend(annotation_scene(shown.map(|a| &a.shape), w, h));
                 }
                 tile.extend(own.through_crop(s.crop));
-                if let Some((_, below, sample)) = under
-                    && let Some(gap) = gap_to(below, sample.crop)
+                if let Some((k, below, sample)) = under
+                    && let Some(gap) = gap_to((k, below), sample.crop)
                 {
                     tile.extend(gap);
                 }
@@ -636,7 +638,7 @@ pub(super) fn build_compare_frame_with(
                 scene.extend(hull_scene(clip, style, w, h).through_crop(s.crop));
                 if i > 0
                     && let Some(base) = clips.first().and_then(Option::as_deref)
-                    && let Some(gap) = gap_to(base, base_crop)
+                    && let Some(gap) = gap_to((0, base), base_crop)
                 {
                     scene.extend(gap);
                 }

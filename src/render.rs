@@ -307,6 +307,7 @@ impl Canvas {
 
 struct Reference {
     source: SourceId,
+    path: PathBuf,
     lens: Option<Lens>,
     sync_frame: u64,
     roi: NormRect,
@@ -359,8 +360,8 @@ impl Renderer {
     fn shift_for(&mut self, layer: &LayerSpec, frame: &RgbaFrame) -> (i32, i32) {
         let Some(roi) = layer.roi else { return (0, 0) };
         let stale = self.references.get(&layer.lane).is_none_or(|r| {
-            let was = (r.source, r.lens, r.sync_frame, r.roi);
-            was != (layer.source, layer.lens, layer.sync_frame, roi)
+            let was = (r.source, &r.path, r.lens, r.sync_frame, r.roi);
+            was != (layer.source, &layer.path, layer.lens, layer.sync_frame, roi)
         });
         if stale {
             let key = DecoderKey {
@@ -376,6 +377,7 @@ impl Renderer {
                 layer.lane,
                 Reference {
                     source: layer.source,
+                    path: layer.path.clone(),
                     lens: layer.lens,
                     sync_frame: layer.sync_frame,
                     roi,
