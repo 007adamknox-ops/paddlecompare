@@ -73,7 +73,7 @@ fn path(late: f64, count: usize, step: u64) -> Path {
 
 /// A video of 60 pictures by the same camera, `late` pictures later. Nothing
 /// is the same in one of `another` place.
-#[cfg(feature = "ffmpeg")]
+#[cfg(all(feature = "ffmpeg", target_os = "linux"))]
 pub fn film(file: &std::path::Path, late: f64, another: bool) {
     let fps = crate::model::FrameRate::new(25, 1);
     let mut out = crate::export::Mp4Writer::create(file, WIDE, HIGH, fps, false).expect("video");
@@ -89,7 +89,7 @@ pub fn film(file: &std::path::Path, late: f64, another: bool) {
 }
 
 /// How a picture of the later camera truly lies over one of the first.
-#[cfg(feature = "ffmpeg")]
+#[cfg(all(feature = "ffmpeg", target_os = "linux"))]
 pub fn truly_laid(under: usize, late: f64, over: usize) -> Warp {
     moving(0.0, under).warp_to(&moving(late, over), (TALL, TALL))
 }
