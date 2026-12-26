@@ -37,7 +37,7 @@ The panel has four pages. Click a page name to open it. Picking a tool with its 
 | **Clip** | Marks, pauses, strokes and run details |
 | **Course** | What belongs to the camera's view of the river: alignment points, split gates, river features, camera-shake box and saved camera setups |
 | **Boat** | The bow and stern track, speed calibration and the waterline |
-| **Zoom** | A close-up that follows the boat |
+| **Zoom** | A close-up that follows the boat, and straight pictures from wide-angle cameras |
 
 While a tool is in hand, a blue hint at the top of the **Course** and **Boat** pages says what to do next. **Finish [Enter]** and **Cancel [Esc]** appear there while a shape is being drawn.
 
@@ -133,6 +133,23 @@ Points, lines, gates and river features belong to a **camera setup**: either the
 |---|---|---|
 | 29 | **⌕ Make zoom path** · **▭ Preview** | Makes a zoomed-in view that follows this paddler, from the bow & stern track (needs at least two keys). **Preview** draws the crop as a box on the video. In Overlay & Compare each layer with a zoom path gets a **⌕ Zoom** button. |
 | 30 | Zoom options | **Keep boat size** (the crop grows and shrinks so the boat stays the same size) with **Boat fills** %, or **Fixed zoom** with a zoom factor. **Smoothing** in seconds makes the view glide. |
+| 31 | **▭ Straighten** · **Lens sees** | Takes the bend of a wide-angle lens out of the whole video. See [below](#straight-pictures-from-a-gopro). |
+
+### Straight pictures from a GoPro
+
+A GoPro or other action camera sees very wide, and bends everything that is straight: gate poles, bridges, the horizon. **▭ Straighten** on the **Zoom** page takes that out. The middle of the picture stays as big as it is, and the edges show less.
+
+![The same moment as the camera filmed it, and straightened](../images/straighten.jpg)
+
+*Left: as filmed. Right: straightened.*
+
+- **Videos straight from the camera** say how wide the lens saw. After you import them, a blue banner offers **Straighten** for all of them at once, and the page names the camera and the angle.
+- **Edited videos** have usually lost that. Click **▭ Straighten** and move **Lens sees** until something straight looks straight near the edge of the picture too. Runs from the same camera and settings need the same angle.
+- **Everything you marked moves along**: the boat's track, gates, points and drawings stay on what they mark. You can switch it on or off at any time. Speeds change a little, because distances near the edges are now right.
+- It counts for the video everywhere: in the comparison, in tracking, in *Match backgrounds* and in exports. The video file itself is not changed. Quality measurements (PSNR, SSIM, VMAF) still compare the pictures as they were filmed.
+- Videos filmed with *Linear* are straight already. *SuperView* and *HyperView* also stretch the sides, so lines there stay a little bent.
+
+A project with straightened videos needs version 0.3.0 or newer.
 
 ### Bow & Stern tool options
 
