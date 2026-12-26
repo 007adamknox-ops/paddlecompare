@@ -119,7 +119,7 @@ export component AppWindow inherits Window {
                         text: "Download page"; primary: true;
                         clicked => { Platform.open-url(AppBridge.update-page); }
                     }
-                    if AppBridge.update-stage == 1: Button {
+                    if AppBridge.update-stage == 1 || AppBridge.update-stage == 4: Button {
                         Tooltip { text: @markdown("Open the web page that says what changed"); }
                         text: "What's new";
                         clicked => { Platform.open-url(AppBridge.update-page); }

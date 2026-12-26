@@ -1,0 +1,12 @@
+# Brings new versions of PaddleCompare with the system's other updates.
+# To leave it, set enabled=0: updates of the app keep what is set here.
+[paddlecompare]
+name=PaddleCompare for Fedora $releasever
+baseurl=https://raw.githubusercontent.com/007adamknox-ops/paddlecompare/fedora/$releasever/$basearch/
+type=rpm
+enabled=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-paddlecompare
+metadata_expire=6h
+# The system's other updates go on without it.
+skip_if_unavailable=1

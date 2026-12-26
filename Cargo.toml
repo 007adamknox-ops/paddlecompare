@@ -33,6 +33,9 @@ assets = [
     { source = "LICENSE-APACHE", dest = "/usr/share/licenses/paddlecompare/LICENSE-APACHE", mode = "644" },
     { source = "ui/fonts/OFL.txt", dest = "/usr/share/licenses/paddlecompare/LICENSE-symbols.txt", mode = "644" },
     { source = "packaging/paddlecompare.svg", dest = "/usr/share/icons/hicolor/scalable/apps/paddlecompare.svg", mode = "644" },
+    # New versions come with the system's updates.
+    { source = "packaging/linux/fedora/paddlecompare.repo", dest = "/etc/yum.repos.d/paddlecompare.repo", mode = "644", config = "noreplace" },
+    { source = "packaging/linux/fedora/RPM-GPG-KEY-paddlecompare", dest = "/etc/pki/rpm-gpg/RPM-GPG-KEY-paddlecompare", mode = "644" },
 ]
 auto-req = "auto"
 
