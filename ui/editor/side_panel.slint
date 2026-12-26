@@ -14,7 +14,8 @@ export component EditorSidePanel inherits VerticalLayout {
     // Gives keyboard focus back to the editor after a click.
     callback refocus();
 
-    width: 350px;
+    // Wider where a row would not fit, e.g. with a wide system font.
+    width: max(350px, page.min-width);
     spacing: 8px;
 
     changed tool => {
@@ -39,7 +40,7 @@ export component EditorSidePanel inherits VerticalLayout {
 
     ScrollView {
         vertical-stretch: 1;
-        VerticalLayout {
+        page := VerticalLayout {
             alignment: start;
             padding-right: 10px;
             if EditorBridge.side-tab == 0: ClipTab { tool: root.tool; refocus => { root.refocus(); } }

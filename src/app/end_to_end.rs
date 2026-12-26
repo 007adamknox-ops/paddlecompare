@@ -2949,6 +2949,15 @@ async fn matching_script(dir: &Path) {
     a.invoke_redo();
     assert_eq!(app.project().clicked_banks, clicked);
     wait(20).await;
+    // Every row of the panel fits in it.
+    let end = |label: &str| {
+        let [x, _, w, _] = app.place(label);
+        x + w
+    };
+    let panel = end("Coach");
+    for label in ["Click points…", "Forget points", "Even opacity", "Rename"] {
+        assert!(end(label) <= panel, "{label}: {} of {panel}", end(label));
+    }
     click(&app, "Forget points");
     assert!(app.project().clicked_banks.is_empty() && !k.get_marks_here());
     // Going back leaves everything as it was; so does switching off.
