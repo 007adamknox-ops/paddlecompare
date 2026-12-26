@@ -23,6 +23,7 @@ mod compare;
 mod convert;
 mod editor;
 // Stands in for programs only Linux has, such as pw-cat.
+mod banks_ui;
 #[cfg(all(test, feature = "ffmpeg", target_os = "linux"))]
 mod end_to_end;
 mod export_ui;
@@ -351,6 +352,7 @@ pub struct Controller {
     /// Stops the running sound-sync worker.
     sound_cancel: RefCell<Option<Arc<AtomicBool>>>,
     learning: RefCell<solid_ui::Learning>,
+    matching: RefCell<banks_ui::Matching>,
     /// Last problem the render worker reported, so it is shown once.
     render_error: RefCell<String>,
     /// The last error about saving or opening a project.
@@ -429,6 +431,7 @@ impl Controller {
             vmaf: RefCell::new(None),
             sound_cancel: RefCell::new(None),
             learning: RefCell::default(),
+            matching: RefCell::default(),
             render_error: RefCell::default(),
             file_error: RefCell::default(),
             gpu_note_shown: Cell::new(false),

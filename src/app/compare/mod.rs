@@ -5,9 +5,11 @@
 //! (shared with export), `tele` handles drawing, `groups` the clip groups,
 //! `metrics` PSNR/SSIM.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt::Write;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, TimerMode};
@@ -17,8 +19,8 @@ use super::notes_ui::{NotesShown, drawn_notes, note_tick};
 use super::{Controller, format_seconds, next_shuttle, row, to_i32};
 use crate::metrics::{MetricsEvent, MetricsJob, MetricsSide};
 use crate::model::{
-    Annotation, BlendMode, ClipCut, ClipGroup, ClipId, ComparisonLayer, GateKind, LayerSample,
-    NotesPlaying, Project, Pt, TelestratorShape, Timing,
+    Annotation, BlendMode, ClipCut, ClipGroup, ClipId, ComparisonLayer, GateKind, HullKeyFrame,
+    LayerSample, NotesPlaying, Project, Pt, TelestratorShape, Timing, Warp,
 };
 use crate::overlay::{
     HullStyle, LAYER_PALETTE, Scene, SetupLayers, annotation_scene, hull_scene, line_gap_scene,
@@ -30,6 +32,7 @@ use crate::{AppWindow, CompareBridge, GraphSeries, HudLine, LayerItem, TeleTool}
 pub(super) const COMPARE_TAB: i32 = 1;
 pub(super) const LEADERBOARD_TAB: i32 = 2;
 
+mod banks;
 mod encode;
 mod frame;
 mod graph;
@@ -41,7 +44,7 @@ mod tele;
 
 pub(super) use encode::VmafRun;
 use frame::*;
-pub use frame::{CompareOpts, GhostOpts, SolidOpts, build_compare_frame, wipe_line};
+pub use frame::{BankOpts, CompareOpts, GhostOpts, SolidOpts, build_compare_frame, wipe_line};
 use graph::*;
 use metrics::*;
 pub(super) use playback::section;
@@ -136,8 +139,18 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     });
     on!(ctrl, bridge, on_select_tele_tool, |c, t: TeleTool| c
         .select_tele_tool(t));
-    on!(ctrl, bridge, on_canvas_pressed, |c, x: f32, y: f32| c
-        .tele_pressed(Pt::new(x, y)));
+    on!(ctrl, bridge, on_canvas_pressed, |c, x: f32, y: f32| {
+        if c.is_marking() {
+            c.mark_pressed(Pt::new(x, y));
+        } else {
+            c.tele_pressed(Pt::new(x, y));
+        }
+    });
+    on!(ctrl, bridge, on_start_marking, |c| c.start_marking());
+    on!(ctrl, bridge, on_unmark, |c| c.unmark());
+    on!(ctrl, bridge, on_cancel_marking, |c| c.cancel_marking());
+    on!(ctrl, bridge, on_finish_marking, |c| c.finish_marking());
+    on!(ctrl, bridge, on_forget_marks, |c| c.forget_marks());
     on!(ctrl, bridge, on_canvas_dragged, |c, x: f32, y: f32| c
         .tele_dragged(Pt::new(x, y)));
     on!(ctrl, bridge, on_canvas_released, |c, x: f32, y: f32| c
@@ -264,6 +277,7 @@ impl Controller {
                 sensitivity: b.get_solid_sensitivity(),
                 wait: false,
             }),
+            banks: b.get_match_banks().then_some(BankOpts { wait: false }),
             max_width: Some(max_width),
             water: b.get_show_water(),
             gates: b.get_show_gates(),
@@ -462,7 +476,10 @@ impl Controller {
             return;
         }
         self.refresh_frame_here();
-        let opts = self.compare_opts();
+        let mut opts = self.compare_opts();
+        if self.is_marking() {
+            opts = opts.for_marking();
+        }
         let (mut bundle, range, master, fps, playing, moving, items) = {
             let mut st = self.state.borrow_mut();
             let range = st.shown().comparison_range(opts.timing);
@@ -546,8 +563,21 @@ impl Controller {
         if self.state.borrow().compare.replay.is_some() {
             wipe_line(&mut bundle.scene, &opts);
         }
+        // Kept for pointer handling (which tile, which crop) without recomputing.
+        self.state.borrow_mut().compare.samples = bundle.samples.clone();
+        self.check_marking();
+        self.show_marks(&mut bundle, &opts);
+        let banks_note = self.banks_note(&opts, &bundle.banks_unsure);
+        let marking = self.marking_hint();
+        let marks = self.has_clicked_here();
         self.with_ui(|ui| {
             let b = ui.global::<CompareBridge>();
+            b.set_banks_note(banks_note.into());
+            b.set_marking(marking.is_some());
+            let (hint, enough) = marking.unwrap_or_default();
+            b.set_marking_hint(hint.into());
+            b.set_marking_enough(enough);
+            b.set_marks_here(marks);
             b.set_solid_note(blocked.unwrap_or_default().into());
             b.set_opacity_even(even);
         });
@@ -556,9 +586,12 @@ impl Controller {
         } else {
             self.stop_learning_rivers();
         }
+        if opts.banks.is_some() {
+            self.match_banks(bundle.banks_missing);
+        } else if !self.is_marking() {
+            self.stop_matching();
+        }
 
-        // Kept for pointer handling (which tile, which crop) without recomputing.
-        self.state.borrow_mut().compare.samples = bundle.samples;
         let span = (range.1 - range.0).max(1) as f32;
         let pos = (master - range.0) as f32 / span;
         let step = CompareStep {

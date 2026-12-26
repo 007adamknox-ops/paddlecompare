@@ -48,6 +48,7 @@ The section is only for playback. Exports have their own range on the [Export pa
 |---|---|---|
 | 1 | Clip picker · **Add** | Choose a clip and click **Add** to stack it as a new layer. With a group selected, **Ungroup** takes the chosen clip out of the group. |
 | S | **Solid boats** · **Sensitivity** | Shows every boat at full strength and blends only the river. Appears with two or more layers. See [Solid boats](#solid-boats). |
+| M | **Match backgrounds** · **Click points…** | Lines the runs up by the bank, trees and rocks, whatever each camera did. Appears with two or more layers. See [Match backgrounds](#match-backgrounds). |
 | E | **Even opacity** | Gives every visible layer the same share of the picture: 100 %, 50 %, 33 %, 25 %… A new stack keeps itself even as you add, hide, move or remove layers. Once you set an opacity yourself, yours is kept; press the button to go back to even. |
 | 2 | Layer header | **⠿** drag up or down to move the layer in the stack. **●** pick the layer's colour (used for its track line, HUD text and graph line; *Automatic colour* resets it). **☑** show or hide the layer. **▣** marks the base layer. **⌕ Zoom** (only for clips with a zoom path) shows that paddler zoomed in. **▲ ▼** move the layer. **✕** removes it from the comparison. |
 | 3 | **Opacity** | How see-through the layer is. The lowest visible layer (▣) is the backdrop and stays at 100 %. New layers start at the opacity set in Settings (50 % by default); from the third layer on an even stack stays even by itself. |
@@ -77,6 +78,37 @@ It works best when:
 - the clip shows the river before or after the boat has passed.
 
 It is for the **Overlay** layout with the wipe off, or the **Pairs** layout, and every layer on **Normal** blending. If something is in the way, a yellow line under the switch says what to change. Solid boats is off again when you next start the app.
+
+#### Match backgrounds
+
+When the camera turns and zooms to follow the boat, two runs never show the river the same way, and an overlay of them is hard to read. Tick **Match backgrounds** and every run is shown as the camera of the lowest layer saw it: the same bank, trees and rocks in the same place, with both boats where they really were.
+
+![Two runs filmed by turning cameras (left) and with matched backgrounds (right)](../images/match-backgrounds.jpg)
+
+*The same moment of two runs: as filmed (left) and with **Match backgrounds** (right).*
+
+Set the sync point first, as for any comparison: the app lines up the pictures, not the times.
+
+- The first time, the app measures how each camera moved. The status bar shows **Match backgrounds: measuring how the cameras moved**. This can take from a few seconds to a minute or so, depending on the videos and the computer. **Cancel** there switches it off.
+- The lowest visible layer (▣) stays as it was filmed. The others are turned and resized to fit, so you see their edges where they do not reach across the picture. Nothing is cut off: if you want only the part that both show, zoom in.
+- Track lines, bow and stern points move with their run.
+- Still pictures, videos, GIFs and the PDF report show the runs matched too.
+
+**If the app is not sure**, a yellow line under the switch says so. You can then help it:
+
+1. Go to a moment where both runs show the same fixed things.
+2. Click **Click points…**. The runs are now side by side.
+3. Click something that stands still in the first picture, such as a rock, a tree or a gate pole, and then the same thing in the other picture. Do this for at least three things, spread out over the picture. Four or five are better. **Undo click** takes the last one back.
+4. Click **Use points**.
+
+The app works from there to the frames before and after. If it is not sure again further on, click points there too. The points are saved with the project; **Forget points** removes them.
+
+It works best when:
+
+- both runs were filmed from about the same spot. Cameras may turn, tilt and zoom, but not walk along or fly;
+- there is a bank, or something else that stands still, in the picture. Water alone does not help.
+
+It is for the **Overlay** layout and the **Pairs** layout. **Stabilise** rests while it is on. It is off again when you next start the app.
 
 ### Sync page
 

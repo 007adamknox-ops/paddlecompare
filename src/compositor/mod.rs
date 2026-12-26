@@ -5,7 +5,7 @@ pub mod stabilize;
 
 use rayon::prelude::*;
 
-use crate::model::{BlendMode, NormRect};
+use crate::model::{BlendMode, NormRect, Warp};
 use crate::solid::Mask;
 use crate::video::RgbaFrame;
 
@@ -191,6 +191,58 @@ impl<'a> BoatPlan<'a> {
         }));
         true
     }
+}
+
+/// The picture somebody would see who looks at `crop` of another view, given
+/// where the things in that view are in `frame`. See-through where `frame`
+/// shows nothing of it, with a soft edge.
+pub fn resample_through(
+    frame: &RgbaFrame,
+    crop: NormRect,
+    warp: &Warp,
+    out_w: u32,
+    out_h: u32,
+) -> RgbaFrame {
+    /// How wide the soft edge is, of the picture.
+    const SOFT: f64 = 0.012;
+    let (sw, sh) = (frame.width as usize, frame.height as usize);
+    let (ow, oh) = (out_w.max(1) as usize, out_h.max(1) as usize);
+    let mut out = vec![0u8; ow * oh * 4];
+    let src = frame.pixels();
+    if sw == 0 || sh == 0 {
+        return RgbaFrame::new(ow as u32, oh as u32, out);
+    }
+    let along = |t: f64, n: usize| {
+        let t = (t * n as f64 - 0.5).clamp(0.0, (n - 1) as f64);
+        let i = t as usize;
+        (i, (i + 1).min(n - 1), ((t - i as f64) * 256.0) as u32)
+    };
+    out.par_chunks_exact_mut(ow * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let v = f64::from(crop.y) + (y as f64 + 0.5) / oh as f64 * f64::from(crop.h);
+            for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let u = f64::from(crop.x) + (x as f64 + 0.5) / ow as f64 * f64::from(crop.w);
+                let Some((u, v)) = warp.at(u, v) else {
+                    continue;
+                };
+                let inside = u.min(1.0 - u).min(v).min(1.0 - v);
+                if inside <= 0.0 {
+                    continue;
+                }
+                let ((x0, x1, tx), (y0, y1, ty)) = (along(u, sw), along(v, sh));
+                let at = |x: usize, y: usize| &src[(y * sw + x) * 4..][..4];
+                let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+                for k in 0..4 {
+                    let top = u32::from(a[k]) * (256 - tx) + u32::from(b[k]) * tx;
+                    let bottom = u32::from(c[k]) * (256 - tx) + u32::from(d[k]) * tx;
+                    px[k] = ((top * (256 - ty) + bottom * ty + (1 << 15)) >> 16) as u8;
+                }
+                let edge = (inside / SOFT).min(1.0);
+                px[3] = (f64::from(px[3]) * edge) as u8;
+            }
+        });
+    RgbaFrame::new(ow as u32, oh as u32, out)
 }
 
 /// Cuts `crop` (normalised) out of `frame` and scales it to `out_w × out_h`
@@ -629,6 +681,7 @@ mod tests {
             width: 8,
             height: 1,
             px: px.to_vec(),
+            unknown: Vec::new(),
         };
         let (a, b) = (
             mask([255, 255, 0, 0, 0, 0, 255, 255]),
