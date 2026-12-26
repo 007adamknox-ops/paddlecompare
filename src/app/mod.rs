@@ -47,6 +47,7 @@ mod results_ui;
 pub mod session;
 pub mod settings;
 mod setups;
+mod shapes_ui;
 mod share_ui;
 mod solid_ui;
 mod sound_ui;
@@ -141,6 +142,8 @@ struct EditorSession {
     drag: Option<(Pt, Pt)>,
     /// Existing point being moved with no tool active.
     grab: Option<handles::Handle>,
+    /// From where the box of the picture shape was grabbed to its middle.
+    grab_from: Pt,
     /// In-progress multi-click shape (water polyline, plane quad, bow before stern).
     points: Vec<Pt>,
     /// Signed shuttle speed (frames per tick); 0 = stopped.
@@ -184,6 +187,7 @@ impl Default for EditorSession {
             tool: Tool::Off,
             drag: None,
             grab: None,
+            grab_from: Pt::default(),
             points: Vec::new(),
             shuttle: 0,
             rolling: false,
@@ -479,6 +483,7 @@ impl Controller {
         proxies_ui::bind(&this, ui);
         leaderboard::bind(&this, ui);
         setups::bind(&this, ui);
+        shapes_ui::bind(&this, ui);
         sound_ui::bind(&this, ui);
         soundsync_ui::bind(&this, ui);
         unsaved::bind(&this, ui);

@@ -1,12 +1,34 @@
 // Clip page: marks, pauses and strokes, and who paddled what.
 
-import { ComboBox, GroupBox, LineEdit, SpinBox, TextEdit } from "std-widgets.slint";
+import { ComboBox, GroupBox, LineEdit, Slider, SpinBox, TextEdit } from "std-widgets.slint";
 import { EditorBridge, EditorTool } from "../bridge.slint";
 import { EvenButton, EvenTool, ToolButton } from "../widgets/tool_bar.slint";
 import { MarkField } from "../widgets/mark_field.slint";
 import { Theme } from "../theme.slint";
 import { FieldRow, EditorTab } from "rows.slint";
 import { NotesBox } from "notes_box.slint";
+import { ShapeBridge } from "../shape_bridge.slint";
+import { ShapePicker } from "../widgets/shape_picker.slint";
+
+// Where in the picture the boat is kept, one way.
+component BoatPlace inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> tip;
+    in property <string> before;
+    in property <string> after;
+    in-out property <float> value;
+    spacing: 6px;
+    Text { text: before; min-width: 84px; color: Theme.subtle; font-size: 11px; vertical-alignment: center; horizontal-alignment: right; }
+    Slider {
+        accessible-label: name;
+        Tooltip { text: @markdown("\{root.tip}"); }
+        minimum: 0;
+        maximum: 1;
+        value <=> root.value;
+        changed => { ShapeBridge.boat-moved(); }
+    }
+    Text { text: after; min-width: 44px; color: Theme.subtle; font-size: 11px; vertical-alignment: center; }
+}
 
 export component ClipTab inherits EditorTab {
     GroupBox {
@@ -49,6 +71,40 @@ export component ClipTab inherits EditorTab {
                 set => { EditorBridge.set-extra-sync(2); root.refocus(); }
                 jump(f) => { EditorBridge.jump-to(f); root.refocus(); }
                 clear => { EditorBridge.clear-extra-sync(2); root.refocus(); }
+            }
+            FieldRow {
+                label: "Shape";
+                ShapePicker {
+                    name: "Picture shape";
+                    tip: "The shape of this run's picture in Overlay & Compare and in exports. The video itself stays whole";
+                    enabled: EditorBridge.active-source >= 0;
+                    choices: ShapeBridge.clip-choices;
+                    index <=> ShapeBridge.clip;
+                    text <=> ShapeBridge.clip-text;
+                    picked => { ShapeBridge.clip-picked(); }
+                    typed => { ShapeBridge.clip-typed(); }
+                    done => { root.refocus(); }
+                }
+            }
+            if ShapeBridge.clip-note != "": Text {
+                text: ShapeBridge.clip-note;
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            if ShapeBridge.clip-follows: BoatPlace {
+                name: "Boat, left or right";
+                tip: "Where in the picture the boat is kept. Leave room in front of it";
+                before: "Boat left";
+                after: "right";
+                value <=> ShapeBridge.boat-x;
+            }
+            if ShapeBridge.clip-follows: BoatPlace {
+                name: "Boat, up or down";
+                tip: "Where in the picture the boat is kept";
+                before: "Boat up";
+                after: "down";
+                value <=> ShapeBridge.boat-y;
             }
             HorizontalLayout {
                 spacing: 6px;

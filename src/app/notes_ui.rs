@@ -323,7 +323,7 @@ impl Controller {
 
     fn write_compared_note(&self, known: Option<&NoteItem>) {
         self.pause_compare();
-        let timing = self.compare_opts().timing;
+        let opts = self.compare_opts();
         let chosen = self
             .ui
             .upgrade()
@@ -332,7 +332,7 @@ impl Controller {
             let st = self.state.borrow();
             let p = &st.project;
             let master = st.compare.master;
-            let samples = p.layer_samples(master, timing);
+            let samples = p.layer_samples(master, opts.timing, opts.framed());
             let runs: Vec<NoteRun> = samples
                 .iter()
                 .enumerate()
@@ -352,7 +352,7 @@ impl Controller {
                 .or_else(|| (0..runs.len()).find(|i| can(i) && p.comparison[*i].visible))
                 .or_else(|| (0..runs.len()).find(can));
             run.and_then(|i| {
-                let writing = compared_note(p, i, master, timing, known.map(|k| k.1))?;
+                let writing = compared_note(p, i, master, opts.timing, known.map(|k| k.1))?;
                 let t = p.master_fps().frame_to_seconds(master);
                 Some((writing, format_seconds(t), runs, i))
             })

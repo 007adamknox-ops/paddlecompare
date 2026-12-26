@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Annotation, ClipCut, ClipId, ComparisonLayer, FrameRate, LayerSample, Project, SourceId, Timing,
+    Annotation, ClipCut, ClipId, ComparisonLayer, FrameRate, LayerSample, Project, Shapes,
+    SourceId, Timing,
 };
 
 /// A remark at one frame of a clip's own video, so that it stays with the
@@ -327,6 +328,9 @@ pub struct TalkView {
     /// Match backgrounds.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub banks: bool,
+    /// The picture shapes of the runs.
+    #[serde(skip_serializing_if = "Shapes::is_own")]
+    pub shapes: Shapes,
     pub trails: bool,
     pub line_gap: bool,
     pub hull: bool,
@@ -647,7 +651,7 @@ pub struct OfficialResult {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::model::{Project, Pt, SourceId, TelestratorShape};
+    use crate::model::{Framed, Project, Pt, SourceId, TelestratorShape};
 
     fn line(at: f64, took: f64, until: Option<f64>, clip: Option<ClipId>) -> SpokenDrawing {
         SpokenDrawing {
@@ -985,7 +989,10 @@ pub mod tests {
         };
         let seen = |p: &Project, timing| {
             let at = |m| {
-                let samples = p.layer_samples(m, timing).into_iter().flatten();
+                let samples = p
+                    .layer_samples(m, timing, Framed::default())
+                    .into_iter()
+                    .flatten();
                 samples.map(|s| (s.frame, s.held)).collect::<Vec<_>>()
             };
             let pictures: Vec<_> = (-60..260).map(at).collect();

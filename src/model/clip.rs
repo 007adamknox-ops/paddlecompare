@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CameraSetup, FrameRate, MomentNote, Pt, RunMetadata, SourceId, ZoomPath};
+use super::{CameraSetup, FrameRate, Framing, MomentNote, Pt, RunMetadata, SourceId, ZoomPath};
 
 pub(super) fn no_extra_syncs(syncs: &[Option<u64>; 2]) -> bool {
     syncs.iter().all(Option::is_none)
@@ -87,6 +87,9 @@ pub struct ClipCut {
     /// Zoom-follow settings (needs a bow & stern track); `None` = no zoom path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<ZoomPath>,
+    /// The shape of the picture; `None` = as it was filmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<Framing>,
     /// Source frames where a paddle blade enters the water (each side
     /// counts), marked by hand; gives the stroke rate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -194,6 +197,7 @@ impl ClipCut {
             hull_keys: Vec::new(),
             setup_override: None,
             zoom: None,
+            framing: None,
             strokes: Vec::new(),
             moment_notes: Vec::new(),
         }
@@ -245,6 +249,7 @@ impl ClipCut {
     /// hand-edited project file can hold; `true` if anything changed.
     pub fn repair(&mut self) -> bool {
         let before = self.clone();
+        self.framing = self.framing.filter(Framing::is_sound);
         if self.in_frame > self.out_frame {
             std::mem::swap(&mut self.in_frame, &mut self.out_frame);
         }

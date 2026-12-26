@@ -38,6 +38,23 @@ impl Default for ZoomPath {
 }
 
 impl NormRect {
+    pub const WHOLE: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    };
+
+    /// This part of `outer`, seen from where `outer` is a part of.
+    pub fn within(self, outer: Self) -> Self {
+        Self {
+            x: outer.x + self.x * outer.w,
+            y: outer.y + self.y * outer.h,
+            w: self.w * outer.w,
+            h: self.h * outer.h,
+        }
+    }
+
     /// A point in full-frame coordinates as seen inside this crop.
     pub fn frame_to_view(self, p: Pt) -> Pt {
         Pt {
@@ -55,23 +72,24 @@ impl NormRect {
     }
 }
 
-/// The crop (normalised, same aspect ratio as the frame) for `frame` of a
-/// `w × h` video at `fps`, or `None` if the clip has no bow & stern track.
-/// Outside the tracked span the crop holds the nearest tracked position.
-pub fn zoom_rect(
+/// The middle of the boat (normalised) and its length in pixels around `frame`
+/// of a `w × h` video at `fps`, averaged over `smoothing_s` seconds either side.
+/// `None` if the clip has no bow & stern track. Outside the tracked span the
+/// boat stays at the nearest tracked position.
+pub(super) fn boat_around(
     clip: &ClipCut,
-    zoom: &ZoomPath,
+    smoothing_s: f32,
     frame: u64,
     fps: f64,
     w: f64,
     h: f64,
-) -> Option<NormRect> {
+) -> Option<((f64, f64), f64)> {
     let (first, last) = (
         clip.hull_keys.first()?.frame as f64,
         clip.hull_keys.last()?.frame as f64,
     );
     let at = (frame as f64).clamp(first, last);
-    let half = (f64::from(zoom.smoothing_s.max(0.0)) * fps)
+    let half = (f64::from(smoothing_s.max(0.0)) * fps)
         .round()
         .clamp(0.0, 240.0) as i64;
 
@@ -90,30 +108,24 @@ pub fn zoom_rect(
         sl += weight * (bx - tx).hypot(by - ty);
         sw += weight;
     }
-    if sw <= 0.0 {
-        return None;
-    }
-    let (cx, cy, len) = (sx / sw / w, sy / sw / h, sl / sw);
-
-    let size = match zoom.mode {
-        ZoomMode::BoatSize { fill } => len / (f64::from(fill.clamp(0.05, 1.0)) * w),
-        ZoomMode::Fixed { factor } => 1.0 / f64::from(factor.max(1.0)),
-    }
-    .clamp(1.0 / MAX_ZOOM, 1.0);
-    let x = (cx - size / 2.0).clamp(0.0, 1.0 - size);
-    let y = (cy - size / 2.0).clamp(0.0, 1.0 - size);
-    Some(NormRect {
-        x: x as f32,
-        y: y as f32,
-        w: size as f32,
-        h: size as f32,
-    })
+    (sw > 0.0).then(|| ((sx / sw / w, sy / sw / h), sl / sw))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{ClipId, HullKeyFrame, SourceId};
+    use crate::model::{ClipId, HullKeyFrame, NormRect, Pt, SourceId, part_shown};
+
+    fn zoom_rect(
+        clip: &ClipCut,
+        zoom: &ZoomPath,
+        frame: u64,
+        fps: f64,
+        w: f64,
+        h: f64,
+    ) -> Option<NormRect> {
+        part_shown(clip, None, Some(zoom), frame, fps, (w, h)).map(|p| p.rect)
+    }
 
     fn tracked() -> ClipCut {
         let mut c = ClipCut::new(ClipId(1), SourceId(1));

@@ -55,6 +55,7 @@ comparison.
 - Use *Match backgrounds* to lay runs over each other when the camera turned or zoomed to follow the boat
 - Split-screen wipe, magnifier, ghost trail and camera-shake correction
 - Close-up that follows the boat
+- Square, 4:3, 9:16 or any other picture shape, for each run, the comparison and exports
 - Straight pictures from GoPros and other wide-angle cameras
 
 **Times and penalties**

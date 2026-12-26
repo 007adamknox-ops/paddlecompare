@@ -52,7 +52,7 @@ pub struct VPath {
     pub closed: bool,
     pub stroke: Option<Rgba>,
     pub fill: Option<Rgba>,
-    /// Stroke width in logical pixels at 720p; exporters scale with frame height.
+    /// Stroke width in logical pixels at 720p; exporters scale with the short side.
     pub width: f32,
     pub dashed: bool,
 }
