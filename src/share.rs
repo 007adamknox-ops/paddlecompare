@@ -598,6 +598,7 @@ mod tests {
             width: 64,
             height: 48,
             rotation: 0,
+            lens: None,
             relative_path: None,
         })
     }

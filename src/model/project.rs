@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::timeline::{clip_to_master, master_to_clip};
 use super::{
-    Annotation, CameraSetup, ClickedBanks, ClipCut, ClipId, FrameRate, GateKind, LineSeg, NormRect,
-    Pt, SourceId, SourceVideo, TriggerGate, TriggerMarker, VoiceOver, zoom_rect,
+    Annotation, CameraSetup, ClickedBanks, ClipCut, ClipId, FrameRate, GateKind, Lens, LineSeg,
+    Moved, NormRect, Pt, SourceId, SourceVideo, TriggerGate, TriggerMarker, VoiceOver, zoom_rect,
 };
 
 /// v2: camera setups, run metadata, pauses. v3: point/line trigger markers,
@@ -445,52 +445,82 @@ impl Project {
     /// older builds placed on them (they showed phone videos the way they are
     /// stored) so it stays on the same spots. Returns how many changed.
     pub fn turn_sources(&mut self, shown: &[(SourceId, u16, u32, u32)]) -> usize {
-        let mut turns: Vec<(SourceId, u16)> = Vec::new();
+        let mut turns: Vec<(SourceId, Moved)> = Vec::new();
         for &(id, rotation, width, height) in shown {
             if let Some(s) = self.sources.iter_mut().find(|s| s.id == id)
                 && s.rotation != rotation
             {
-                turns.push((id, (rotation + 360 - s.rotation % 360) % 360));
+                let by = (rotation + 360 - s.rotation % 360) % 360;
+                turns.push((id, Moved::Turned(by)));
                 (s.rotation, s.width, s.height) = (rotation, width, height);
             }
         }
-        if turns.is_empty() {
-            return 0;
+        self.move_marks(&turns);
+        turns.len()
+    }
+
+    /// Takes the bend of these lenses out of the pictures of these videos, or
+    /// with `None` leaves them as filmed. Everything marked on them stays on the
+    /// same spots. Returns how many changed.
+    pub fn set_lenses(&mut self, lenses: &[(SourceId, Option<Lens>)]) -> usize {
+        let mut moves: Vec<(SourceId, Moved)> = Vec::new();
+        for &(id, to) in lenses {
+            if let Some(s) = self.sources.iter_mut().find(|s| s.id == id)
+                && s.lens != to
+            {
+                let from = std::mem::replace(&mut s.lens, to);
+                let aspect = f64::from(s.width) / f64::from(s.height.max(1));
+                moves.push((id, Moved::Lens { from, to, aspect }));
+            }
         }
-        let turn_of = |id: SourceId| turns.iter().find(|t| t.0 == id).map_or(0, |t| t.1);
-        // The shared setup turns too when all the clips it is used for do;
-        // otherwise each turned clip gets a turned copy of its own.
-        let mut users: Vec<u16> = self
+        self.move_marks(&moves);
+        moves.len()
+    }
+
+    /// Moves everything marked on these videos' pictures with them.
+    fn move_marks(&mut self, moves: &[(SourceId, Moved)]) {
+        if moves.is_empty() {
+            return;
+        }
+        let move_of = |id: SourceId| moves.iter().find(|m| m.0 == id).map(|m| m.1);
+        // The shared setup moves too when all the clips it is used for do;
+        // otherwise each clip that does gets a copy of its own.
+        let mut users: Vec<Option<Moved>> = self
             .clips
             .iter()
             .filter(|c| c.setup_override.is_none())
-            .map(|c| turn_of(c.source_video_id))
+            .map(|c| move_of(c.source_video_id))
             .collect();
         if users.is_empty() {
-            users = self.sources.iter().map(|s| turn_of(s.id)).collect();
+            users = self.sources.iter().map(|s| move_of(s.id)).collect();
         }
-        let together = users
-            .first()
-            .copied()
-            .filter(|by| *by != 0 && users.iter().all(|u| u == by));
+        let first = users.first().copied().flatten();
+        let together = first.filter(|by| users.iter().all(|u| u.as_ref() == Some(by)));
         let shared = self.setup.clone();
         if let Some(by) = together {
-            self.setup = shared.clone().turned(by);
+            self.setup = shared.clone().moved(by);
         }
-        let mut clips: Vec<(ClipId, u16)> = Vec::new();
+        // What others see through this very lens is already where it belongs,
+        // as with a second video from the same spot that is only straightened now.
+        let lens_of = |id: SourceId| self.sources.iter().find(|s| s.id == id).map(|s| s.lens);
+        let made_for: Vec<Option<Lens>> = (self.clips.iter())
+            .filter(|c| c.setup_override.is_none() && move_of(c.source_video_id).is_none())
+            .filter_map(|c| lens_of(c.source_video_id))
+            .collect();
+        let fits = |by: Moved| matches!(by, Moved::Lens { to, .. } if made_for.contains(&to));
+        let mut clips: Vec<(ClipId, Moved)> = Vec::new();
         for clip in &mut self.clips {
-            let by = turn_of(clip.source_video_id);
-            if by == 0 {
+            let Some(by) = move_of(clip.source_video_id) else {
                 continue;
-            }
+            };
             clips.push((clip.id, by));
             for k in &mut clip.hull_keys {
-                (k.bow, k.stern) = (k.bow.turned(by), k.stern.turned(by));
+                (k.bow, k.stern) = (by.of(k.bow), by.of(k.stern));
             }
             if let Some(own) = clip.setup_override.take() {
-                clip.setup_override = Some(own.turned(by));
-            } else if together.is_none() && shared != CameraSetup::default() {
-                clip.setup_override = Some(shared.clone().turned(by));
+                clip.setup_override = Some(own.moved(by));
+            } else if together.is_none() && shared != CameraSetup::default() && !fits(by) {
+                clip.setup_override = Some(shared.clone().moved(by));
             }
         }
         let spoken = self.voice_overs.iter_mut().flat_map(|v| &mut v.drawings);
@@ -504,10 +534,16 @@ impl Project {
                 None => together,
             };
             if let Some(by) = by {
-                a.shape.turn(by);
+                a.shape.move_with(by);
             }
         }
-        turns.len()
+        for c in &mut self.clicked_banks {
+            let (a, b) = (move_of(c.a), move_of(c.b));
+            for (p, q) in &mut c.points {
+                *p = a.map_or(*p, |by| by.of(*p));
+                *q = b.map_or(*q, |by| by.of(*q));
+            }
+        }
     }
 
     pub fn load(path: &Path) -> Result<Self> {
@@ -640,7 +676,12 @@ impl Project {
         }
         out.version = out.version_needed();
         let text = serde_json::to_string_pretty(&out)?;
-        crate::sys::write_safely(path, &path.with_extension("json.tmp"), &text)
+        // Through a link, the file it points to is the one replaced.
+        let file = match path.canonicalize() {
+            Ok(file) if path.is_symlink() => file,
+            _ => path.to_path_buf(),
+        };
+        crate::sys::write_safely(&file, &file.with_extension("json.tmp"), &text)
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(fnv1a(text.as_bytes()))
     }
@@ -648,7 +689,7 @@ impl Project {
     /// The oldest version of the file format that knows everything in the
     /// project: an older one would open the file and lose the rest.
     pub fn version_needed(&self) -> u32 {
-        if self.has_banks() {
+        if self.has_banks() || self.sources.iter().any(|s| s.lens.is_some()) {
             PROJECT_FORMAT_VERSION
         } else if self.has_note_times() {
             BEFORE_BANKS
@@ -901,8 +942,8 @@ impl Project {
     /// Whether two clips were filmed from the same spot (same camera setup and
     /// picture size), so one's zoom window fits the other.
     pub fn same_camera(&self, a: &ClipCut, b: &ClipCut) -> bool {
-        let size = |c: &ClipCut| self.clip_source(c).map(|s| (s.width, s.height));
-        self.setup_for(a) == self.setup_for(b) && size(a) == size(b)
+        let picture = |c: &ClipCut| (self.clip_source(c)).map(|s| (s.width, s.height, s.lens));
+        self.setup_for(a) == self.setup_for(b) && picture(a) == picture(b)
     }
 
     /// How layer `index` is framed while a zoom is on.
@@ -1077,6 +1118,22 @@ impl Project {
 mod tests {
     use super::*;
 
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_a_project_stays_one() {
+        let dir = std::env::temp_dir().join(format!("pc-link-{}", std::process::id()));
+        fs::create_dir_all(dir.join("real")).expect("dir");
+        let (file, link) = (dir.join("real/day.json"), dir.join("day.json"));
+        Project::new().save(&file).expect("save");
+        std::os::unix::fs::symlink(&file, &link).expect("link");
+        let mut p = Project::load(&link).expect("load");
+        p.add_source(source("/v/a.mp4", FrameRate::new(25, 1)));
+        p.save(&link).expect("save");
+        assert!(link.is_symlink());
+        assert_eq!(Project::load(&file).expect("load").sources.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn source(path: &str, fps: FrameRate) -> SourceVideo {
         SourceVideo {
             id: SourceId(0),
@@ -1087,6 +1144,7 @@ mod tests {
             width: 1920,
             height: 1080,
             rotation: 0,
+            lens: None,
             relative_path: None,
         }
     }
@@ -1326,6 +1384,7 @@ mod tests {
             width: 1920,
             height: 1080,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let id = p.new_clip_id();
@@ -1414,6 +1473,84 @@ mod tests {
             assert_eq!(p.clips[2].gate_frames.len(), 2);
             assert_eq!(p.sources[0].total_frames, frames);
         }
+    }
+
+    #[test]
+    fn straightening_a_video_moves_what_is_on_it() {
+        use crate::model::HullKeyFrame;
+        let mut p = Project::new();
+        let a = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+        let b = p.add_source(source("/tmp/b.mp4", FrameRate::new(25, 1)));
+        let (ca, cb) = (clip(&mut p, a, 10), clip(&mut p, b, 10));
+        let spot = Pt { x: 0.1, y: 0.2 };
+        p.setup.markers = vec![TriggerMarker::Point {
+            id: 1,
+            name: "Pole".into(),
+            at: spot,
+        }];
+        p.clip_mut(ca).expect("a").hull_keys = vec![HullKeyFrame::manual(3, spot, spot)];
+        p.clicked_banks = vec![ClickedBanks {
+            a: b,
+            b: a,
+            frame_a: 1,
+            frame_b: 2,
+            points: vec![(spot, spot)],
+        }];
+        let before = p.clone();
+        let lens = Some(Lens::new(120.0));
+        assert_eq!(p.set_lenses(&[(a, lens), (b, None)]), 1);
+        assert_eq!((p.sources[0].lens, p.sources[1].lens), (lens, None));
+        let moved = p.clip(ca).expect("a").hull_keys[0].bow;
+        assert!(moved.x < 0.1 && moved.y < 0.2, "further out: {moved:?}");
+        // The spot is shared with a video that stays as it is.
+        let marker = |p: &Project, id| match p.setup_for(p.clip(id).expect("clip")).markers[0] {
+            TriggerMarker::Point { at, .. } => at,
+            TriggerMarker::Line { .. } => unreachable!(),
+        };
+        assert_eq!((marker(&p, ca), marker(&p, cb)), (moved, spot));
+        assert_eq!(p.clicked_banks[0].points, [(spot, moved)]);
+        // An older app would show the marks beside what they mark.
+        assert_eq!((before.app_needed(), p.app_needed()), ("0.3.0", "0.3.0"));
+        p.clicked_banks.clear();
+        assert_eq!(p.app_needed(), "0.3.0");
+        let kept: Project =
+            serde_json::from_str(&serde_json::to_string(&p).expect("write")).expect("read");
+        assert_eq!(kept.sources[0].lens, lens);
+
+        assert_eq!(p.set_lenses(&[(a, lens)]), 0, "only once");
+        assert_eq!(p.set_lenses(&[(a, None)]), 1);
+        let back = p.clip(ca).expect("a").hull_keys[0].bow;
+        assert!((back.x - spot.x).abs() < 1e-5 && (back.y - spot.y).abs() < 1e-5);
+        assert_eq!(p.app_needed(), "0.1.2");
+    }
+
+    #[test]
+    fn a_second_video_from_the_same_spot_joins_the_first_when_straightened() {
+        let mut p = Project::new();
+        let lens = Some(Lens::new(123.0));
+        let a = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+        p.set_lenses(&[(a, lens)]);
+        let ca = clip(&mut p, a, 10);
+        // The gates were set on the straight picture of the first.
+        p.setup.markers = vec![TriggerMarker::Point {
+            id: 1,
+            name: "Pole".into(),
+            at: Pt { x: 0.1, y: 0.2 },
+        }];
+        let b = p.add_source(source("/tmp/b.mp4", FrameRate::new(25, 1)));
+        let cb = clip(&mut p, b, 10);
+        let same = |p: &Project| {
+            let of = |id| p.clip(id).expect("clip");
+            p.same_camera(of(ca), of(cb))
+        };
+        assert!(!same(&p), "one is bent");
+        let setup = p.setup.clone();
+        p.set_lenses(&[(b, lens)]);
+        assert!(p.clip(cb).expect("b").setup_override.is_none());
+        assert!(p.setup == setup && same(&p));
+        // Straightened by another lens, it needs marks of its own.
+        p.set_lenses(&[(b, Some(Lens::new(100.0)))]);
+        assert!(p.clip(cb).expect("b").setup_override.is_some());
     }
 
     #[test]

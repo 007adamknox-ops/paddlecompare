@@ -157,6 +157,7 @@ impl Controller {
                 source.id,
                 TrackJob {
                     path: source.file_path.clone(),
+                    lens: source.lens,
                     start,
                     end,
                     step: self.track_step(),
@@ -209,6 +210,7 @@ impl Controller {
                 source.id,
                 TrackJob {
                     path: source.file_path.clone(),
+                    lens: source.lens,
                     start,
                     end,
                     step: self.track_step(),
@@ -253,6 +255,7 @@ impl Controller {
                 source.id,
                 TrackJob {
                     path: source.file_path.clone(),
+                    lens: source.lens,
                     start,
                     end,
                     step: self.track_step(),
@@ -293,6 +296,7 @@ impl Controller {
             };
             let job = TrackJob {
                 path: source.file_path.clone(),
+                lens: source.lens,
                 start,
                 end: next.frame - 1,
                 step: 0,

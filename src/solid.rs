@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rayon::prelude::*;
 
-use crate::model::{NormRect, Warp};
-use crate::video::{DecodeOptions, RgbaFrame, open_decoder, proxy_cache};
+use crate::model::{Lens, NormRect, Warp};
+use crate::video::{DecodeOptions, RgbaFrame, open_decoder, proxy_cache, straighten};
 
 /// Boats are looked for in a small picture: quick, and wave detail is gone.
 pub const WIDTH: u32 = 480;
@@ -33,6 +33,8 @@ const CALM: f32 = 6.0;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Stretch {
     pub path: PathBuf,
+    /// Whose bend was taken out of it.
+    pub lens: Option<Lens>,
     pub first: u64,
     pub last: u64,
 }
@@ -177,7 +179,7 @@ fn look(key: &Stretch, cancel: &AtomicBool) -> Result<River, String> {
             return Err("cancelled".into());
         }
         // One bad frame does not matter.
-        seen.extend(decoder.frame(f));
+        seen.extend(decoder.frame(f).map(|f| straighten(f, key.lens)));
     }
     River::from_frames(&seen).ok_or_else(|| "the clip is too short".into())
 }
@@ -550,6 +552,7 @@ pub mod tests {
     fn a_clip_that_cannot_be_learned_is_tried_once() {
         let key = Stretch {
             path: "/tmp/solid-boats-no-such-video.mp4".into(),
+            lens: None,
             first: 0,
             last: 50,
         };

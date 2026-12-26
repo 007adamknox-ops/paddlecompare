@@ -119,7 +119,7 @@ A dot on the page name means the 2 s pauses or gate-lock are on.
 | # | Control | What it does |
 |---|---|---|
 | 8 | **Align on Sync 1 / 2 / 3** | Which sync point is `t = 0`. Sync 2 and 3 are only available when every layer has one (set in the Clip Editor). Aligning on a mid-course gate shows how runs compare from that point on. |
-| 9 | **♪ Sync by sound** | For cameras at different spots: lines every layer up with layer 1 on a sound both recorded (start beep, clap, whistle) and sets each layer's frame offset. A report appears with an **Undo** button. |
+| 9 | **♪ Sync by sound** | For cameras at different spots: lines every layer up with layer 1 on a sound both recorded (start beep, clap, whistle) and sets each layer's frame offset, counted from Sync 1 (the view goes back to it). A report appears with an **Undo** button. |
 | 10 | **Slalom 2 s pauses** | Applies the simulated pauses marked in the Clip Editor. Untick to play the runs straight through. |
 | 11 | **Gate-lock** | Re-syncs every layer at each split gate, so each section of the course starts level. Shows section-by-section differences instead of the gap building up. |
 

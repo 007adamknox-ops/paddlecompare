@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use super::*;
 use crate::app::banks_ui::ClickedTile;
 use crate::camera::{self, BankPair, Clicked};
-use crate::model::{ClickedBanks, NormRect, SourceId};
+use crate::model::{ClickedBanks, Lens, NormRect, SourceId};
 
 /// Two layers' videos, the parts of them the clips are, and the frames shown.
 struct Two {
@@ -44,6 +44,14 @@ impl Controller {
         let shown = st.project.comparison.iter().filter(|l| l.visible).count();
         let lowest = lowest_shown(&st.project, &st.compare.samples)?;
         (shown > 1).then(|| st.project.comparison[lowest].clip_id)
+    }
+
+    /// How the picture of each layer is straightened.
+    pub(in crate::app) fn lenses_compared(&self) -> Vec<Option<Lens>> {
+        let st = self.state.borrow();
+        let project = &st.project;
+        let lens = |l: &ComparisonLayer| project.clip_source(project.clip(l.clip_id)?)?.lens;
+        project.comparison.iter().map(lens).collect()
     }
 
     /// `points` with the videos and frames they were clicked in.

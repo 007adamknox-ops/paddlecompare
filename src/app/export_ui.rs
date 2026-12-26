@@ -147,14 +147,24 @@ pub(super) async fn export_path(
         .set_file_name(name)
         .save_file()
         .await?;
-    let mut path = file.path().to_path_buf();
-    // The file dialog asked about replacing the name typed, not this one.
-    let mut unasked = false;
-    if path.extension().is_none() {
-        path.set_extension(ext);
-        unasked = path.exists();
+    Some(with_ending(file.path(), ext))
+}
+
+/// The name typed for a file, with the ending `ext` if it has another or none:
+/// "Run 1.2" is no `.2` file. The second is true if there is a file of that
+/// name already, which the file dialog did not ask about.
+pub(super) fn with_ending(typed: &Path, ext: &str) -> (PathBuf, bool) {
+    if typed
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    {
+        return (typed.to_path_buf(), false);
     }
-    Some((path, unasked))
+    let mut name = typed.as_os_str().to_owned();
+    name.push(format!(".{ext}"));
+    let path = PathBuf::from(name);
+    let unasked = path.exists();
+    (path, unasked)
 }
 
 impl Controller {
@@ -518,6 +528,14 @@ mod tests {
     use crate::render::Wipe;
 
     #[test]
+    fn a_name_with_a_dot_in_it_still_gets_its_ending() {
+        let named = |n: &str| with_ending(Path::new(n), "mp4").0;
+        assert_eq!(named("/v/Run 1.2"), Path::new("/v/Run 1.2.mp4"));
+        assert_eq!(named("/v/run"), Path::new("/v/run.mp4"));
+        assert_eq!(named("/v/run.MP4"), Path::new("/v/run.MP4"));
+    }
+
+    #[test]
     fn a_video_keeps_a_note_for_a_while_and_a_picture_shows_what_is_there() {
         let mut p = Project::new();
         let source = p.add_source(SourceVideo {
@@ -529,6 +547,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let mut clip = ClipCut::new(p.new_clip_id(), source);
@@ -627,6 +646,7 @@ mod tests {
             width: info.width,
             height: info.height,
             rotation: info.rotation,
+            lens: None,
             relative_path: None,
         });
         for _ in 0..runs {
@@ -766,6 +786,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let mut ids = Vec::new();

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, TimerMode};
 
 use super::Controller;
-use crate::model::{ClipCut, ClipId, Project};
+use crate::model::{ClipCut, ClipId, Project, SourceId};
 use crate::{AppBridge, AppWindow};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -82,6 +82,19 @@ impl History {
             let sounds = s.project.sounds_mut().chain(s.draft.note_sounds_mut());
             for v in sounds {
                 crate::voice::files::follow(to, v.sound);
+            }
+        }
+    }
+
+    /// Videos were found in another place: that is no step of its own, and
+    /// undoing what was done before does not lose them again.
+    pub(super) fn videos_found(&mut self, at: &[(SourceId, PathBuf)]) {
+        let steps = self.undo.iter_mut().chain(&mut self.redo);
+        for s in steps.chain(&mut self.current) {
+            for source in &mut s.project.sources {
+                if let Some((_, path)) = at.iter().find(|(id, _)| *id == source.id) {
+                    source.file_path.clone_from(path);
+                }
             }
         }
     }
@@ -187,6 +200,13 @@ impl Controller {
             let settings = settings.clone();
             super::with_controller(|c| super::settings::restore(c, &settings));
         }
+        // The clip comes back with its video: with another one shown, the next
+        // change would make it a part of that.
+        let video = Some(snap.draft.source_video_id).filter(|v| snap.project.source(*v).is_some());
+        let other_video = self.state.borrow().editor.active != video;
+        if other_video {
+            self.stop_editor_playback();
+        }
         {
             let mut st = self.state.borrow_mut();
             let project_changed = st.project != snap.project;
@@ -195,13 +215,19 @@ impl Controller {
             ed.draft = snap.draft;
             ed.editing = snap.editing;
             [ed.mark_in, ed.mark_out, ed.mark_sync] = snap.marks;
+            if other_video {
+                ed.active = video;
+                ed.frame = ed.mark_sync.or(ed.mark_in).unwrap_or(0);
+            }
             ed.points.clear();
             ed.drag = None;
+            ed.grab = None;
             st.dirty |= project_changed;
         }
         self.update_undo_buttons();
         self.push_draft_fields();
         self.refresh_all();
+        self.request_editor_frame();
         self.set_status(if back { "Undone" } else { "Redone" });
     }
 

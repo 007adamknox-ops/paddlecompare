@@ -882,6 +882,7 @@ mod ffmpeg {
                 width: 640,
                 height: 360,
                 rotation: 0,
+                lens: None,
                 relative_path: None,
             });
             let mut c = crate::model::ClipCut::new(p.new_clip_id(), source);

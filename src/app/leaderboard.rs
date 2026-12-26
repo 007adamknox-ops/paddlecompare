@@ -36,6 +36,7 @@ const TITLES: [&str; COLUMNS] = [
 ];
 
 const COLUMNS: usize = 13;
+const PENALTY: usize = 4;
 const RUN: usize = 6;
 /// Only shown when a run has an official time, and then beside the measured
 /// one.
@@ -67,18 +68,23 @@ impl Cell {
         }
     }
 
-    fn cmp(&self, other: &Self) -> Ordering {
+    /// Which of two comes first. Blanks come last, either way round.
+    fn cmp(&self, other: &Self, ascending: bool) -> Ordering {
+        let turned = |o: Ordering| if ascending { o } else { o.reverse() };
         match (self, other) {
             (Cell::Num(a, _), Cell::Num(b, _)) => match (a, b) {
-                (Some(a), Some(b)) => a.total_cmp(b),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
+                (Some(a), Some(b)) => turned(a.total_cmp(b)),
+                (a, b) => b.is_some().cmp(&a.is_some()),
             },
-            _ => self
-                .display()
-                .to_lowercase()
-                .cmp(&other.display().to_lowercase()),
+            _ => {
+                let (a, b) = (
+                    self.display().to_lowercase(),
+                    other.display().to_lowercase(),
+                );
+                a.is_empty()
+                    .cmp(&b.is_empty())
+                    .then_with(|| turned(a.cmp(&b)))
+            }
         }
     }
 }
@@ -202,6 +208,8 @@ fn leaderboard_csv(rows: &[Row], official: bool) -> String {
             fields.push(match &cells[i] {
                 // Paddler and clip.
                 Cell::Text(name) if i < 2 => csv_name(name),
+                // Which gates, and not just how much.
+                c if i == PENALTY => c.display().to_owned(),
                 Cell::Num(Some(v), _) => format!("{v:.3}"),
                 Cell::Num(None, s) if s == "—" => String::new(),
                 c => c.display().to_owned(),
@@ -231,18 +239,26 @@ fn leaderboard_csv(rows: &[Row], official: bool) -> String {
     out
 }
 
-/// Seconds behind the best split at each gate, one curve per run in table
-/// order. Gates are those of the first row that has splits; runs on another
-/// course are left out. Returns curves `(points, colour, label)` with x in
-/// 0..1, and the gate labels (start first).
 /// Curves `(points, colour index, label)`, gate labels, largest gap.
 type GateGaps = (Vec<(Vec<(f64, f64)>, usize, String)>, Vec<String>, f64);
 
+/// The gates of the run with a time at the most of them, the first such. A run
+/// that lacks one must not hide it for all the others.
+pub(super) fn gates_timed<'a>(runs: impl Iterator<Item = &'a Vec<SplitTime>>) -> Vec<&'a str> {
+    let most = runs.reduce(|a, b| if b.len() > a.len() { b } else { a });
+    let splits = most.into_iter().flatten();
+    splits.map(|s| s.gate.as_str()).collect()
+}
+
+/// Seconds behind the best split at each gate, one curve per run in table
+/// order. Gates are those of the first row with the most splits; runs on another
+/// course are left out. Returns curves `(points, colour, label)` with x in
+/// 0..1, and the gate labels (start first).
 pub(super) fn gate_gap_curves(rows: &[(String, Vec<SplitTime>)]) -> GateGaps {
-    let Some((_, first)) = rows.iter().find(|(_, s)| !s.is_empty()) else {
+    let gates = gates_timed(rows.iter().map(|(_, s)| s));
+    if gates.is_empty() {
         return (Vec::new(), Vec::new(), 0.0);
-    };
-    let gates: Vec<&str> = first.iter().map(|s| s.gate.as_str()).collect();
+    }
     let best: Vec<Option<f64>> = gates
         .iter()
         .map(|g| {
@@ -428,13 +444,9 @@ impl Controller {
         else {
             return;
         };
-        let mut path = file.path().to_path_buf();
-        if path.extension().is_none() {
-            path.set_extension("csv");
-            // The file dialog asked about the name as typed, not this one.
-            if !self.may_replace(std::iter::once(path.as_path())).await {
-                return;
-            }
+        let (path, unasked) = super::export_ui::with_ending(file.path(), "csv");
+        if unasked && !self.may_replace(std::iter::once(path.as_path())).await {
+            return;
         }
         // A byte-order mark lets Excel read names with accents as UTF-8.
         let (sources, official) = {
@@ -506,7 +518,7 @@ impl Controller {
                 })
                 .collect::<Vec<_>>()
                 .join(" · ");
-            let penalty = clip.run.penalty_label();
+            let penalty = clip.run.penalty_seconds();
             let split_list = s.splits.clone();
             rows.push((
                 clip.id,
@@ -515,7 +527,7 @@ impl Controller {
                     Cell::Text(clip.name.clone()),
                     Cell::Text(clip.run.discipline.label().to_owned()),
                     Cell::Text(clip.run.boat_class.label().to_owned()),
-                    Cell::Text(penalty),
+                    Cell::Num(Some(penalty), clip.run.penalty_label()),
                     Cell::Text(splits),
                     num(s.run_time, |t| format!("{t:.2}")),
                     num(s.total_time, |t| format!("{t:.2}")),
@@ -531,10 +543,7 @@ impl Controller {
         fill_gaps(&mut rows);
 
         let (col, asc) = st.leaderboard_sort;
-        rows.sort_by(|a, b| {
-            let o = a.1[col].cmp(&b.1[col]);
-            if asc { o } else { o.reverse() }
-        });
+        rows.sort_by(|a, b| a.1[col].cmp(&b.1[col], asc));
         rows
     }
 
@@ -783,6 +792,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let kinds = [GateKind::Start, GateKind::Split, GateKind::Finish];
@@ -874,5 +884,45 @@ mod tests {
         fill_gaps(&mut rows);
         let shown: Vec<&str> = rows.iter().map(|r| r.1[8].display()).collect();
         assert_eq!(shown, ["+1.50", "fastest", "fastest", "fastest", "—"]);
+    }
+
+    #[test]
+    fn blanks_come_last_and_penalties_by_their_seconds() {
+        let sorted = |cells: &[Cell], ascending| {
+            let mut cells = cells.to_vec();
+            cells.sort_by(|a, b| a.cmp(b, ascending));
+            let shown = cells.iter().map(|c| c.display().to_owned());
+            shown.collect::<Vec<_>>().join(" ")
+        };
+        let speed = |v| num(v, |v| v.to_string());
+        let speeds = [None, Some(9.5), Some(12.0)].map(speed);
+        assert_eq!(sorted(&speeds, true), "9.5 12 —");
+        assert_eq!(sorted(&speeds, false), "12 9.5 —");
+        let names = ["", "ben", "Ana"].map(|n| Cell::Text(n.into()));
+        assert_eq!(sorted(&names, true), "Ana ben ");
+        assert_eq!(sorted(&names, false), "ben Ana ");
+        let penalties = [(50.0, "G9+50"), (4.0, "G1+4"), (0.0, "Clean")];
+        let penalties = penalties.map(|(s, t)| Cell::Num(Some(s), t.into()));
+        assert_eq!(sorted(&penalties, false), "G9+50 G1+4 Clean");
+    }
+
+    #[test]
+    fn a_run_without_a_time_at_a_gate_does_not_hide_the_others() {
+        let run = |times: &[(&str, f64)]| {
+            let splits = times.iter().map(|&(gate, seconds)| SplitTime {
+                gate: gate.into(),
+                seconds,
+                segment_mps: None,
+            });
+            (String::new(), splits.collect::<Vec<_>>())
+        };
+        let rows = [
+            run(&[("Finish", 60.0)]),
+            run(&[("Gate 2", 30.0), ("Finish", 61.0)]),
+            run(&[("Gate 2", 31.0), ("Finish", 62.0)]),
+        ];
+        let (curves, gates, most) = gate_gap_curves(&rows);
+        assert_eq!(gates, ["Start", "Gate 2", "Finish"]);
+        assert_eq!((curves.len(), most), (3, 2.0));
     }
 }

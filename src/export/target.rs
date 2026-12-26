@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context, Result, bail};
 
+use crate::sys::rename_patiently;
+
 /// A file being written. Dropped before [`commit`](Self::commit) it goes
 /// again and the destination stays as it was.
 pub struct PartFile {
@@ -83,21 +85,6 @@ impl Written {
             name(&self.path)
         ))
     }
-}
-
-/// Virus scanners on Windows look into a new file for a moment, and it cannot
-/// be renamed meanwhile.
-fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
-    let tries = if cfg!(windows) { 8 } else { 1 };
-    let mut result = std::fs::rename(from, to);
-    for _ in 1..tries {
-        if result.is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        result = std::fs::rename(from, to);
-    }
-    result
 }
 
 /// `run (2).mp4` beside `run.mp4`, or the next number not taken.

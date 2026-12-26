@@ -82,7 +82,8 @@ fn list(dir: &Path) -> Vec<(String, PathBuf)> {
             Some((saved.name, p))
         })
         .collect();
-    out.sort_by_key(|(n, _)| n.to_lowercase());
+    // Always the same order: a setup is chosen by its place in it.
+    out.sort_by_key(|(n, file)| (n.to_lowercase(), file.clone()));
     out
 }
 

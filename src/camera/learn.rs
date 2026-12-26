@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{Path, Watch, step_for};
 use crate::solid::Stretch;
-use crate::video::{DecodeOptions, open_decoder};
+use crate::video::{DecodeOptions, open_decoder, straighten};
 
 /// Paths kept in memory (up to about 15 megabytes each).
 const KEEP: usize = 12;
@@ -64,7 +64,8 @@ fn look(key: &Stretch, cancel: &AtomicBool, progress: impl Fn(f32)) -> Result<Pa
             if cancel.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
             }
-            pictures.push(decoder.frame(f).map_err(|e| e.to_string())?);
+            let picture = decoder.frame(f).map_err(|e| e.to_string())?;
+            pictures.push(straighten(picture, key.lens));
         }
         watch.add(&pictures);
         progress((done * AT_ONCE + some.len()) as f32 / frames.len() as f32);

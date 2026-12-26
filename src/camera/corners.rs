@@ -363,14 +363,13 @@ fn compare_all(these: &[Corner], others: &[Corner]) -> Nearest {
 
 /// Two places of the same thing, in picture widths.
 pub type Pair = ((f64, f64), (f64, f64));
-/// A corner of one picture and the one of another that looks the same.
-pub type Match = (usize, usize);
+/// A corner of one picture and the one of another that looks the same. There
+/// are never more than [`super::CORNERS`].
+pub type Match = (u16, u16);
+/// Where a corner is, in picture widths.
+pub type Spot = (f32, f32);
 
 impl Corners {
-    pub fn len(&self) -> usize {
-        self.all.len()
-    }
-
     pub fn tall(&self) -> f64 {
         self.tall
     }
@@ -386,15 +385,19 @@ impl Corners {
             .filter(|(i, (first, second, at))| {
                 back[*at].1 == *i && apart(*first) < CLEARLY_BEST * apart(*second)
             })
-            .map(|(i, (_, _, at))| (i, *at))
+            .map(|(i, (_, _, at))| (i as u16, *at as u16))
             .collect()
     }
 
-    /// Where the corners of these matches are in either picture.
-    pub fn places(&self, other: &Self, matches: &[Match]) -> Vec<Pair> {
-        let place = |c: &Corner| (f64::from(c.x), f64::from(c.y));
-        (matches.iter())
-            .map(|&(i, j)| (place(&self.all[i]), place(&other.all[j])))
-            .collect()
+    pub fn spots(&self) -> Vec<Spot> {
+        self.all.iter().map(|c| (c.x, c.y)).collect()
     }
+}
+
+/// Where the corners of these matches are in either picture.
+pub fn places(one: &[Spot], other: &[Spot], matches: &[Match]) -> Vec<Pair> {
+    let place = |&(x, y): &Spot| (f64::from(x), f64::from(y));
+    (matches.iter())
+        .map(|&(i, j)| (place(&one[usize::from(i)]), place(&other[usize::from(j)])))
+        .collect()
 }

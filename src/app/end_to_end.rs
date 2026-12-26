@@ -25,6 +25,9 @@ use crate::{
 
 const DIR: &str = "RVC_TEST_DIR";
 
+mod any_order;
+mod together;
+
 /// A test video with a tone; `false` if there is no ffmpeg program here.
 fn video(path: &Path, picture: &str, rate: u32, seconds: u32, tone: u32) -> bool {
     Command::new("ffmpeg")
@@ -78,7 +81,8 @@ fn program(path: &Path, script: &str) {
 /// loop per process, and the app's folders are chosen by environment
 /// variables. `prepare` fills the test's folder first.
 fn run_apart(name: &str, prepare: impl FnOnce(&Path) -> bool) {
-    let dir = env::temp_dir().join(format!("rvc-{name}-{}", std::process::id()));
+    let folder = name.replace("::", "-");
+    let dir = env::temp_dir().join(format!("rvc-{folder}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("bin")).expect("dir");
     if !prepare(&dir) {
@@ -2729,6 +2733,95 @@ fn closing() {
     .expect("event loop");
     slint::run_event_loop_until_quit().expect("event loop");
     println!("SESSION COMPLETE");
+}
+
+#[test]
+fn a_gopro_video_is_straightened_with_its_marks() {
+    run_apart("straightening", |dir| {
+        let (wide, plain) = (dir.join("wide.mp4"), dir.join("plain.mp4"));
+        let made = video(&wide, "640x360", 25, 2, 440) && video(&plain, "640x360", 25, 2, 440);
+        if made {
+            crate::video::gopro::tests::claim(&wide, b'W', 123.2);
+        }
+        made
+    });
+}
+
+#[test]
+#[ignore = "run by a_gopro_video_is_straightened_with_its_marks"]
+fn straightening() {
+    play(|dir| async move { straightening_script(&dir).await });
+}
+
+async fn straightening_script(dir: &Path) {
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let e = app.ui.global::<EditorBridge>();
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    let videos = ["plain", "wide"].map(|v| dir.join(format!("{v}.mp4")));
+    app.c.spawn(move |c| c.import_paths(videos.to_vec()));
+    until("the offer", || a.get_notice_can_straighten()).await;
+    let told = a.get_notice();
+    assert!(
+        told.contains("“wide.mp4” was") && told.contains("HERO8 Black"),
+        "{told}"
+    );
+
+    // Marked before, in a clip that is not saved yet.
+    e.invoke_select_source(1);
+    until("the video", || e.get_lens_note().contains("123°")).await;
+    assert!(!e.get_lens_on());
+    let spot = Pt::new(0.2, 0.3);
+    let key = HullKeyFrame::manual(0, spot, Pt::new(0.5, 0.5));
+    (app.c.state.borrow_mut().editor.draft).upsert_hull_key(key);
+    until("the picture", || e.get_frame().size().width > 0).await;
+    let picture = || e.get_frame().to_rgba8().expect("picture");
+    wait(200).await;
+    let filmed = picture();
+
+    a.invoke_straighten_found();
+    assert!(a.get_notice().is_empty() && app.status().starts_with("Straightened 1 video"));
+    assert!(e.get_lens_on() && (e.get_lens_degrees() - 123.0).abs() < 0.1);
+    assert_eq!(app.project().sources[0].lens, None);
+    let bow = |app: &App| app.c.state.borrow().editor.draft.hull_keys[0].bow;
+    let moved = bow(&app);
+    // 0.6 of the way out at 61.5°: 1.14 times as far from the middle.
+    let off = (moved.x - 0.158).abs() + (moved.y - 0.272).abs();
+    assert!(off < 0.002, "{moved:?}");
+    assert!(app.project().clips.is_empty(), "nothing was added");
+    let changed = || picture().as_bytes() != filmed.as_bytes();
+    until("the straight picture", changed).await;
+
+    // What was under the mark is under it now.
+    let colour = |p: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, at: Pt| {
+        let (w, h) = (p.width() as f32, p.height() as f32);
+        let i = (at.y * h) as usize * p.width() as usize + (at.x * w) as usize;
+        let c = p.as_slice()[i];
+        [c.r, c.g, c.b].map(i32::from)
+    };
+    let (was, now) = (colour(&filmed, spot), colour(&picture(), moved));
+    let off: i32 = was.iter().zip(now).map(|(a, b)| (a - b).abs()).sum();
+    assert!(off < 60, "{was:?} became {now:?}");
+
+    // By hand, for a video that says nothing about its lens.
+    e.invoke_select_source(0);
+    assert!(e.get_lens_note().is_empty() && !e.get_lens_on());
+    e.invoke_set_straightened(true);
+    assert!(e.get_lens_on() && app.status().contains("slider"));
+    e.set_lens_degrees(90.0);
+    e.invoke_lens_edited();
+    let degrees = |app: &App| {
+        app.project().sources[0]
+            .lens
+            .map(crate::model::Lens::degrees)
+    };
+    assert_eq!(degrees(&app), Some(90));
+    app.c.end_undo_step();
+    e.invoke_set_straightened(false);
+    assert_eq!(degrees(&app), None);
+    a.invoke_undo();
+    assert_eq!(degrees(&app), Some(90));
+    until("the panel", || e.get_lens_on()).await;
 }
 
 #[test]

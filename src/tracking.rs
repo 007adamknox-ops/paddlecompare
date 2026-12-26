@@ -23,9 +23,9 @@ use std::thread;
 use rayon::prelude::*;
 
 use crate::camera;
-use crate::model::{HullKeyFrame, NormRect, Pt, Warp};
+use crate::model::{HullKeyFrame, Lens, NormRect, Pt, Warp};
 use crate::solid::{self, Mask, River, Stretch};
-use crate::video::{DecodeOptions, RgbaFrame, open_decoder};
+use crate::video::{DecodeOptions, RgbaFrame, open_decoder, straighten};
 
 /// When a match is good, and when the boat counts as lost.
 struct Limits {
@@ -132,6 +132,8 @@ const MIN_PX: f64 = 4.0;
 #[derive(Debug, Clone)]
 pub struct TrackJob {
     pub path: PathBuf,
+    /// Whose bend is taken out of the pictures.
+    pub lens: Option<Lens>,
     pub start: HullKeyFrame,
     /// Last source frame to track to (inclusive). Below `start` when tracking backwards.
     pub end: u64,
@@ -889,6 +891,7 @@ fn run(job: &TrackJob, cancel: &AtomicBool, sink: &impl Fn(TrackEvent)) -> Strin
     // The camera may not have stood still, or the clip may be too short.
     let key = Stretch {
         path: job.path.clone(),
+        lens: job.lens,
         first: job.clip.0,
         last: job.clip.1,
     };
@@ -897,7 +900,8 @@ fn run(job: &TrackJob, cancel: &AtomicBool, sink: &impl Fn(TrackEvent)) -> Strin
         Ok(d) => d,
         Err(e) => return format!("Tracking failed: {e}"),
     };
-    let frame_at = |n: u64| decoder.frame(n).ok();
+    let shown = |frame| straighten(frame, job.lens);
+    let frame_at = |n: u64| decoder.frame(n).ok().map(shown);
     if let Some(river) = river {
         let still = StillCamera(&river);
         return follow(job, cancel, sink, still, frame_at);
@@ -918,7 +922,7 @@ fn run(job: &TrackJob, cancel: &AtomicBool, sink: &impl Fn(TrackEvent)) -> Strin
     );
     match (path, small) {
         (Ok(path), Ok(mut small)) => {
-            let moving = MovingCamera::new(&path, job.clip, |n| small.frame(n).ok());
+            let moving = MovingCamera::new(&path, job.clip, |n| small.frame(n).ok().map(shown));
             follow(job, cancel, sink, moving, frame_at)
         }
         _ => follow(job, cancel, sink, UnknownCamera, frame_at),
@@ -1490,6 +1494,7 @@ mod tests {
     ) -> (Vec<HullKeyFrame>, String) {
         let job = TrackJob {
             path: PathBuf::new(),
+            lens: None,
             start: HullKeyFrame::manual(0, ends.0, ends.1),
             end: frames,
             step: 5,
