@@ -25,6 +25,7 @@ export {
     OverlayPath, OverlayLabel, TimelineTick, HudLine, GraphSeries
 } from "bridge.slint";
 export { NotesBridge, NoteItem, NoteRun, NoteArea, NoteText } from "notes_bridge.slint";
+export { ShapeBridge } from "shape_bridge.slint";
 export { VoiceBridge, VoiceItem } from "voice_bridge.slint";
 export { ResultsBridge, ResultRow, ResultRun, ResultClip } from "results_bridge.slint";
 
@@ -139,7 +140,7 @@ export component AppWindow inherits Window {
             if !SettingsBridge.open: Rectangle {
                 vertical-stretch: 1;
                 ClipEditor { active: root.current-tab == 0; visible: self.active; roomy: root.width >= 1300px; }
-                ComparisonView { active: root.current-tab == 1; visible: self.active; roomy: root.width >= 1500px; }
+                ComparisonView { active: root.current-tab == 1; visible: self.active; room: root.width; }
                 Leaderboard { active: root.current-tab == 2; visible: self.active; }
             }
 

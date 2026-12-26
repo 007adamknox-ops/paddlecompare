@@ -782,6 +782,7 @@ mod ffmpeg {
         let views = std::iter::once(&talk.view).chain(talk.changes.iter().map(|c| &c.view));
         ExportJob {
             kind,
+            output: opts.output,
             sources,
             count: (talk.seconds * rate).ceil() as usize,
             fps,

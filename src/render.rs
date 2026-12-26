@@ -37,8 +37,13 @@ pub struct LayerSpec {
     /// Strobe ghosts: earlier source frames drawn faintly over this layer,
     /// oldest first.
     pub ghosts: Vec<Ghost>,
-    /// Zoom-follow crop (normalised) shown instead of the whole frame.
+    /// Where in its tile the picture is, if it does not fill it: there are
+    /// black bars beside it.
+    pub fit: Option<NormRect>,
+    /// The part (normalised) shown instead of the whole frame.
     pub crop: Option<NormRect>,
+    /// `crop` moves with the boat.
+    pub follows: bool,
     /// Shown as another camera saw it: where the things in that view are in
     /// this layer's frame. `crop` is then a part of that view.
     pub warp: Option<Warp>,
@@ -148,12 +153,22 @@ pub struct CompositeSpec {
     pub layout: Layout,
     /// Number of tiles in tiled layouts.
     pub tiles: usize,
+    /// How large a tile is; `None` = as the picture of the lowest layer.
+    pub space: Option<Space>,
     /// Cap on the composited canvas width (live preview); exports leave it
     /// unset and render every tile at full source resolution.
     pub max_width: Option<u32>,
     /// Picture-in-picture: one layer's zoom-follow crop shown in a corner
     /// window over the full view.
     pub inset: Option<Inset>,
+}
+
+/// As large as this part of the picture of the layer `lane`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Space {
+    pub lane: usize,
+    pub w: f64,
+    pub h: f64,
 }
 
 /// A corner window showing part of one layer, enlarged.
@@ -165,9 +180,10 @@ pub struct Inset {
 }
 
 /// Where the inset window sits on the canvas, normalised: bottom-right, a
-/// third of the width (less if the canvas is short), with a small margin.
-pub fn inset_rect(canvas_w: f64, canvas_h: f64, src_w: f64, src_h: f64) -> NormRect {
-    let aspect = src_h / src_w.max(1.0);
+/// third of the width (less if the canvas is short), with a small margin. It
+/// has the shape of a picture of `w × h`.
+pub fn inset_rect(canvas_w: f64, canvas_h: f64, w: f64, h: f64) -> NormRect {
+    let aspect = h / w.max(1.0);
     let iw = (0.34 * canvas_w).min(0.45 * canvas_h / aspect);
     let ih = iw * aspect;
     let m = 0.02 * canvas_h;
@@ -212,6 +228,30 @@ struct DecodedLayer<'a> {
     shift: (i32, i32),
     /// Earlier frames drawn faintly over it.
     ghosts: Vec<(RgbaFrame, Ghost)>,
+}
+
+impl DecodedLayer<'_> {
+    /// The part that is shown, moved along with the shake of the camera.
+    fn crop(&self) -> Option<NormRect> {
+        let part = self.spec.crop?;
+        Some(NormRect {
+            x: part.x + self.shift.0 as f32 / self.frame.width.max(1) as f32,
+            y: part.y + self.shift.1 as f32 / self.frame.height.max(1) as f32,
+            ..part
+        })
+    }
+}
+
+/// The size of a tile in pixels; `None` if there is no picture.
+fn tile_size(spec: &CompositeSpec, decoded: &[DecodedLayer<'_>]) -> Option<(u32, u32)> {
+    let first = decoded.first()?;
+    let Some(space) = spec.space else {
+        return Some((first.frame.width, first.frame.height));
+    };
+    let like = decoded.iter().find(|d| d.spec.lane == space.lane);
+    let frame = &like.unwrap_or(first).frame;
+    let side = |n: u32, part: f64| ((f64::from(n) * part).round() as u32).max(1);
+    Some((side(frame.width, space.w), side(frame.height, space.h)))
 }
 
 /// Canvas size and tiling of one composite.
@@ -260,9 +300,23 @@ impl Canvas {
     /// Size of the area a layer fills.
     fn fill_size(&self, layer: &LayerSpec) -> (u32, u32) {
         self.tiles_of(layer).map_or((self.width, self.height), |t| {
-            let (_, _, w, h) = self.tile(t.start);
+            let (_, _, w, h) = self.spot(layer, t.start);
             (w as u32, h as u32)
         })
+    }
+
+    /// Pixel rectangle of the layer's picture in tile `slot`.
+    fn spot(&self, layer: &LayerSpec, slot: usize) -> (usize, usize, usize, usize) {
+        let (x, y, w, h) = self.tile(slot);
+        let Some(fit) = layer.fit else {
+            return (x, y, w, h);
+        };
+        let along = |from: f32, size: f32, n: usize| {
+            let size = ((size * n as f32).round() as usize).clamp(1.min(n), n);
+            (((from * n as f32).round() as usize).min(n - size), size)
+        };
+        let ((fx, fw), (fy, fh)) = (along(fit.x, fit.w, w), along(fit.y, fit.h, h));
+        (x + fx, y + fy, fw, fh)
     }
 
     /// Opacity, blending and area of the `i`th visible layer, once for each
@@ -282,7 +336,7 @@ impl Canvas {
                 (1.0, BlendMode::Normal)
             };
             let region = |t| {
-                let (x, y, w, h) = self.tile(t);
+                let (x, y, w, h) = self.spot(layer, t);
                 Region::Tile { x, y, w, h }
             };
             return tiles.map(|t| (opacity, blend, region(t))).collect();
@@ -404,9 +458,11 @@ impl Renderer {
 
     /// Decoder lane for a layer's playback. A zoom-follow crop enlarges a small
     /// part of the picture, so a zoomed layer decodes at full resolution even
-    /// when the rest of the preview uses a smaller size.
+    /// when the rest of the preview uses a smaller size. A part of another shape
+    /// that is as large as it can be is not enlarged.
     pub fn play_lane(&self, layer: &LayerSpec) -> Lane {
-        if layer.crop.is_some() && self.pool.options().max_width.is_some() {
+        let enlarged = |c: NormRect| c.w.max(c.h) < 0.999;
+        if layer.crop.is_some_and(enlarged) && self.pool.options().max_width.is_some() {
             Lane::Sharp(layer.lane)
         } else {
             Lane::Layer(layer.lane)
@@ -432,26 +488,21 @@ impl Renderer {
         self.keep_decoders_for(spec, sharp.map(|(k, _)| k));
 
         let (decoded, sharp, errors) = self.decode_layers(spec, sharp);
-        let canvas = Canvas::new(
-            spec,
-            decoded.first().map(|d| (d.frame.width, d.frame.height))?,
-        );
+        let canvas = Canvas::new(spec, tile_size(spec, &decoded)?);
         let (width, height) = (canvas.width, canvas.height);
 
-        // Zoomed layers: cut out the crop and scale it to the area it fills.
-        const WHOLE: NormRect = NormRect {
-            x: 0.0,
-            y: 0.0,
-            w: 1.0,
-            h: 1.0,
-        };
-        let zoom = |frame: &RgbaFrame, layer: &LayerSpec, warp: Option<Warp>| {
-            let (w, h) = canvas.fill_size(layer);
-            match (warp, layer.crop) {
+        // Cut out the part that is shown and scale it to the area it fills.
+        const WHOLE: NormRect = NormRect::WHOLE;
+        let zoom = |frame: &RgbaFrame, d: &DecodedLayer<'_>, warp: Option<Warp>| {
+            let (w, h) = canvas.fill_size(d.spec);
+            match (warp, d.crop()) {
                 (Some(warp), crop) => {
                     compositor::resample_through(frame, crop.unwrap_or(WHOLE), &warp, w, h)
                 }
                 (None, Some(crop)) => compositor::resample_crop(frame, crop, w, h),
+                (None, None) if d.spec.fit.is_some() => {
+                    compositor::resample_crop(frame, WHOLE, w, h)
+                }
                 (None, None) => frame.clone(),
             }
         };
@@ -459,10 +510,10 @@ impl Renderer {
             .iter()
             .map(|d| {
                 (
-                    zoom(&d.frame, d.spec, d.spec.warp),
+                    zoom(&d.frame, d, d.spec.warp),
                     d.ghosts
                         .iter()
-                        .map(|(g, how)| zoom(g, d.spec, how.warp))
+                        .map(|(g, how)| zoom(g, d, how.warp))
                         .collect(),
                 )
             })
@@ -483,12 +534,14 @@ impl Renderer {
 
         let mut inputs: Vec<LayerInput<'_>> = Vec::new();
         for (i, (layer, (frame, ghosts))) in decoded.iter().zip(&pictures).enumerate() {
-            // Undo the measured shake, converted from layer pixels to canvas pixels.
+            // Undo the measured shake, converted from layer pixels to canvas
+            // pixels. A part of the picture was already cut out with it.
+            let (dx, dy) = layer.crop().map_or(layer.shift, |_| (0, 0));
             let offset = (
-                -(layer.shift.0 as f32) * width as f32 / frame.width as f32,
-                -(layer.shift.1 as f32) * height as f32 / frame.height as f32,
+                -(dx as f32) * width as f32 / layer.frame.width as f32,
+                -(dy as f32) * height as f32 / layer.frame.height as f32,
             );
-            let crop = layer.spec.crop.unwrap_or(WHOLE);
+            let crop = layer.crop().unwrap_or(WHOLE);
             let boat = boats[i].as_ref().map(|mask| Boat { mask, crop });
             for (opacity, blend, region) in canvas.placements(layer.spec, i, spec.wipe) {
                 inputs.push(LayerInput {
@@ -607,7 +660,7 @@ impl Renderer {
             match result {
                 Ok((frame, extras)) => {
                     // A zoom-follow crop already follows the boat; stabilising too would fight it.
-                    let shift = if spec.stabilize && layer.crop.is_none() {
+                    let shift = if spec.stabilize && !layer.follows {
                         self.shift_for(layer, &frame)
                     } else {
                         (0, 0)
@@ -636,8 +689,8 @@ fn draw_inset(pixels: &mut [u8], (width, height): (u32, u32), frame: &RgbaFrame,
     let r = inset_rect(
         f64::from(width),
         f64::from(height),
-        f64::from(frame.width),
-        f64::from(frame.height),
+        f64::from(frame.width) * f64::from(crop.w),
+        f64::from(frame.height) * f64::from(crop.h),
     );
     let (x0, y0) = (
         (r.x * width as f32) as usize,

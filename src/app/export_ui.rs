@@ -111,6 +111,7 @@ fn export_job(
     let count = usize::try_from(hi - lo + 1).unwrap_or(0) + plan.added();
     ExportJob {
         kind,
+        output: opts.output,
         sources,
         count,
         fps: project.master_fps(),

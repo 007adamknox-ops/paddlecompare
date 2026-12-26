@@ -26,6 +26,7 @@ use crate::{
 const DIR: &str = "RVC_TEST_DIR";
 
 mod any_order;
+mod shapes;
 mod together;
 
 /// A test video with a tone; `false` if there is no ffmpeg program here.
@@ -3184,6 +3185,7 @@ async fn jobs_script(dir: &Path) {
     let spec = super::compare::build_compare_frame(&app.project(), 0, &app.c.compare_opts()).spec;
     let slow_export = ExportJob {
         kind: ExportKind::Png(out.clone()),
+        output: Default::default(),
         sources: app.project().source_paths(),
         count: 1,
         fps: crate::model::FrameRate::new(25, 1),

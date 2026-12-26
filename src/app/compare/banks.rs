@@ -42,7 +42,7 @@ impl Controller {
     pub(in crate::app) fn lowest_clip(&self) -> Option<ClipId> {
         let st = self.state.borrow();
         let shown = st.project.comparison.iter().filter(|l| l.visible).count();
-        let lowest = lowest_shown(&st.project, &st.compare.samples)?;
+        let lowest = st.project.lowest_shown(&st.compare.samples)?;
         (shown > 1).then(|| st.project.comparison[lowest].clip_id)
     }
 
@@ -96,7 +96,7 @@ impl Controller {
     pub(in crate::app) fn forget_clicked_here(&self) -> bool {
         let mut st = self.state.borrow_mut();
         let st = &mut *st;
-        let Some(lowest) = lowest_shown(&st.project, &st.compare.samples) else {
+        let Some(lowest) = st.project.lowest_shown(&st.compare.samples) else {
             return false;
         };
         let mut any = false;
@@ -112,7 +112,7 @@ impl Controller {
     pub(super) fn has_clicked_here(&self) -> bool {
         let st = self.state.borrow();
         let samples = &st.compare.samples;
-        let Some(lowest) = lowest_shown(&st.project, samples) else {
+        let Some(lowest) = st.project.lowest_shown(samples) else {
             return false;
         };
         (lowest + 1..st.project.comparison.len())
@@ -126,10 +126,13 @@ impl Controller {
         let Some(tile) = self.tile_under(p, &opts) else {
             return;
         };
-        let (Some(clip), Some((x, y, w, h))) = (tile.clip, tile.rect) else {
+        let (Some(clip), Some(picture)) = (tile.clip, tile.rect) else {
             return;
         };
-        let view = Pt::new((p.x - x) / w.max(1e-6), (p.y - y) / h.max(1e-6));
+        let view = picture.frame_to_view(p);
+        if !(0.0..=1.0).contains(&view.x) || !(0.0..=1.0).contains(&view.y) {
+            return; // on the bar beside it
+        }
         self.mark_clicked(ClickedTile {
             clip,
             is_lowest: self.lowest_clip() == Some(clip),
@@ -141,14 +144,12 @@ impl Controller {
     pub(super) fn show_marks(&self, bundle: &mut FrameBundle, opts: &CompareOpts) {
         let tiles: Vec<(ClipId, NormRect, Option<NormRect>)> = {
             let st = self.state.borrow();
-            let slots = tile_slots(&st.project, &bundle.samples, opts.layout);
-            let count = slots.iter().flatten().count().max(1);
-            (st.project.comparison.iter().zip(&slots))
-                .zip(&bundle.samples)
-                .filter_map(|((layer, slot), sample)| {
-                    let (x, y, w, h) = opts.layout.tile_rect((*slot)?, count);
+            let places = Places::new(&st.project, &bundle.samples, opts.layout);
+            (st.project.comparison.iter().zip(&bundle.samples))
+                .enumerate()
+                .filter_map(|(i, (layer, sample))| {
                     let crop = sample.and_then(|s| s.crop);
-                    Some((layer.clip_id, NormRect { x, y, w, h }, crop))
+                    Some((layer.clip_id, places.picture_of(i)?, crop))
                 })
                 .collect()
         };

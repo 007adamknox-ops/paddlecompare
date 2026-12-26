@@ -6,6 +6,7 @@ import { EditorBridge, EditorTool } from "../bridge.slint";
 import { EvenTool, ToolButton, ToolPanel, PanelCaption } from "../widgets/tool_bar.slint";
 import { Theme } from "../theme.slint";
 import { Accent, EditorTab } from "rows.slint";
+import { ShapeBridge } from "../shape_bridge.slint";
 
 export component ZoomTab inherits EditorTab {
     ToolPanel {
@@ -29,12 +30,12 @@ export component ZoomTab inherits EditorTab {
                 clicked => { EditorBridge.set-zoom-enabled(!EditorBridge.zoom-enabled); root.refocus(); }
             }
             ToolButton {
-                tip: "Show the zoom crop as a box on the video here";
+                tip: "Show the part that is shown in the comparison as a box on the video here";
                 icon: "▭";
                 text: "Preview";
                 accent: Accent.telemetry;
-                enabled: EditorBridge.zoom-enabled;
-                active: EditorBridge.zoom-preview && EditorBridge.zoom-enabled;
+                enabled: EditorBridge.zoom-enabled || ShapeBridge.clip > 0;
+                active: EditorBridge.zoom-preview && self.enabled;
                 clicked => { EditorBridge.zoom-preview = !EditorBridge.zoom-preview; EditorBridge.zoom-edited(); root.refocus(); }
             }
         }

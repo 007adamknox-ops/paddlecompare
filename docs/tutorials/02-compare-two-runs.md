@@ -56,6 +56,8 @@ In the tool row above the video, pick **Layout**:
 
 ![Side by side](../images/side-by-side-telestrator.jpg)
 
+The list beside the layouts gives all runs one picture shape, such as a square or 3:4, so that more of each boat fits beside the others. Each run follows its own boat once it is [tracked](04-track-boat-speed-pitch.md); see [Picture shapes](../reference/overlay-compare.md#picture-shapes).
+
 Go back with **▣ Overlay**.
 
 ## 6. Watch it big

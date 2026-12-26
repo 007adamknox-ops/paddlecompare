@@ -1,0 +1,38 @@
+// A list of picture shapes, with a field for one that is not in it.
+
+import { ComboBox, LineEdit } from "std-widgets.slint";
+import { ShapeBridge } from "../shape_bridge.slint";
+
+export component ShapePicker inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <[string]> choices;
+    in-out property <int> index;
+    in-out property <string> text;
+    callback picked();
+    callback typed();
+    // Enter in the field.
+    callback done();
+
+    spacing: 6px;
+    ComboBox {
+        accessible-label: name;
+        Tooltip { text: @markdown("\{root.tip}"); }
+        horizontal-stretch: 1;
+        min-width: 0px;
+        enabled: root.enabled;
+        model: choices;
+        current-index <=> root.index;
+        selected => { root.picked(); }
+    }
+    if choices.length > 0 && index == choices.length - 1: LineEdit {
+        accessible-label: name + ", width to height";
+        width: 76px;
+        enabled: root.enabled;
+        placeholder-text: ShapeBridge.hint;
+        text <=> root.text;
+        edited => { root.typed(); }
+        accepted => { root.typed(); root.done(); }
+    }
+}

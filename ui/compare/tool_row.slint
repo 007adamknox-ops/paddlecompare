@@ -9,10 +9,16 @@ import { FocusRing } from "../widgets/keys.slint";
 import { TabStrip } from "../widgets/tab_strip.slint";
 import { Theme } from "../theme.slint";
 import { Accent } from "shared.slint";
+import { ShapeBridge } from "../shape_bridge.slint";
+import { ShapePicker } from "../widgets/shape_picker.slint";
 
 // One layout choice in the VIEW bar.
 component LayoutButton inherits ToolButton {
     in property <int> index;
+    in property <string> name;
+    in property <bool> named;
+    text: named ? name : "";
+    label: name;
     accent: Accent.view;
     active: CompareBridge.layout == index;
     clicked => {
@@ -46,8 +52,13 @@ component Divider inherits Rectangle {
 }
 
 export component CompareToolRow inherits Rectangle {
+    // How wide the window is.
+    in property <length> room;
     // Room for the drawing tools' names as well as their icons.
-    in property <bool> roomy;
+    property <bool> roomy: room >= 1500px;
+    // What the layout tools need with all their names.
+    property <bool> typing: ShapeBridge.compare == ShapeBridge.compare-choices.length - 1;
+    property <bool> layout-names: room >= 1080px + (CompareBridge.ghosts-enabled ? 270px : 0px) + (typing ? 82px : 0px);
     // Gives keyboard focus back to the comparison after a click.
     callback refocus();
 
@@ -79,7 +90,7 @@ export component CompareToolRow inherits Rectangle {
             ];
             marks: [
                 pen != TeleTool.none,
-                CompareBridge.layout != 0 || CompareBridge.ghosts-enabled || CompareBridge.zoom-inset,
+                CompareBridge.layout != 0 || ShapeBridge.compare > 0 || CompareBridge.ghosts-enabled || CompareBridge.zoom-inset,
                 CompareBridge.wipe-enabled || CompareBridge.loupe-enabled || CompareBridge.stabilize,
                 false,
             ];
@@ -144,13 +155,24 @@ export component CompareToolRow inherits Rectangle {
         if CompareBridge.tool-group == 1: HorizontalLayout {
             spacing: 5px;
             alignment: start;
-            LayoutButton { tip: "Stack the clips on top of each other with opacity and blend modes"; index: 0; icon: "▣"; text: "Overlay"; }
-            LayoutButton { tip: "Show each clip in its own column"; index: 1; icon: "◫"; text: "Side by side"; }
-            LayoutButton { tip: "Show each clip in its own row"; index: 2; icon: "⬓"; text: "Top / bottom"; }
-            LayoutButton { tip: "Show the clips in a grid"; index: 3; icon: "⊞"; text: "Grid"; }
-            LayoutButton { tip: "Compare the base clip with each other clip in turn: A with B next to A with C"; index: 4; icon: "⧉⧉"; text: "Pairs"; }
+            LayoutButton { tip: "Stack the clips on top of each other with opacity and blend modes"; index: 0; icon: "▣"; name: "Overlay"; named: root.layout-names; }
+            LayoutButton { tip: "Show each clip in its own column"; index: 1; icon: "◫"; name: "Side by side"; named: root.layout-names; }
+            LayoutButton { tip: "Show each clip in its own row"; index: 2; icon: "⬓"; name: "Top / bottom"; named: root.layout-names; }
+            LayoutButton { tip: "Show the clips in a grid"; index: 3; icon: "⊞"; name: "Grid"; named: root.layout-names; }
+            LayoutButton { tip: "Compare the base clip with each other clip in turn: A with B next to A with C"; index: 4; icon: "⧉⧉"; name: "Pairs"; named: root.layout-names; }
+            ShapePicker {
+                width: (root.roomy ? 170px : 142px) + (root.typing ? 82px : 0px);
+                name: "Shape of all pictures";
+                tip: "Give every run the same picture shape here. The clips keep their own";
+                choices: ShapeBridge.compare-choices;
+                index <=> ShapeBridge.compare;
+                text <=> ShapeBridge.compare-text;
+                picked => { ShapeBridge.compare-picked(); }
+                typed => { ShapeBridge.compare-typed(); }
+                done => { root.refocus(); }
+            }
             Divider {}
-            InspectToggle { tip: "Strobe: faint copies of earlier frames show the boat's path"; icon: "⁂"; text: "Ghosts"; accent: Accent.view; on <=> CompareBridge.ghosts-enabled; }
+            InspectToggle { tip: "Strobe: faint copies of earlier frames show the boat's path"; icon: "⁂"; text: root.layout-names ? "Ghosts" : ""; label: "Ghosts"; accent: Accent.view; on <=> CompareBridge.ghosts-enabled; }
             if CompareBridge.ghosts-enabled: HorizontalLayout {
                 spacing: 4px;
                 Text { width: self.preferred-width; text: "×"; color: Theme.muted; vertical-alignment: center; }
@@ -161,7 +183,7 @@ export component CompareToolRow inherits Rectangle {
                     value <=> CompareBridge.ghost-count;
                     edited => { CompareBridge.toggles-changed(); }
                 }
-                Text { width: self.preferred-width; text: "every"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                if root.layout-names: Text { width: self.preferred-width; text: "every"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
                 SpinBox { accessible-label: "Frames between ghosts";
                     width: 104px;
                     minimum: 1;
@@ -171,7 +193,7 @@ export component CompareToolRow inherits Rectangle {
                 }
                 if root.roomy: Text { width: self.preferred-width; text: "frames"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
             }
-            InspectToggle { tip: "Show a zoomed layer in a corner window (picture-in-picture) and keep the main view whole"; icon: "⧉"; text: "Zoom in corner"; on <=> CompareBridge.zoom-inset; }
+            InspectToggle { tip: "Show a zoomed layer in a corner window (picture-in-picture) and keep the main view whole"; icon: "⧉"; text: root.layout-names ? "Zoom in corner" : ""; label: "Zoom in corner"; on <=> CompareBridge.zoom-inset; }
         }
         if CompareBridge.tool-group == 2: HorizontalLayout {
             spacing: 5px;

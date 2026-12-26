@@ -2,10 +2,13 @@
 //! point (marker, gate or waterline end, water-feature vertex, ROI corner, or
 //! the bow/stern keyframe on this frame) grabs it and dragging moves it.
 
-use crate::model::{CameraSetup, HullKeyFrame, NormRect, Pt, TriggerMarker};
+use slint::ComponentHandle;
+
+use crate::model::{CameraSetup, Framing, HullKeyFrame, NormRect, Pt, TriggerMarker};
 use crate::overlay::Scene;
 
 use super::Controller;
+use super::editor::view::shown_part;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Handle {
@@ -19,6 +22,8 @@ pub(super) enum Handle {
     /// The draft's bow & stern key on this frame; `true` = bow. Not by its
     /// index: the tracker may be adding others.
     Hull(u64, bool),
+    /// The box around the part of the picture that is shown.
+    Shape,
 }
 
 /// Grab radius as a fraction of the frame height.
@@ -130,7 +135,7 @@ pub(super) fn move_handle(setup: &mut CameraSetup, h: Handle, p: Pt) {
                 setup.stabilize_roi = Some(NormRect::from_corners(opposite, p));
             }
         }
-        Handle::Hull(..) => {}
+        Handle::Hull(..) | Handle::Shape => {}
     }
 }
 
@@ -164,9 +169,48 @@ impl Controller {
             return false;
         }
         let (w, h) = self.frame_dims();
-        let grabbed = hit(&self.current_handles(), p, w, h);
+        let point = hit(&self.current_handles(), p, w, h);
+        let grabbed = point.or_else(|| self.grab_shape(p).then_some(Handle::Shape));
         self.state.borrow_mut().editor.grab = grabbed;
         grabbed.is_some()
+    }
+
+    /// Whether `p` is in the box around the part that is shown, and that box can
+    /// be moved: it is on the video and does not follow the boat.
+    fn grab_shape(&self, p: Pt) -> bool {
+        let shown = (self.ui.upgrade())
+            .is_some_and(|ui| ui.global::<crate::EditorBridge>().get_zoom_preview());
+        let mut st = self.state.borrow_mut();
+        let st = &mut *st;
+        let ed = &mut st.editor;
+        let source = ed.active.and_then(|id| st.project.source(id));
+        let Some(part) = source.and_then(|s| shown_part(ed, s)) else {
+            return false;
+        };
+        let at = part.rect.frame_to_view(p);
+        if !shown || part.follows || !(0.0..=1.0).contains(&at.x) || !(0.0..=1.0).contains(&at.y) {
+            return false;
+        }
+        let middle = part.rect.view_to_frame(Pt::new(0.5, 0.5));
+        ed.grab_from = Pt::new(middle.x - p.x, middle.y - p.y);
+        true
+    }
+
+    /// Moves the box around the part that is shown, as far as the picture goes.
+    fn drag_shape(&self, p: Pt) {
+        let (w, h) = self.frame_dims();
+        let (own, from) = {
+            let ed = &self.state.borrow().editor;
+            (ed.draft.framing, ed.grab_from)
+        };
+        let Some(own) = own else { return };
+        let (pw, ph) = own.shape.largest_in(w, h);
+        let within = |at: f32, size: f64| {
+            let half = size as f32 / 2.0;
+            at.clamp(half, 1.0 - half)
+        };
+        let at = Pt::new(within(p.x + from.x, pw), within(p.y + from.y, ph));
+        self.set_framing(Some(Framing { at, ..own }));
     }
 
     pub(super) fn drag_handle(&self, p: Pt) -> bool {
@@ -189,6 +233,9 @@ impl Controller {
             }
             self.commit_draft();
             self.mark_dirty();
+        } else if h == Handle::Shape {
+            self.drag_shape(p);
+            return true;
         } else {
             let p = Pt::new(p.x, p.y);
             self.edit_setup(|s| move_handle(s, h, p));

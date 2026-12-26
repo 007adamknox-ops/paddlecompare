@@ -5,7 +5,7 @@ mod calibration;
 mod clips;
 mod playback;
 mod triggers;
-mod view;
+pub(super) mod view;
 
 use clips::new_draft;
 
@@ -22,7 +22,7 @@ use crate::engine::EditorJob;
 use crate::model::kinematics::{detect_crossings, hull_at, pitch_deg};
 use crate::model::{
     BoatClass, Calibration, ClipCut, ClipId, CopyParts, Discipline, GateKind, MAX_ZOOM,
-    PenaltyStatus, Pt, RunMetadata, SourceId, TriggerMarker, ZoomMode, ZoomPath, zoom_rect,
+    PenaltyStatus, Pt, RunMetadata, SourceId, TriggerMarker, ZoomMode, ZoomPath, part_shown,
 };
 use crate::overlay::{HullStyle, SetupLayers, hull_scene, setup_scene};
 use crate::{

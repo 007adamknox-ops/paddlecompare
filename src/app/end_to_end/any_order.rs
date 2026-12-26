@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::model::{ClipCut, ClipId, SourceId};
-use crate::{EditorTool, SettingsBridge};
+use crate::{EditorTool, SettingsBridge, ShapeBridge};
 
 /// Numbers that look random, and are the same every time.
 struct Dice(u64);
@@ -63,6 +63,7 @@ impl App {
         let k = self.ui.global::<CompareBridge>();
         let l = self.ui.global::<LeaderboardBridge>();
         let s = self.ui.global::<SettingsBridge>();
+        let b = self.ui.global::<ShapeBridge>();
         let (r, q, x, y, on) = (d.row(), d.row(), d.part(), d.part(), d.yes());
         let words = ["", "Gate", "Ä b/c \"x\"", "12,5", "0", "-3", "abc", "1e9"];
         let word: slint::SharedString = words[d.below(8) as usize].into();
@@ -221,6 +222,13 @@ impl App {
                     e.set_zoom_factor(1.0 + y * 7.0);
                     e.invoke_zoom_edited()
                 },
+                "shape" => { b.set_clip(r.clamp(0, 9)); b.invoke_clip_picked() },
+                "typed shape" => {
+                    b.set_clip(9);
+                    b.set_clip_text(if on { "5:7".into() } else { word.clone() });
+                    b.invoke_clip_typed()
+                },
+                "boat place" => { b.set_boat_x(x); b.set_boat_y(y); b.invoke_boat_moved() },
                 "straighten" => e.invoke_set_straightened(on),
                 "lens" => {
                     e.set_lens_degrees(60.0 + x * 100.0);
@@ -264,6 +272,18 @@ impl App {
                 "undo drawing" => k.invoke_tele_undo(),
                 "no drawings" => k.invoke_tele_clear(),
                 "layout" => { k.set_layout(r.clamp(0, 4)); k.invoke_toggles_changed() },
+                "shapes" => { b.set_compare(r.clamp(0, 10)); b.invoke_compare_picked() },
+                "typed shapes" => {
+                    b.set_compare(10);
+                    b.set_compare_text(if on { "2:3".into() } else { word.clone() });
+                    b.invoke_compare_typed()
+                },
+                "one shape" => { s.set_one_shape(i32::from(on)); s.invoke_changed() },
+                "export shape" => {
+                    b.set_export(r.clamp(0, 9));
+                    b.set_export_size(q.clamp(0, 4));
+                    b.invoke_export_picked()
+                },
                 "display" => {
                     k.set_pauses_enabled(on);
                     k.set_gate_lock(x > 0.5);

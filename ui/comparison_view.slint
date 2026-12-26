@@ -22,7 +22,9 @@ import { CompareToolRow } from "compare/tool_row.slint";
 export component ComparisonView inherits Rectangle {
     in property <bool> active;
     // Wide enough for named drawing tools.
-    in property <bool> roomy;
+    // How wide the window is.
+    in property <length> room;
+    property <bool> roomy: room >= 1500px;
     forward-focus: keys;
     property <[int]> zooms: [2, 4, 6, 8];
 
@@ -52,7 +54,7 @@ export component ComparisonView inherits Rectangle {
         VerticalLayout {
             padding: 8px;
             spacing: 8px;
-            CompareToolRow { roomy: root.roomy; refocus => { keys.focus(); } }
+            CompareToolRow { room: root.room; refocus => { keys.focus(); } }
 
             HorizontalLayout {
                 vertical-stretch: 1;

@@ -14,11 +14,15 @@ What changed for people who use PaddleCompare, newest first.
 - **Straight pictures from a GoPro.** Takes out the bend of a wide-angle lens. The app
   offers it for videos straight from the camera; edited videos have a switch and a
   slider on the *Zoom* page. Everything you marked moves along.
+- **Picture shapes.** Give a run a square, 4:3, 3:4, 9:16 or any other shape on the
+  *Clip* page. The picture follows the tracked boat, or you drag it to its place. In
+  Overlay & Compare one shape can count for all runs, and an exported video can have a
+  shape and size of its own, for example 9:16 for phones.
 - **Updates on Fedora.** The RPM now adds its own update source, so later versions come
   with your system's other updates. This version has to be installed by hand once more.
 
-Projects with straightened videos, clicked points, or voice-overs that show matched
-backgrounds need this version. All others open as before.
+Projects with picture shapes, straightened videos, clicked points, or voice-overs that
+show matched backgrounds need this version. All others open as before.
 
 ### Fixed
 

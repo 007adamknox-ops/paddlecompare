@@ -74,6 +74,8 @@ Exports use what you see: the layout, layers, overlays, HUD, notes and drawings.
 
 - To export only part of the comparison, move the playhead to the start and click **[ In** on the **Export** page, then to the end and click **Out ]**. The label shows the range; **✕** goes back to the whole comparison.
 
+- For a phone or a social network, pick a **Shape** on the **Export** page, such as *9:16 (phone)*. What does not fit gets black bars. To fill it, give the runs an upright shape too: the list in the tool row's **Layout** group does it for all of them.
+
 ## 6. Export
 
 All export buttons are on the **Export** page of the left-hand panel. Each asks where to save the file.

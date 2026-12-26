@@ -52,9 +52,10 @@ While a tool is in hand, a blue hint at the top of the **Course** and **Boat** p
 | 3 | **Out** · **Set [O]** · **Go** | The clip's last frame (`O`). |
 | 4 | **Sync 1** · **Set [G]** · **Go** | The main sync point, called `t = 0`. In Overlay & Compare every clip is lined up on this frame. Usually the bow crossing the start line, or the start beep. Key `G`. |
 | 5 | **Sync 2**, **Sync 3** · **Set** · **Go** · **✕** | Optional extra sync points, for example a mid-course gate and the finish. Overlay & Compare can line clips up on these instead, when every clip has one. **✕** clears it. |
-| 6 | **Mark 2 s Slalom Pause [P]** | Marks (or removes, when the playhead is on one) a simulated 2-second pause at this frame. In Overlay & Compare the clip freezes there for 2 s while the clock keeps running, so you can see what a 2 s penalty costs. The amber text counts the pauses. |
-| 7 | **Mark stroke [S]** · **Find strokes** | Marks a paddle stroke (a blade entering the water, left or right) on this frame. Mark the strokes of a run to get its stroke rate. **Find strokes** finds them between In and Out automatically, from the GoPro motion sensor in original camera files, or from the boat's track. Check them afterwards. The blue text shows the count and strokes per minute. |
-| 8 | **Save clip / Update clip** · **Copy to…** · **New** | **Save clip** stores the marks and run details as a new clip (needs In and Out). When editing an existing clip, changes apply live and the button reads **Update clip**. **Copy to…** copies this clip's details or marks to other clips, see [below](#copying-to-other-clips). **New** starts another clip from the same video and keeps the paddler details. |
+| 6 | **Shape** | The shape of this run's picture in Overlay & Compare and in exports: *As filmed*, a common one such as 1:1 or 9:16, or one you type. See [below](#picture-shape). |
+| 7 | **Mark 2 s Slalom Pause [P]** | Marks (or removes, when the playhead is on one) a simulated 2-second pause at this frame. In Overlay & Compare the clip freezes there for 2 s while the clock keeps running, so you can see what a 2 s penalty costs. The amber text counts the pauses. |
+| 8 | **Mark stroke [S]** · **Find strokes** | Marks a paddle stroke (a blade entering the water, left or right) on this frame. Mark the strokes of a run to get its stroke rate. **Find strokes** finds them between In and Out automatically, from the GoPro motion sensor in original camera files, or from the boat's track. Check them afterwards. The blue text shows the count and strokes per minute. |
+| 9 | **Save clip / Update clip** · **Copy to…** · **New** | **Save clip** stores the marks and run details as a new clip (needs In and Out). When editing an existing clip, changes apply live and the button reads **Update clip**. **Copy to…** copies this clip's details or marks to other clips, see [below](#copying-to-other-clips). **New** starts another clip from the same video and keeps the paddler details. |
 
 **Notes at a Moment**
 
@@ -62,8 +63,8 @@ Remarks that belong to one moment of the run, such as *late on the left stroke*:
 
 | # | Control | What it does |
 |---|---|---|
-| 9 | **Write note here… [A]** | Opens a small field over the video for a note at the current frame. `Enter` saves it, `Esc` leaves it. On a frame that has a note the button reads **Change note… [A]** and opens that one; saving it empty removes it. In the field you can also [speak the note, freeze the video and set the time](overlay-compare.md#the-note-field). Notes must lie between In and Out. While the field is open, `A` puts the keyboard back in it. |
-| 10 | The list | The notes of this clip in order, each with its time from the sync point. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. A note that is no longer in the clip because In or Out was moved says *outside In and Out*. It stays in this list, but the comparison, exports and reports leave it out until it is in the clip again. |
+| 10 | **Write note here… [A]** | Opens a small field over the video for a note at the current frame. `Enter` saves it, `Esc` leaves it. On a frame that has a note the button reads **Change note… [A]** and opens that one; saving it empty removes it. In the field you can also [speak the note, freeze the video and set the time](overlay-compare.md#the-note-field). Notes must lie between In and Out. While the field is open, `A` puts the keyboard back in it. |
+| 11 | The list | The notes of this clip in order, each with its time from the sync point. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. A note that is no longer in the clip because In or Out was moved says *outside In and Out*. It stays in this list, but the comparison, exports and reports leave it out until it is in the clip again. |
 
 Only `Esc` and **Cancel** throw away what you typed. If you save the clip, open another clip or video, change the tab or close the project while the field is open, the note is written first. **Track all clips** waits with the next clip until the field is closed.
 
@@ -73,11 +74,27 @@ While the video plays, a note shows at the bottom of the picture for as long as 
 
 | # | Control | What it does |
 |---|---|---|
-| 11 | **Paddler** | The athlete's name. Used by the leaderboard, HUD and filters. |
-| 12 | **Discipline** | *Slalom*, *Wildwater Sprint* or *Wildwater Classic*. |
-| 13 | **Boat class** | *K1*, *C1*, *Kayak Cross* or *Other*. The boat length used by speed calibration comes from this (K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m). |
-| 14 | **Gate** · **+2 touch** · **+50 miss** | Per-gate judging. Pick the gate number and click **+2 touch** or **+50 miss**; the number moves on to the next gate. Each penalty appears as a chip (for example **G2 +2 ✕**); click a chip to remove it. The total is shown beside the chips. With no per-gate penalties, a single **Run penalty** box (Clean / +2s / +50s) is shown instead. |
-| 15 | **Notes** | Free text about the whole run, for example water level or wind. |
+| 12 | **Paddler** | The athlete's name. Used by the leaderboard, HUD and filters. |
+| 13 | **Discipline** | *Slalom*, *Wildwater Sprint* or *Wildwater Classic*. |
+| 14 | **Boat class** | *K1*, *C1*, *Kayak Cross* or *Other*. The boat length used by speed calibration comes from this (K1/C1 slalom 3.5 m, wildwater K1 4.5 m, wildwater C1 4.3 m). |
+| 15 | **Gate** · **+2 touch** · **+50 miss** | Per-gate judging. Pick the gate number and click **+2 touch** or **+50 miss**; the number moves on to the next gate. Each penalty appears as a chip (for example **G2 +2 ✕**); click a chip to remove it. The total is shown beside the chips. With no per-gate penalties, a single **Run penalty** box (Clean / +2s / +50s) is shown instead. |
+| 16 | **Notes** | Free text about the whole run, for example water level or wind. |
+
+#### Picture shape
+
+A run beside others often needs only a part of its picture. Pick a **Shape** and the clip shows the largest part of the video that has it. The video file is not changed, and tracking always looks at the whole picture.
+
+![A 3:4 shape that follows the boat, and two runs in that shape side by side](../images/picture-shapes.jpg)
+
+*Left: the part that is shown, as a box in the Clip Editor. Right: two runs in 3:4, side by side.*
+
+- **As filmed** is what every clip starts with. **Type your own…** opens a field: write a shape like *5:7*, or a number like *1.85* for 1.85 times as wide as high.
+- **▭ Preview** on the **Zoom** page draws the part that is shown as a blue box on the video. It goes on by itself when you pick a shape.
+- **Without a track** the box stays in one place. Drag it to the run.
+- **With a track** the picture follows the boat. Two sliders say where in the picture the boat is kept, for example at the left, with room in front of it. **Smoothing** on the Zoom page counts here too.
+- To come closer than the shape alone does, add a [zoom path](#zoom-page). It gets the same shape.
+
+What happens when the runs have different shapes is described in [Overlay & Compare](overlay-compare.md#picture-shapes). A project with picture shapes needs version 0.3.0 or newer.
 
 #### Copying to other clips
 
