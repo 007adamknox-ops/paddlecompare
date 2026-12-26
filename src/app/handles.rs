@@ -16,8 +16,9 @@ pub(super) enum Handle {
     Horizon(bool),
     /// ROI corner: 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left.
     Roi(u8),
-    /// Index into the draft's hull keys; `true` = bow.
-    Hull(usize, bool),
+    /// The draft's bow & stern key on this frame; `true` = bow. Not by its
+    /// index: the tracker may be adding others.
+    Hull(u64, bool),
 }
 
 /// Grab radius as a fraction of the frame height.
@@ -42,14 +43,11 @@ fn roi_corner(r: NormRect, c: u8) -> Pt {
 }
 
 /// Every grabbable point with its position.
-pub(super) fn setup_handles(
-    setup: &CameraSetup,
-    hull: Option<(usize, &HullKeyFrame)>,
-) -> Vec<(Handle, Pt)> {
+pub(super) fn setup_handles(setup: &CameraSetup, hull: Option<&HullKeyFrame>) -> Vec<(Handle, Pt)> {
     let mut v = Vec::new();
-    if let Some((i, k)) = hull {
-        v.push((Handle::Hull(i, true), k.bow));
-        v.push((Handle::Hull(i, false), k.stern));
+    if let Some(k) = hull {
+        v.push((Handle::Hull(k.frame, true), k.bow));
+        v.push((Handle::Hull(k.frame, false), k.stern));
     }
     for (i, m) in setup.markers.iter().enumerate() {
         match m {
@@ -156,12 +154,7 @@ impl Controller {
             .setup_override
             .as_ref()
             .unwrap_or(&st.project.setup);
-        let hull = ed
-            .draft
-            .hull_keys
-            .iter()
-            .enumerate()
-            .find(|(_, k)| k.frame == ed.frame);
+        let hull = ed.draft.hull_keys.iter().find(|k| k.frame == ed.frame);
         setup_handles(setup, hull)
     }
 
@@ -180,11 +173,18 @@ impl Controller {
         let Some(h) = self.state.borrow().editor.grab else {
             return false;
         };
-        if let Handle::Hull(i, bow) = h {
+        if let Handle::Hull(frame, bow) = h {
             {
                 let mut st = self.state.borrow_mut();
-                if let Some(k) = st.editor.draft.hull_keys.get_mut(i) {
-                    if bow { k.bow = p } else { k.stern = p }
+                let mut keys = st.editor.draft.hull_keys.iter_mut();
+                if let Some(k) = keys.find(|k| k.frame == frame) {
+                    if bow {
+                        k.bow = p
+                    } else {
+                        k.stern = p
+                    }
+                    // Placed by hand from now on, and not one to check or smooth.
+                    k.score = None;
                 }
             }
             self.commit_draft();

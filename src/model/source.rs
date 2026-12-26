@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::Lens;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SourceId(pub u64);
@@ -141,6 +143,9 @@ pub struct SourceVideo {
     /// phones record it. 0 in projects from before the app did this.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: u16,
+    /// The wide-angle lens whose bend is taken out of the picture, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<Lens>,
     /// Where the video is relative to the project file: only filled in when
     /// saving, so a project folder can be moved with its videos.
     #[serde(default, skip_serializing_if = "Option::is_none")]

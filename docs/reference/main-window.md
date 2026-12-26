@@ -30,7 +30,7 @@ The strip along the bottom shows what just happened on the left. On the right is
 
 Banners appear under the toolbar when something needs your attention.
 
-**Notice banner (blue).** Tells you about something the app did or could not do, for example that it corrected the frame rate of some videos when opening an older project, or that videos are missing. Depending on the message it offers **Save now** (keep the fix), **Locate…** (find moved videos; others in the same new folder are found automatically) and **Dismiss**.
+**Notice banner (blue).** Tells you about something the app did or could not do, for example that it corrected the frame rate of some videos when opening an older project, or that videos are missing. Depending on the message it offers **Save now** (keep the fix), **Locate…** (find moved videos; others in the same new folder are found automatically), **Straighten** (new videos were filmed with a GoPro's wide lens; see [straight pictures from a GoPro](clip-editor.md#straight-pictures-from-a-gopro)) and **Dismiss**.
 
 ![Notice banner](../images/banner-notice.png)
 

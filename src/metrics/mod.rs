@@ -294,8 +294,8 @@ fn run(pending: &Mutex<Pending>, wake: &Receiver<()>, sink: &impl Fn(MetricsEven
                 break;
             }
             let frames = pool
-                .frame(ka, &job.a.path, fa)
-                .and_then(|a| Ok((a, pool.frame(kb, &job.b.path, fb)?)));
+                .frame(ka, &job.a.path, None, fa)
+                .and_then(|a| Ok((a, pool.frame(kb, &job.b.path, None, fb)?)));
             match frames {
                 Ok((a, b)) => {
                     let (psnr, ssim) = compare(&a, &b);

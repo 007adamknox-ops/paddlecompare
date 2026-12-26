@@ -157,6 +157,9 @@ export global AppBridge {
     in property <bool> notice-can-save;
     // The notice is about videos that moved: offer to find them.
     in property <bool> notice-can-locate;
+    // The notice is about videos from a wide-angle camera: offer to straighten them.
+    in property <bool> notice-can-straighten;
+    callback straighten-found();
     callback locate-missing();
     callback dismiss-notice();
     // A new version of the app: 0 none, 1 to download, 2 ready to install,
@@ -418,6 +421,13 @@ export global EditorBridge {
     in-out property <bool> zoom-preview: true;
     callback set-zoom-enabled(bool);
     callback zoom-edited();
+    // The bend of a wide-angle lens taken out of this video's picture.
+    in property <bool> lens-on;
+    in-out property <float> lens-degrees: 120;
+    in property <string> lens-note;           // what the camera wrote about it
+    callback set-straightened(bool);
+    callback lens-edited();
+    callback lens-released();
     // Auto-split the active source into runs by motion.
     in property <bool> splitting;
     in property <float> split-progress;

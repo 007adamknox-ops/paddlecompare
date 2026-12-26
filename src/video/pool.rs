@@ -1,10 +1,10 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use super::{DecodeError, DecodeOptions, FrameDecoder, RgbaFrame, open_decoder};
-use crate::model::SourceId;
+use super::{DecodeError, DecodeOptions, FrameDecoder, RgbaFrame, open_decoder, straighten};
+use crate::model::{Lens, SourceId};
 
 /// Which consumer owns a decoder. Each comparison layer gets its own lane, so
 /// two clips cut from the *same* source don't thrash one decoder with seeks.
@@ -28,7 +28,9 @@ pub struct DecoderKey {
 
 pub struct DecoderPool {
     options: DecodeOptions,
-    decoders: HashMap<DecoderKey, Box<dyn FrameDecoder>>,
+    /// With the file each one reads: the next project numbers its videos from
+    /// one again, and a video that was moved keeps its number.
+    decoders: HashMap<DecoderKey, (PathBuf, Box<dyn FrameDecoder>)>,
     /// Decoders the view on screen reads from; they get most of the memory.
     active: Vec<DecoderKey>,
 }
@@ -37,6 +39,8 @@ pub struct DecoderPool {
 pub struct FrameRequest<'a> {
     pub key: DecoderKey,
     pub path: &'a Path,
+    /// Whose bend is taken out of the pictures.
+    pub lens: Option<Lens>,
     pub index: u64,
     /// Further frames of the same video shown with it (strobe ghosts).
     pub extras: Vec<u64>,
@@ -116,7 +120,7 @@ impl DecoderPool {
             .count();
         let hidden = self.decoders.keys().filter(kept).count() - shown;
         let spare = if hidden > 0 { total / 8 } else { 0 };
-        for (key, decoder) in &mut self.decoders {
+        for (key, (_, decoder)) in &mut self.decoders {
             decoder.set_cache_budget(match key.lane {
                 Lane::Reference(_) => 0,
                 _ if is_active(key) => (total - spare) / shown.max(1),
@@ -129,11 +133,13 @@ impl DecoderPool {
         &mut self,
         key: DecoderKey,
         path: &Path,
+        lens: Option<Lens>,
         index: u64,
     ) -> Result<RgbaFrame, DecodeError> {
         let request = FrameRequest {
             key,
             path,
+            lens,
             index,
             extras: Vec::new(),
         };
@@ -144,21 +150,24 @@ impl DecoderPool {
     }
 
     /// Decodes several layers' frames at once, one per decoder, in request order.
-    pub fn frames(
+    pub fn frames<'a>(
         &mut self,
-        requests: Vec<FrameRequest<'_>>,
+        requests: Vec<FrameRequest<'a>>,
     ) -> Vec<Result<FrameSet, DecodeError>> {
         let options = self.options;
         // Each decoder leaves the map while a thread works with it.
         let jobs: Vec<_> = requests
             .into_iter()
-            .map(|r| (self.decoders.remove(&r.key), r))
+            .map(|r| {
+                let open = self.decoders.remove(&r.key);
+                (open.filter(|(p, _)| p == r.path).map(|(_, d)| d), r)
+            })
             .collect();
         let opened = jobs.iter().any(|(d, _)| d.is_none());
-        let run = |(decoder, r): (Option<Box<dyn FrameDecoder>>, FrameRequest<'_>)| {
+        let run = |(decoder, r): (Option<Box<dyn FrameDecoder>>, FrameRequest<'a>)| {
             let mut decoder = match decoder.map_or_else(|| Self::open(options, r.key, r.path), Ok) {
                 Ok(d) => d,
-                Err(e) => return (r.key, None, Err(e)),
+                Err(e) => return (r, None, Err(e)),
             };
             let mut frame = decoder.frame(r.index);
             // The graphics card can stop answering, as after the computer
@@ -182,11 +191,11 @@ impl DecoderPool {
                 let extras = r
                     .extras
                     .iter()
-                    .map(|&i| decoder.extra_frame(i).ok())
+                    .map(|&i| Some(straighten(decoder.extra_frame(i).ok()?, r.lens)))
                     .collect();
-                (frame, extras)
+                (straighten(frame, r.lens), extras)
             });
-            (r.key, Some(decoder), result)
+            (r, Some(decoder), result)
         };
         let done: Vec<_> = if jobs.len() > 1 {
             jobs.into_par_iter().map(run).collect()
@@ -195,9 +204,9 @@ impl DecoderPool {
         };
         let results = done
             .into_iter()
-            .map(|(key, decoder, result)| {
+            .map(|(r, decoder, result)| {
                 if let Some(d) = decoder {
-                    self.decoders.insert(key, d);
+                    self.decoders.insert(r.key, (r.path.to_path_buf(), d));
                 }
                 result
             })
@@ -212,7 +221,7 @@ impl DecoderPool {
     pub fn prefetch(&mut self, key: DecoderKey, forward: bool) -> bool {
         self.decoders
             .get_mut(&key)
-            .is_some_and(|d| d.prefetch(forward).unwrap_or(false))
+            .is_some_and(|(_, d)| d.prefetch(forward).unwrap_or(false))
     }
 
     /// Closes decoders whose key no longer passes `keep` (e.g. removed layers).
@@ -227,9 +236,48 @@ impl DecoderPool {
 
 #[cfg(all(test, feature = "ffmpeg"))]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
+
+    /// Two projects both have a first video, and a moved one keeps its number.
+    #[test]
+    fn a_video_with_the_number_of_another_is_opened_anew() {
+        crate::video::init_backend().expect("video");
+        let dir = std::env::temp_dir().join(format!("pc-pool-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let videos = ["red", "blue"].map(|colour| {
+            let path = dir.join(format!("{colour}.mp4"));
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+                .arg(format!("color=c={colour}:size=64x64:rate=25:duration=1"))
+                .args(["-c:v", "mpeg4"])
+                .arg(&path)
+                .status();
+            made.is_ok_and(|s| s.success()).then_some(path)
+        });
+        // Without the ffmpeg program there is nothing to try it with.
+        if let [Some(red), Some(blue)] = videos {
+            let mut pool = DecoderPool::new(DecodeOptions {
+                max_width: None,
+                cache_radius: 2,
+                cache_budget_bytes: 8 << 20,
+                hardware: false,
+                proxy_epoch: 0,
+            });
+            for lane in [Lane::Editor, Lane::Layer(0), Lane::Reference(0)] {
+                let source = SourceId(1);
+                let key = DecoderKey { source, lane };
+                let mut reds = |path: &Path| {
+                    let frame = pool.frame(key, path, None, 3).ok()?;
+                    Some(frame.pixels()[0] > 128)
+                };
+                assert_eq!(reds(&red), Some(true));
+                assert_eq!(reds(&blue), Some(false));
+                assert_eq!(reds(&dir.join("gone.mp4")), None);
+                assert_eq!(reds(&red), Some(true));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Jumps about in several videos at once on the graphics card; every
     /// picture must be the one the processor gives. For a card or driver that
@@ -267,6 +315,7 @@ mod tests {
                         lane: Lane::Layer(i),
                     },
                     path,
+                    lens: None,
                     index,
                     extras: Vec::new(),
                 });

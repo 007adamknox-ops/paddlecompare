@@ -116,6 +116,8 @@ impl Controller {
             return;
         };
         let new_opacity = crate::app::settings::current(self).layer_opacity;
+        // It would go on with the layers from before.
+        self.stop_quality();
         let name = {
             let mut st = self.state.borrow_mut();
             let p = &mut st.project;

@@ -4,7 +4,6 @@
 //! the run, time lost at each gate, and stroke rates. Then the notes written
 //! at moments of the runs.
 
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use rfd::AsyncFileDialog;
@@ -475,13 +474,11 @@ pub fn build(
                 .map_or_else(|| "—".to_owned(), |v| format!("{:.1}", v * 3.6)),
         );
     }
+    more(&mut page, &mut y, runs.len(), 12);
     y -= 18.0;
 
     // Gate-by-gate splits against the fastest time at each gate.
-    let gates: Vec<String> = runs
-        .first()
-        .map(|r| r.summary.splits.iter().map(|s| s.gate.clone()).collect())
-        .unwrap_or_default();
+    let gates = super::leaderboard::gates_timed(runs.iter().map(|r| &r.summary.splits));
     if !gates.is_empty() {
         page.text(
             MARGIN,
@@ -543,6 +540,7 @@ pub fn build(
                 );
             }
         }
+        more(&mut page, &mut y, runs.len(), 10);
         y -= 18.0;
     }
 
@@ -576,33 +574,24 @@ pub fn build(
         y -= 16.0;
     }
 
-    // Notes.
-    let notes: Vec<(&Run, &str)> = runs
+    // Notes on whole runs, here if there is room for all of them.
+    let notes: Vec<String> = runs
         .iter()
         .filter(|r| !r.clip.run.notes.trim().is_empty())
-        .map(|r| (r, r.clip.run.notes.trim()))
+        .flat_map(|r| {
+            note_lines(
+                &format!("{}: {}", who(r.clip), r.clip.run.notes),
+                width,
+                8.5,
+            )
+        })
         .collect();
-    if !notes.is_empty() && y > 70.0 {
+    let fit = y - 11.0 * notes.len() as f32 >= MARGIN + 12.0;
+    if fit && !notes.is_empty() {
         page.text(MARGIN, y, 11.0, true, INK, "Notes");
-        for (r, text) in notes {
-            for (n, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-                y -= 11.0;
-                if y < MARGIN + 12.0 {
-                    break;
-                }
-                let label = if n == 0 {
-                    format!("{}: ", who(r.clip))
-                } else {
-                    String::new()
-                };
-                page.text_fit(
-                    MARGIN,
-                    y,
-                    (8.5, false, INK),
-                    &format!("{label}{}", line.trim()),
-                    width,
-                );
-            }
+        for line in &notes {
+            y -= 11.0;
+            page.text(MARGIN, y, 8.5, false, INK, line);
         }
     }
 
@@ -616,12 +605,30 @@ pub fn build(
     );
     let mut pages = vec![page];
     pages.extend(analysis_page(p, &runs));
-    pages.extend(notes_pages(p, &runs));
+    pages.extend(notes_pages(p, &runs, !fit));
     pages
 }
 
-/// The notes written at moments of the runs, as many pages as they need.
-fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
+/// Says how many runs a table leaves out that shows `most` of `all`.
+fn more(page: &mut Page, y: &mut f32, all: usize, most: usize) {
+    if all > most {
+        *y -= 12.0;
+        let text = format!("and {} more, not shown", all - most);
+        page.text(MARGIN + 16.0, *y, 8.0, false, MUTED, &text);
+    }
+}
+
+/// A note as lines at most `width` long, in letters of `size`.
+fn note_lines(text: &str, width: f32, size: f32) -> Vec<String> {
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .flat_map(|l| crate::export::raster::wrap(l, width, |s| text_width(s, size)))
+        .collect()
+}
+
+/// The notes written at moments of the runs, and with `whole` those on whole
+/// runs before them, as many pages as they need.
+fn notes_pages(p: &Project, runs: &[Run], whole: bool) -> Vec<Page> {
     let (pw, ph) = A4;
     let bottom = MARGIN + 6.0;
     let mut pages: Vec<Page> = Vec::new();
@@ -632,7 +639,12 @@ fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
         if pages.is_empty() || y - keep < bottom {
             let mut page = Page::default();
             y = ph - MARGIN - 18.0;
-            page.text(MARGIN, y, 14.0, true, INK, "Notes at moments of the runs");
+            let title = if whole {
+                "Notes on the runs"
+            } else {
+                "Notes at moments of the runs"
+            };
+            page.text(MARGIN, y, 14.0, true, INK, title);
             y -= 10.0;
             page.line((MARGIN, y), (pw - MARGIN, y), 1.0, ACCENT);
             page.text(
@@ -653,6 +665,33 @@ fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
             continue;
         };
         let mut named = false;
+        // Never a name alone at the end of a page.
+        let mut name_it = |down: &mut dyn FnMut(&mut Vec<Page>, f32, f32) -> f32,
+                           pages: &mut Vec<Page>,
+                           rest: f32| {
+            if std::mem::replace(&mut named, true) {
+                return;
+            }
+            let y = down(pages, 24.0, 28.0 + rest);
+            let page = pages.last_mut().expect("page");
+            page.rect(MARGIN, y, 6.0, 8.0, r.color);
+            let name = if who(r.clip) == r.clip.name {
+                r.clip.name.clone()
+            } else {
+                format!("{} · {}", who(r.clip), r.clip.name)
+            };
+            let room = pw - 2.0 * MARGIN - 12.0;
+            page.text_fit(MARGIN + 12.0, y, (11.0, true, INK), &name, room);
+            down(pages, 4.0, 0.0);
+        };
+        if whole {
+            for line in note_lines(&r.clip.run.notes, pw - 2.0 * MARGIN - 12.0, 9.5) {
+                name_it(&mut down, &mut pages, 0.0);
+                let y = down(&mut pages, 13.0, 0.0);
+                let page = pages.last_mut().expect("page");
+                page.text(MARGIN + 12.0, y, 9.5, false, INK, &line);
+            }
+        }
         for note in r.clip.kept_notes() {
             let text = |s: &str| text_width(s, 9.5);
             let voice = note.voice.as_ref();
@@ -665,21 +704,7 @@ fn notes_pages(p: &Project, runs: &[Run]) -> Vec<Page> {
             let lines = crate::export::raster::wrap(&words, pw - 2.0 * MARGIN - 80.0, text);
             // A note stays on one page, unless it is very long.
             let rest = |n: usize| (12.0 * (lines.len() - 1 - n) as f32).min(120.0);
-            if !named {
-                named = true;
-                // Never a name alone at the end of a page.
-                let y = down(&mut pages, 24.0, 28.0 + rest(0));
-                let page = pages.last_mut().expect("page");
-                page.rect(MARGIN, y, 6.0, 8.0, r.color);
-                let name = if who(r.clip) == r.clip.name {
-                    r.clip.name.clone()
-                } else {
-                    format!("{} · {}", who(r.clip), r.clip.name)
-                };
-                let room = pw - 2.0 * MARGIN - 12.0;
-                page.text_fit(MARGIN + 12.0, y, (11.0, true, INK), &name, room);
-                down(&mut pages, 4.0, 0.0);
-            }
+            name_it(&mut down, &mut pages, rest(0));
             for (n, line) in lines.iter().enumerate() {
                 let y = down(&mut pages, if n == 0 { 15.0 } else { 12.0 }, rest(n));
                 let page = pages.last_mut().expect("page");
@@ -705,13 +730,9 @@ impl Controller {
         else {
             return;
         };
-        let mut path: PathBuf = file.path().to_path_buf();
-        if path.extension().is_none() {
-            path.set_extension("pdf");
-            // The file dialog asked about the name as typed, not this one.
-            if !self.may_replace(std::iter::once(path.as_path())).await {
-                return;
-            }
+        let (path, unasked) = super::export_ui::with_ending(file.path(), "pdf");
+        if unasked && !self.may_replace(std::iter::once(path.as_path())).await {
+            return;
         }
         let frame = self.ui.upgrade().and_then(|ui| {
             let img = ui.global::<CompareBridge>().get_frame();
@@ -770,6 +791,7 @@ mod tests {
             width: 1920,
             height: 1080,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let line = LineSeg::new(Pt::new(0.1, 0.1), Pt::new(0.1, 0.9));
@@ -866,6 +888,12 @@ mod tests {
         if let Ok(out) = std::env::var("RVC_REPORT_OUT") {
             std::fs::write(format!("{out}.notes.pdf"), &bytes).expect("write report");
         }
+        // Notes on whole runs too long for the first page are not cut off.
+        let mut long = p.clone();
+        long.clips[1].run.notes = "One of many remarks. ".repeat(400) + "The end.";
+        let bytes = crate::export::pdf::document_bytes(&build(&long, "Demo", None, ""));
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("The end.") && text.contains("Second line for Ana"));
         // Those outside In to Out are not part of the run.
         for clip in &mut p.clips {
             clip.in_frame = 4000;

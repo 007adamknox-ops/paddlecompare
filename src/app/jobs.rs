@@ -62,10 +62,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
             action(&c);
         }
     });
-    on!(ctrl, app, on_confirm_no, |c| {
-        c.with_ui(|ui| ui.global::<AppBridge>().set_confirm_text("".into()));
-        c.confirm.borrow_mut().take();
-    });
+    on!(ctrl, app, on_confirm_no, |c| c.drop_question());
 }
 
 impl Controller {
@@ -177,6 +174,12 @@ impl Controller {
             b.set_confirm_action(button.into());
             b.set_confirm_text(text.into());
         });
+    }
+
+    /// Takes the question off the screen: the answer is no.
+    pub(super) fn drop_question(&self) {
+        self.with_ui(|ui| ui.global::<AppBridge>().set_confirm_text("".into()));
+        self.confirm.borrow_mut().take();
     }
 
     /// [`ask`](Self::ask) from an async task: `true` once the user agrees.

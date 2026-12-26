@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::Moved;
+
 /// A point in normalised frame coordinates (`0.0..=1.0`, origin top-left).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Pt {
@@ -70,10 +72,10 @@ impl LineSeg {
         Self { a, b }
     }
 
-    pub fn turned(self, degrees: u16) -> Self {
+    pub fn moved(self, by: Moved) -> Self {
         Self {
-            a: self.a.turned(degrees),
-            b: self.b.turned(degrees),
+            a: by.of(self.a),
+            b: by.of(self.b),
         }
     }
 
@@ -104,19 +106,16 @@ impl NormRect {
         }
     }
 
-    pub fn turned(self, degrees: u16) -> Self {
+    pub fn moved(self, by: Moved) -> Self {
         let far = Pt {
             x: self.x + self.w,
             y: self.y + self.h,
         };
-        Self::from_corners(
-            Pt {
-                x: self.x,
-                y: self.y,
-            }
-            .turned(degrees),
-            far.turned(degrees),
-        )
+        let near = Pt {
+            x: self.x,
+            y: self.y,
+        };
+        Self::from_corners(by.of(near), by.of(far))
     }
 }
 

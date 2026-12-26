@@ -343,6 +343,7 @@ mod tests {
             width: 1920,
             height: 1080,
             rotation: 0,
+            lens: None,
             relative_path: None,
         });
         let mut c = ClipCut::new(p.new_clip_id(), source);

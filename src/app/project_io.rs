@@ -50,7 +50,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, app, on_locate_missing, |c| c
         .spawn(Controller::locate_missing));
     on!(ctrl, app, on_cancel_open, |c| c.cancel_open());
-    on!(ctrl, app, on_dismiss_notice, |c| c.show_notice("", false));
+    on!(ctrl, app, on_dismiss_notice, |c| c.dismiss_notice());
     on!(ctrl, app, on_new_project, |c| c
         .unless_unsaved(Pending::New));
     on!(ctrl, app, on_open_example, |c| c
@@ -233,6 +233,7 @@ impl Controller {
         if !added.is_empty() {
             self.mark_changed();
         }
+        self.filmed_ones_are_new(&added);
         self.refresh_sources();
         if !added.is_empty() {
             self.auto_build_proxies();
@@ -508,6 +509,7 @@ impl Controller {
             a.set_notice(text.into());
             a.set_notice_can_save(can_save);
             a.set_notice_can_locate(false);
+            a.set_notice_can_straighten(false);
         });
     }
 
@@ -575,7 +577,10 @@ impl Controller {
         }
         let picked = file.path().to_path_buf();
         let folder = picked.parent().map(Path::to_path_buf);
-        let mut found = 0;
+        // The open clip is read again below.
+        self.commit_draft();
+        self.observe_history();
+        let mut found = Vec::new();
         {
             let mut st = self.state.borrow_mut();
             for source in st
@@ -595,11 +600,12 @@ impl Controller {
                         .filter(|p| p.exists())
                 };
                 if let Some(path) = candidate {
-                    source.file_path = path;
-                    found += 1;
+                    source.file_path.clone_from(&path);
+                    found.push((source.id, path));
                 }
             }
         }
+        self.history.borrow_mut().videos_found(&found);
         // The videos were not readable when the project opened: check them now.
         let project = self.state.borrow().project.clone();
         let (tx, rx) = futures_channel::oneshot::channel();
@@ -649,7 +655,7 @@ impl Controller {
             .into_iter()
             .map(|(_, name)| name)
             .collect();
-        let found = counted(found, "video");
+        let found = counted(found.len(), "video");
         let cut = (shortened > 0).then(|| shortened_text(shortened));
         if left.is_empty() {
             let but = cut.map(|t| format!(", but {t}")).unwrap_or_default();
@@ -676,6 +682,8 @@ impl Controller {
     pub(super) fn replace_project(&self, project: Project, path: Option<PathBuf>) {
         self.remember_position();
         self.show_notice("", false);
+        self.drop_question();
+        super::lens_ui::forget_offers();
         self.stop_project_jobs();
         self.close_results();
         self.close_note();
@@ -853,6 +861,7 @@ fn probe_source(path: &Path) -> Result<SourceVideo, video::DecodeError> {
         width: info.width,
         height: info.height,
         rotation: info.rotation,
+        lens: None,
         relative_path: None,
     })
 }
@@ -963,6 +972,7 @@ mod tests {
             width: 320,
             height: 180,
             rotation: 0,
+            lens: None,
             relative_path: None,
         }
     }

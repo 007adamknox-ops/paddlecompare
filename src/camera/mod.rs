@@ -26,7 +26,7 @@ pub use turn::{Pose, Turn};
 
 use crate::model::Warp;
 use crate::video::RgbaFrame;
-use corners::{Match, Pair};
+use corners::{Match, Pair, Spot, places};
 
 /// Corners looked for in every picture of a clip.
 pub const CORNERS: usize = 700;
@@ -72,8 +72,8 @@ pub fn step_for(fps: f64) -> u64 {
 #[derive(Default)]
 pub struct Watch {
     tall: f64,
-    /// How many corners each picture had.
-    counts: Vec<usize>,
+    /// Where the corners of each picture were.
+    spots: Vec<Vec<Spot>>,
     /// Those of the latest pictures, the last one at the end.
     latest: Vec<Corners>,
     compared: Vec<Compared>,
@@ -82,12 +82,12 @@ pub struct Watch {
     keep_every: usize,
 }
 
-/// Two pictures of a clip whose corners were compared.
+/// Two pictures of a clip whose corners were compared. There are thousands of
+/// them in a long clip, so this is kept small.
 struct Compared {
     from: usize,
     to: usize,
     matches: Vec<Match>,
-    pairs: Vec<Pair>,
     /// The movement that explains the most of them, and which ones, …
     found: Option<turn::Found>,
     /// … for a lens this long in the first picture.
@@ -106,19 +106,21 @@ struct Way {
 }
 
 impl Compared {
-    fn explain(&mut self, poses: &[Pose], tall: f64) {
+    /// Where the matching corners are in either picture.
+    fn pairs(&self, spots: &[Vec<Spot>]) -> Vec<Pair> {
+        places(&spots[self.from], &spots[self.to], &self.matches)
+    }
+
+    fn explain(&mut self, spots: &[Vec<Spot>], poses: &[Pose], tall: f64) {
         self.lens = poses[self.from].lens;
-        self.found = Turn::explaining(&self.pairs, self.lens, (tall, tall), NEAR);
+        self.found = Turn::explaining(&self.pairs(spots), self.lens, (tall, tall), NEAR);
     }
 
     /// Leaves out the corners that did not stand still.
     fn only(&mut self, still: &[Vec<bool>]) {
-        let mut keep = (self.matches.iter())
-            .map(|&(i, j)| still[self.from][i] && still[self.to][j])
-            .collect::<Vec<_>>()
-            .into_iter();
-        self.pairs.retain(|_| keep.next().unwrap_or(false));
-        self.matches.clear();
+        let (from, to) = (&still[self.from], &still[self.to]);
+        self.matches
+            .retain(|&(i, j)| from[usize::from(i)] && to[usize::from(j)]);
     }
 }
 
@@ -129,12 +131,12 @@ impl Watch {
             .par_iter()
             .map(|f| Picture::new(f).corners(CORNERS))
             .collect();
-        let before = self.counts.len() - self.latest.len();
-        let start = self.counts.len();
+        let before = self.spots.len() - self.latest.len();
+        let start = self.spots.len();
         self.keep_every = self.keep_every.max(KEEP_EVERY);
         for (i, c) in new.iter().enumerate() {
             self.tall = c.tall();
-            self.counts.push(c.len());
+            self.spots.push(c.spots());
             if (start + i).is_multiple_of(self.keep_every) {
                 self.kept.push((start + i, c.clone()));
             }
@@ -152,11 +154,11 @@ impl Watch {
             .collect();
         self.compared
             .par_extend(wanted.into_par_iter().map(|(i, j)| {
-                let matches = all[i].matches(&all[j]);
+                let mut matches = all[i].matches(&all[j]);
+                matches.shrink_to_fit();
                 Compared {
                     from: before + i,
                     to: before + j,
-                    pairs: all[i].places(&all[j], &matches),
                     matches,
                     found: None,
                     lens: 1.0,
@@ -171,12 +173,12 @@ impl Watch {
     pub fn finish(self, first: u64, step: u64) -> Option<Path> {
         let Self {
             tall,
-            counts,
+            spots,
             compared,
             kept,
             ..
         } = self;
-        let n = counts.len();
+        let n = spots.len();
         if n == 0 {
             return None;
         }
@@ -194,23 +196,23 @@ impl Watch {
         };
         for _ in 0..2 {
             far.par_iter_mut()
-                .for_each(|c| c.explain(&path.poses, tall));
+                .for_each(|c| c.explain(&spots, &path.poses, tall));
             path.follow(&far);
-            path.find_lens(&far);
+            path.find_lens(&far, &spots);
         }
         far.par_iter_mut()
-            .for_each(|c| c.explain(&path.poses, tall));
-        let mut still: Vec<Vec<bool>> = counts.iter().map(|&c| vec![false; c]).collect();
+            .for_each(|c| c.explain(&spots, &path.poses, tall));
+        let mut still: Vec<Vec<bool>> = spots.iter().map(|s| vec![false; s.len()]).collect();
         for c in &far {
             let Some(found) = &c.found else { continue };
             for (&(i, j), _) in c.matches.iter().zip(&found.agree).filter(|(_, a)| **a) {
-                still[c.from][i] = true;
-                still[c.to][j] = true;
+                still[c.from][usize::from(i)] = true;
+                still[c.to][usize::from(j)] = true;
             }
         }
         steps.par_iter_mut().for_each(|c| {
             c.only(&still);
-            c.explain(&path.poses, tall);
+            c.explain(&spots, &path.poses, tall);
         });
         far.append(&mut steps);
         path.follow(&far);
@@ -278,7 +280,7 @@ impl Path {
     }
 
     /// Tells the lens from how things spread as the camera turned.
-    fn find_lens(&mut self, far: &[Compared]) {
+    fn find_lens(&mut self, far: &[Compared], spots: &[Vec<Spot>]) {
         let known: Vec<_> = far
             .iter()
             .filter_map(|c| Some((c, c.found.as_ref()?)))
@@ -286,7 +288,7 @@ impl Path {
         // Those with the largest turns say the most.
         let mut most: Vec<_> = known
             .iter()
-            .map(|(c, f)| (f.turn.across(c.lens), *c, *f))
+            .map(|&(c, f)| (f.turn.across(c.lens), c, f))
             .filter(|m| m.0 > 0.1 && m.2.count >= 40)
             .collect();
         most.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -294,14 +296,17 @@ impl Path {
         if most.len() < 5 {
             return;
         }
+        let most: Vec<_> = (most.into_iter())
+            .map(|(_, c, f)| (c, f, c.pairs(spots)))
+            .collect();
         let misfit = |scale: f64| {
-            let one = |(_, c, f): &(f64, &Compared, &turn::Found)| {
+            let one = |(c, f, pairs): &(&Compared, &turn::Found, Vec<Pair>)| {
                 let lens = self.poses[c.from].lens * scale;
                 let start = f.turn.with_lens(c.lens / lens);
                 let tall = (self.tall, self.tall);
-                let turn = start.fitted(&c.pairs, lens, tall, NEAR);
+                let turn = start.fitted(pairs, lens, tall, NEAR);
                 let turn = turn.unwrap_or(start);
-                turn.misfit(&c.pairs, lens, tall, 3.0 * NEAR)
+                turn.misfit(pairs, lens, tall, 3.0 * NEAR)
             };
             most.par_iter().map(one).sum::<f64>()
         };

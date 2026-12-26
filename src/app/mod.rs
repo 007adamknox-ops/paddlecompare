@@ -32,6 +32,7 @@ mod handles;
 mod history;
 mod jobs;
 mod leaderboard;
+mod lens_ui;
 mod note_play;
 #[cfg(feature = "ffmpeg")]
 mod note_voice;
@@ -484,6 +485,7 @@ impl Controller {
         #[cfg(windows)]
         unsaved::watch_sign_out(&this);
         telemetry_ui::bind(&this, ui);
+        lens_ui::bind(&this, ui);
         updates_ui::bind(&this, ui);
         notes_ui::bind(&this, ui);
         voice_ui::bind(&this, ui);

@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, TryRecvError, TrySendError, bounded};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-use crate::model::SourceId;
+use crate::model::{Lens, SourceId};
 use crate::render::{CompositeSpec, PixelBuffer, Renderer};
 use crate::video::{DecodeOptions, DecoderKey, Lane};
 
@@ -24,6 +24,8 @@ use crate::video::{DecodeOptions, DecoderKey, Lane};
 pub struct EditorJob {
     pub source: SourceId,
     pub path: PathBuf,
+    /// Whose bend is taken out of the picture.
+    pub lens: Option<Lens>,
     pub frame: u64,
 }
 
@@ -212,7 +214,7 @@ impl<S: Fn(RenderEvent)> Worker<S> {
         self.prefetch_keys.retain(|k| k.lane != Lane::Editor);
         self.prefetch_keys.insert(0, key);
 
-        let made = self.renderer.editor_frame(job.source, &job.path, job.frame);
+        let made = (self.renderer).editor_frame(job.source, &job.path, job.lens, job.frame);
         #[cfg(test)]
         act_slow(made.as_ref().map_or(0, |f| f.width));
         let event = match made {

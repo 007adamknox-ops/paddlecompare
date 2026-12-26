@@ -441,6 +441,7 @@ mod tests {
             });
             let mut show = |index| {
                 let requests = videos.iter().enumerate().map(|(i, path)| FrameRequest {
+                    lens: None,
                     key: DecoderKey {
                         source: SourceId(i as u64),
                         lane: Lane::Layer(i),

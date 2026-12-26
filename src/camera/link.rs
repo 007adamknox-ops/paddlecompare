@@ -4,6 +4,7 @@
 use rayon::prelude::*;
 
 use super::banks::Clicked;
+use super::corners::places;
 use super::turn::Turn;
 use super::{NEAR, Path, middle};
 use crate::model::Warp;
@@ -48,7 +49,7 @@ impl Link {
         let tall = (a.tall, b.tall);
         let tie = |i: usize, j: usize| {
             let ((fa, ca), (fb, cb)) = (&a.kept[i], &b.kept[j]);
-            let pairs = ca.places(cb, &ca.matches(cb));
+            let pairs = places(&ca.spots(), &cb.spots(), &ca.matches(cb));
             let found = Turn::explaining(&pairs, a.poses[*fa].lens, tall, LOOSE * NEAR)?;
             Some(Tie {
                 a: *fa,

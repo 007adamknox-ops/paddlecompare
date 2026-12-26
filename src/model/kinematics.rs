@@ -290,7 +290,10 @@ pub fn summarize_with(
     let mut prev_time = start.map(|_| 0.0);
     let mut dist_since: Option<f64> = Some(0.0);
     let mut course_m: Option<f64> = Some(0.0);
-    for g in setup.gates.iter().filter(|g| g.kind != GateKind::Start) {
+    for (i, g) in setup.gates.iter().enumerate() {
+        if g.kind == GateKind::Start {
+            continue;
+        }
         dist_since = dist_since.zip(g.distance_m).map(|(a, b)| a + b);
         course_m = course_m.zip(g.distance_m).map(|(a, b)| a + b);
         let Some(t) = clip.crossing(g.id).and_then(since_start) else {
@@ -300,7 +303,7 @@ pub fn summarize_with(
             .zip(dist_since)
             .and_then(|(p, d)| (t > p && d > 0.0).then_some(d / (t - p)));
         splits.push(SplitTime {
-            gate: g.name.clone(),
+            gate: setup.gate_label(i),
             seconds: t,
             segment_mps,
         });
@@ -563,5 +566,39 @@ mod tests {
         assert!((run(&clip) - (63.0 - 10.25) / 25.0).abs() < 1e-3);
         clip.gate_exact.clear();
         assert!((run(&clip) - (63.0 - 10.0) / 25.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gates_with_one_name_are_told_apart() {
+        let mut setup = CameraSetup::default();
+        let line = LineSeg::new(Pt::new(0.1, 0.1), Pt::new(0.1, 0.9));
+        let gates = [
+            ("Start", GateKind::Start),
+            ("Gate 3", GateKind::Split),
+            ("Gate 3", GateKind::Split),
+            ("Finish", GateKind::Finish),
+        ];
+        for (id, (name, kind)) in (1..).zip(gates) {
+            setup.gates.push(TriggerGate {
+                id,
+                name: name.into(),
+                kind,
+                line,
+                distance_m: None,
+            });
+        }
+        let mut clip = clip_with_track();
+        clip.gate_frames.extend([(1, 0), (3, 50), (4, 75)]);
+        let times: Vec<_> = summarize(&clip, &setup, FrameRate::new(25, 1), None)
+            .splits
+            .into_iter()
+            .map(|s| (s.gate, s.seconds))
+            .collect();
+        // Also in a run without a time at the first of the two.
+        assert_eq!(times, [("Gate 3 (2)".into(), 2.0), ("Finish".into(), 3.0)]);
+        // A new gate gets a name of its own.
+        let name = |n: usize| format!("Gate {n}");
+        assert_eq!(setup.free_name(2, name), "Gate 2");
+        assert_eq!(setup.free_name(3, name), "Gate 4");
     }
 }

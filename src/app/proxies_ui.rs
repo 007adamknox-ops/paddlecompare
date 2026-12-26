@@ -30,6 +30,8 @@ enum ProxyEvent {
 
 pub(super) struct ProxyJob {
     cancel: Arc<AtomicBool>,
+    /// The videos it is about.
+    videos: Vec<PathBuf>,
 }
 
 impl Drop for ProxyJob {
@@ -69,7 +71,7 @@ impl Controller {
             self.set_status("Proxy build cancelled");
             return;
         }
-        self.start_proxy_build(false);
+        self.start_proxy_build(false, &[]);
     }
 
     /// After an import, when the setting is on: builds proxies for new
@@ -80,7 +82,7 @@ impl Controller {
             .upgrade()
             .is_some_and(|ui| ui.global::<crate::SettingsBridge>().get_auto_proxies());
         if on && self.proxy_job.borrow().is_none() && cfg!(feature = "ffmpeg") {
-            self.start_proxy_build(true);
+            self.start_proxy_build(true, &[]);
         }
     }
 
@@ -188,7 +190,8 @@ impl Controller {
         self.with_ui(|ui| ui.global::<AppBridge>().set_eased(on));
     }
 
-    fn start_proxy_build(&self, quiet: bool) {
+    /// Builds what is missing, except for the videos in `tried`.
+    fn start_proxy_build(&self, quiet: bool, tried: &[PathBuf]) {
         // Videos that are not there have a notice of their own.
         let (sources, missing) = {
             let st = self.state.borrow();
@@ -199,6 +202,7 @@ impl Controller {
                 .partition(|s| s.file_path.is_file());
             let without = there
                 .into_iter()
+                .filter(|s| !tried.contains(&s.file_path))
                 .filter(|s| proxy_cache::lookup(&s.file_path).is_none());
             (
                 without
@@ -216,6 +220,8 @@ impl Controller {
             }
             return;
         }
+        let videos = tried.iter().chain(sources.iter().map(|s| &s.1));
+        let videos = videos.cloned().collect();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let send = |e: ProxyEvent| {
@@ -248,7 +254,7 @@ impl Controller {
                 }
                 send(ProxyEvent::Done { built, failed });
             });
-        *self.proxy_job.borrow_mut() = Some(ProxyJob { cancel });
+        *self.proxy_job.borrow_mut() = Some(ProxyJob { cancel, videos });
         self.with_ui(|ui| ui.global::<AppBridge>().set_building_proxies(true));
         self.job_running(Job::Proxies, "Building proxy files", Some(0.0));
     }
@@ -279,7 +285,7 @@ impl Controller {
             // New epoch: decoders reopen on the proxy file.
             ProxyEvent::Built => self.use_current_proxies(),
             ProxyEvent::Done { built, failed } => {
-                self.proxy_job.borrow_mut().take();
+                let job = self.proxy_job.borrow_mut().take();
                 self.proxies_ended();
                 self.tidy_proxies();
                 if failed.is_empty() {
@@ -289,6 +295,11 @@ impl Controller {
                     ));
                 } else {
                     self.set_error(format!("Proxy build failed: {}", failed.join("\n")));
+                }
+                // Videos that came in, or whose project was opened, meanwhile.
+                let auto = super::settings::current(self).auto_proxies;
+                if let Some(job) = job.filter(|_| auto) {
+                    self.start_proxy_build(true, &job.videos);
                 }
             }
         }

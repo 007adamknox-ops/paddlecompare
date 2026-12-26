@@ -55,6 +55,7 @@ comparison.
 - Use *Match backgrounds* to lay runs over each other when the camera turned or zoomed to follow the boat
 - Split-screen wipe, magnifier, ghost trail and camera-shake correction
 - Close-up that follows the boat
+- Straight pictures from GoPros and other wide-angle cameras
 
 **Times and penalties**
 - Start, split and finish gates drawn on the video
@@ -100,6 +101,10 @@ drawn along the boat in each of three runs.
 
 All three pictures show the grid. *Side by side* puts the runs next to each other
 in one row.
+
+A GoPro's wide lens bends straight lines. The app can take that out: it offers it
+when you import videos straight from the camera, and for edited videos there is a
+switch and a slider on the *Zoom* page.
 
 ## User guide
 

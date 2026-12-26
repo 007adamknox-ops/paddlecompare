@@ -202,6 +202,7 @@ mod tests {
             width: 1920,
             height: 1080,
             rotation: 90,
+            lens: None,
             relative_path: None,
         });
         for &(a, b) in clips {
