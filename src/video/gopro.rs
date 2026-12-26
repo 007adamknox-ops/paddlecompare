@@ -134,8 +134,9 @@ pub mod tests {
         fact(b"DEVC", 0, 1, &list)
     }
 
-    /// Makes the MP4 `path` say that a HERO8 filmed it.
-    #[cfg(feature = "ffmpeg")]
+    /// Makes the MP4 `path` say that a HERO8 filmed it. For the tests of the
+    /// window, which only run on Linux.
+    #[cfg(all(feature = "ffmpeg", target_os = "linux"))]
     pub fn claim(path: &Path, view: u8, angle: f32) {
         let mut data = std::fs::read(path).expect("video");
         let mut file = io::Cursor::new(&data);
