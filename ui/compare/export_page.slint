@@ -1,10 +1,12 @@
 // Export page: pictures, report and videos.
 
-import { Button, GroupBox } from "std-widgets.slint";
+import { Button, ComboBox, GroupBox } from "std-widgets.slint";
 import { CompareBridge } from "../bridge.slint";
 import { EvenButton, EvenTool, ToolButton } from "../widgets/tool_bar.slint";
 import { Theme } from "../theme.slint";
 import { Accent, ComparePage } from "shared.slint";
+import { ShapeBridge } from "../shape_bridge.slint";
+import { ShapePicker } from "../widgets/shape_picker.slint";
 
 export component ExportPage inherits ComparePage {
     GroupBox {
@@ -38,6 +40,39 @@ export component ExportPage inherits ComparePage {
                 spacing: 6px;
                 EvenButton { Tooltip { text: @markdown("Small 720p video for WhatsApp, Instagram or email (uses the In / Out range)"); } text: "For phones (MP4)…"; clicked => { CompareBridge.export-phone(); } }
                 EvenButton { Tooltip { text: @markdown("Short animated GIF (keep the In / Out range short). Needs the ffmpeg program"); } text: "GIF…"; clicked => { CompareBridge.export-gif(); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Shape"; min-width: 40px; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                ShapePicker {
+                    name: "Shape of the export";
+                    tip: "The shape of the whole picture in stills and videos. What does not fit gets black bars beside it";
+                    choices: ShapeBridge.export-choices;
+                    index <=> ShapeBridge.export;
+                    text <=> ShapeBridge.export-text;
+                    picked => { ShapeBridge.export-picked(); }
+                    typed => { ShapeBridge.export-typed(); }
+                    done => { root.refocus(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "Size"; min-width: 40px; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                ComboBox {
+                    accessible-label: "Size of the export";
+                    Tooltip { text: @markdown("How many pixels the short side has. Videos for phones and GIFs stay small"); }
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    model: ShapeBridge.export-sizes;
+                    current-index <=> ShapeBridge.export-size;
+                    selected => { ShapeBridge.export-picked(); }
+                }
+            }
+            if ShapeBridge.export-note != "": Text {
+                text: ShapeBridge.export-note;
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
             }
             HorizontalLayout {
                 spacing: 6px;

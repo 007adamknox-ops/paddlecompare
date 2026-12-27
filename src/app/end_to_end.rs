@@ -26,6 +26,7 @@ use crate::{
 const DIR: &str = "RVC_TEST_DIR";
 
 mod any_order;
+mod shapes;
 mod together;
 
 /// A test video with a tone; `false` if there is no ffmpeg program here.
@@ -2948,6 +2949,15 @@ async fn matching_script(dir: &Path) {
     a.invoke_redo();
     assert_eq!(app.project().clicked_banks, clicked);
     wait(20).await;
+    // Every row of the panel fits in it.
+    let end = |label: &str| {
+        let [x, _, w, _] = app.place(label);
+        x + w
+    };
+    let panel = end("Coach");
+    for label in ["Click points…", "Forget points", "Even opacity", "Rename"] {
+        assert!(end(label) <= panel, "{label}: {} of {panel}", end(label));
+    }
     click(&app, "Forget points");
     assert!(app.project().clicked_banks.is_empty() && !k.get_marks_here());
     // Going back leaves everything as it was; so does switching off.
@@ -3184,6 +3194,7 @@ async fn jobs_script(dir: &Path) {
     let spec = super::compare::build_compare_frame(&app.project(), 0, &app.c.compare_opts()).spec;
     let slow_export = ExportJob {
         kind: ExportKind::Png(out.clone()),
+        output: Default::default(),
         sources: app.project().source_paths(),
         count: 1,
         fps: crate::model::FrameRate::new(25, 1),

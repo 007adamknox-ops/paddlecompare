@@ -462,6 +462,9 @@ export global SettingsBridge {
     in-out property <float> zoom-smoothing: 0.5;
     // Overlay lines
     in-out property <float> line-scale: 1.0;
+    // Runs of different shapes beside each other: 0 dark bars, 1 all get the
+    // shape of the lowest layer.
+    in-out property <int> one-shape;
     // Appearance
     in-out property <bool> light-theme;
     // How the window is drawn from the next start: 0 automatic, 1 graphics

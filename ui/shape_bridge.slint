@@ -1,0 +1,37 @@
+// Between the window and src/app/shapes_ui.rs: the shape of a clip's picture, of
+// the runs in the comparison and of exported pictures. The last choice of every
+// list is a shape that is typed.
+
+export global ShapeBridge {
+    in property <string> hint: "e.g. 5:7";
+
+    // The clip in the Clip Editor.
+    in property <[string]> clip-choices;
+    in-out property <int> clip;
+    in-out property <string> clip-text;
+    in property <string> clip-note;
+    // The picture follows the boat, which is kept at this place in it (0..1).
+    in property <bool> clip-follows;
+    in-out property <float> boat-x: 0.5;
+    in-out property <float> boat-y: 0.5;
+    callback clip-picked();
+    callback clip-typed();
+    callback boat-moved();
+
+    // All runs of the comparison.
+    in property <[string]> compare-choices;
+    in-out property <int> compare;
+    in-out property <string> compare-text;
+    callback compare-picked();
+    callback compare-typed();
+
+    // Exported pictures and videos.
+    in property <[string]> export-choices;
+    in-out property <int> export;
+    in-out property <string> export-text;
+    in property <[string]> export-sizes;
+    in-out property <int> export-size;
+    in property <string> export-note;
+    callback export-picked();
+    callback export-typed();
+}

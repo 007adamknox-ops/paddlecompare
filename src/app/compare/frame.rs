@@ -5,8 +5,9 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::camera::{self, BankPair, Banks, Clicked, Laid};
-use crate::model::{CameraSetup, NormRect, TalkView};
-use crate::render::{BoatFinder, Ghost};
+use crate::export::Output;
+use crate::model::{CameraSetup, Framed, NormRect, Shapes, TalkView, fit_in, largest, same_shape};
+use crate::render::{BoatFinder, Ghost, Space};
 use crate::solid::Stretch;
 
 /// Strobe settings: `count` ghosts, `spacing` source frames apart.
@@ -63,6 +64,10 @@ pub struct CompareOpts {
     pub ghosts: Option<GhostOpts>,
     pub solid: Option<SolidOpts>,
     pub banks: Option<BankOpts>,
+    /// The picture shapes of the runs.
+    pub shapes: Shapes,
+    /// The shape and size of exported pictures.
+    pub output: Output,
     /// Canvas width cap for the live preview; `None` (exports) = full resolution.
     pub max_width: Option<u32>,
 }
@@ -83,6 +88,7 @@ impl CompareOpts {
             ghosts: self.ghosts.map(|g| (g.count, g.spacing)),
             solid: self.solid.map(|s| s.sensitivity),
             banks: self.banks.is_some(),
+            shapes: self.shapes,
             trails: self.trails,
             line_gap: self.line_gap,
             hull: self.hull,
@@ -133,9 +139,30 @@ impl CompareOpts {
             banks: v.banks.then_some(BankOpts {
                 wait: self.banks.is_some_and(|b| b.wait),
             }),
+            shapes: match v.shapes {
+                Shapes::All(shape) if !shape.is_sound() => Shapes::Own,
+                shapes => shapes,
+            },
             // Belong to this window.
             line_scale: self.line_scale,
+            output: self.output,
             max_width: self.max_width,
+        }
+    }
+}
+
+impl CompareOpts {
+    /// Whether the runs lie over each other, in pairs too.
+    pub fn stacked(&self) -> bool {
+        !self.layout.is_tiled() || self.layout == Layout::Pairs
+    }
+
+    /// Which part of the runs is shown.
+    pub fn framed(&self) -> Framed {
+        Framed {
+            shapes: self.shapes,
+            stacked: self.stacked(),
+            unzoomed: self.zoom_inset,
         }
     }
 }
@@ -160,6 +187,10 @@ pub struct FrameBundle {
     pub scene: Scene,
     /// HUD lines for the overlay layout (tiled layouts caption each tile instead).
     pub hud: Vec<HudLine>,
+    /// Size of the whole picture in pixels as filmed.
+    pub canvas: (f64, f64),
+    /// How many times larger than filmed the most enlarged picture is in it.
+    pub enlarged: f64,
     pub samples: Vec<Option<LayerSample>>,
     /// Rivers "Solid boats" still has to learn, with their clip's name.
     pub rivers_missing: Vec<(Stretch, String)>,
@@ -179,13 +210,6 @@ pub(super) fn banks_blocked(project: &Project, opts: &CompareOpts) -> Option<&'s
     } else {
         None
     }
-}
-
-/// The lowest layer that is shown and has a picture now: the one whose view the
-/// others are brought to.
-pub(super) fn lowest_shown(project: &Project, samples: &[Option<LayerSample>]) -> Option<usize> {
-    let mut layers = project.comparison.iter().zip(samples);
-    layers.position(|(l, s)| l.visible && s.is_some())
 }
 
 /// The pair of these two layers' clips.
@@ -291,6 +315,93 @@ pub(super) fn tile_slots(
     slots
 }
 
+/// Where the pictures of the layers go.
+pub(super) struct Places {
+    /// See [`tile_slots`].
+    pub slots: Vec<Option<usize>>,
+    /// How many tiles there are, at least one.
+    pub tiles: usize,
+    layout: Layout,
+    /// How large a tile is, and that in pixels as filmed.
+    pub space: Option<Space>,
+    pub tile: (f64, f64),
+    /// Where in its tile a layer's picture is, if it does not fill it.
+    fits: Vec<Option<NormRect>>,
+}
+
+impl Places {
+    pub fn new(project: &Project, samples: &[Option<LayerSample>], layout: Layout) -> Self {
+        let slots = tile_slots(project, samples, layout);
+        // The size of each picture as filmed, before zooming in, and of its video.
+        let sizes: Vec<Option<[(f64, f64); 2]>> = (project.comparison.iter().zip(samples))
+            .map(|(layer, sample)| {
+                let s = sample.as_ref().filter(|_| layer.visible)?;
+                let source = project.source(s.source)?;
+                let (w, h) = (f64::from(source.width), f64::from(source.height));
+                let (pw, ph) = s.crop.map_or((1.0, 1.0), |c| {
+                    let shown = f64::from(c.w) * w / (f64::from(c.h) * h).max(1e-6);
+                    largest(shown, w, h)
+                });
+                Some([(pw * w, ph * h), (w, h)])
+            })
+            .collect();
+        let ratio = |i: usize| sizes[i].map(|[(w, h), _]| w / h.max(1.0));
+        let shown = || (0..sizes.len()).filter_map(|i| Some((i, ratio(i)?)));
+        // Pictures beside each other share tiles of one shape: the one they fill
+        // most of, all together. Those over each other have the lowest one's.
+        let alone = layout.is_tiled() && layout != Layout::Pairs;
+        let mut best: Option<(usize, f64, f64)> = None;
+        for (i, own) in shown() {
+            let filled: f64 = shown().map(|(_, r)| (r / own).min(own / r)).sum();
+            let better = best.is_none_or(|(_, wide, most)| {
+                filled > most + 1e-3
+                    || (filled > most - 1e-3 && own > wide && !same_shape(own, wide))
+            });
+            if better && (alone || best.is_none()) {
+                best = Some((i, own, filled));
+            }
+        }
+        let fits = (0..sizes.len())
+            .map(|i| {
+                let (own, (_, of_tile, _)) = (ratio(i)?, best?);
+                (alone && !same_shape(own, of_tile)).then(|| fit_in(NormRect::WHOLE, own, of_tile))
+            })
+            .collect();
+        let like = best.and_then(|(lane, ..)| Some((lane, sizes[lane]?)));
+        Self {
+            tiles: slots.iter().flatten().count().max(1),
+            slots,
+            layout,
+            space: like.map(|(lane, [(w, h), (vw, vh)])| Space {
+                lane,
+                w: w / vw.max(1.0),
+                h: h / vh.max(1.0),
+            }),
+            tile: like.map_or((1920.0, 1080.0), |(_, [size, _])| size),
+            fits,
+        }
+    }
+
+    /// The tile of layer `i` on the canvas. `None` if it has none of its own.
+    pub fn tile_of(&self, i: usize) -> Option<NormRect> {
+        let slot = (*self.slots.get(i)?)?;
+        let (x, y, w, h) = self.layout.tile_rect(slot, self.tiles);
+        Some(NormRect { x, y, w, h })
+    }
+
+    /// The picture of layer `i` on the canvas, without bars beside it.
+    pub fn picture_of(&self, i: usize) -> Option<NormRect> {
+        let tile = self.tile_of(i)?;
+        Some(self.fits[i].map_or(tile, |f| f.within(tile)))
+    }
+
+    /// The size of the canvas in pixels as filmed.
+    pub fn canvas(&self) -> (f64, f64) {
+        let (cols, rows) = self.layout.grid(self.tiles);
+        (self.tile.0 * cols as f64, self.tile.1 * rows as f64)
+    }
+}
+
 /// Opacity of a layer paired with the lowest one alone, from its opacity in a
 /// stack with `below` visible layers under it. An even share of the stack
 /// becomes an even share of the pair; 0 and 100 % stay as they are.
@@ -310,25 +421,25 @@ pub(super) fn build_compare_frame_with(
     opts: &CompareOpts,
     drawings: Vec<&Annotation>,
 ) -> FrameBundle {
-    let mut samples = project.layer_samples(master, opts.timing);
+    let mut samples = project.layer_samples(master, opts.timing, opts.framed());
     // Picture-in-picture: the zoom goes in a corner window and the layers
-    // themselves are shown whole.
-    let inset = if opts.zoom_inset {
-        let leader = project.zoom_leader();
-        let crop = leader
-            .and_then(|i| samples.get(i).copied().flatten())
-            .and_then(|s| s.crop);
-        for s in samples.iter_mut().flatten() {
-            s.crop = None;
-        }
-        leader.zip(crop).map(|(lane, crop)| Inset { lane, crop })
-    } else {
-        None
-    };
+    // themselves are not zoomed.
+    let inset = project
+        .zoom_leader()
+        .filter(|_| opts.zoom_inset)
+        .and_then(|lane| {
+            let zoomed = Framed {
+                unzoomed: false,
+                ..opts.framed()
+            };
+            let near = project.layer_samples(master, opts.timing, zoomed);
+            let crop = near.get(lane).copied().flatten()?.crop?;
+            Some(Inset { lane, crop })
+        });
 
     let tiled = opts.layout.is_tiled();
-    let slots = tile_slots(project, &samples, opts.layout);
-    let tiles = slots.iter().flatten().count().max(1);
+    let places = Places::new(project, &samples, opts.layout);
+    let slots = &places.slots;
     let pairs = opts.layout == Layout::Pairs;
     // The layer every pair is compared with, if there is a pair.
     let paired = (0..slots.len()).find(|&i| {
@@ -346,11 +457,12 @@ pub(super) fn build_compare_frame_with(
     let (mut banks_missing, mut banks_unsure) = (Vec::new(), Vec::new());
     let mut brought: Vec<Option<Brought>> = samples.iter().map(|_| None).collect();
     if let Some(how) = matching
-        && let Some(lowest) = lowest_shown(project, &samples)
+        && let Some(lowest) = project.lowest_shown(&samples)
         && let Some(LayerSample {
             frame,
             source,
             crop,
+            follows,
             ..
         }) = samples[lowest]
     {
@@ -396,7 +508,7 @@ pub(super) fn build_compare_frame_with(
             }
             let Some(laid) = laid else { continue };
             // All of them show the same part of the same view.
-            sample.crop = crop;
+            (sample.crop, sample.follows) = (crop, follows);
             brought[lowest].get_or_insert_with(|| Brought {
                 banks: Arc::clone(&banks),
                 is_lowest: true,
@@ -479,7 +591,9 @@ pub(super) fn build_compare_frame_with(
                 roi: project.setup_for(clip).stabilize_roi,
                 tile: slots[lane],
                 ghosts,
+                fit: places.fits[lane],
                 crop: s.crop,
+                follows: s.follows,
                 warp: (brought[lane].as_ref())
                     .filter(|b| !b.is_lowest)
                     .map(|b| b.laid.warp),
@@ -493,7 +607,8 @@ pub(super) fn build_compare_frame_with(
         // Shake is matched too, and the camera is free to turn.
         stabilize: opts.stabilize && matching.is_none(),
         layout: opts.layout,
-        tiles,
+        tiles: places.tiles,
+        space: places.space,
         max_width: opts.max_width,
         inset,
     };
@@ -507,6 +622,13 @@ pub(super) fn build_compare_frame_with(
         .map_or((1920.0, 1080.0), |s| {
             (f64::from(s.width), f64::from(s.height))
         });
+    // Beside each other every run keeps its own shape; over each other they are
+    // all drawn over the lowest one.
+    let dims = |i: usize| {
+        let source = samples[i].and_then(|s| project.source(s.source));
+        (source.filter(|_| !opts.stacked()))
+            .map_or((w, h), |s| (f64::from(s.width), f64::from(s.height)))
+    };
     let setup_layers = SetupLayers {
         markers: opts.markers,
         gates: opts.gates,
@@ -519,14 +641,17 @@ pub(super) fn build_compare_frame_with(
         Vec::new()
     };
 
-    let hull_style = |i: usize, setup: &CameraSetup, s: &LayerSample| HullStyle {
-        color: project.layer_rgb(i),
-        trail_until: Some(s.frame as f64),
-        show_trail: opts.trails,
-        axis_at: opts.hull.then_some(s.frame as f64),
-        show_keys: false,
-        horizon_deg: setup.horizon_deg(w, h),
-        ..HullStyle::default()
+    let hull_style = |i: usize, setup: &CameraSetup, s: &LayerSample| {
+        let (w, h) = dims(i);
+        HullStyle {
+            color: project.layer_rgb(i),
+            trail_until: Some(s.frame as f64),
+            show_trail: opts.trails,
+            axis_at: opts.hull.then_some(s.frame as f64),
+            show_keys: false,
+            horizon_deg: setup.horizon_deg(w, h),
+            ..HullStyle::default()
+        }
     };
     // Each layer's clip, with its boat in the view it is shown in.
     let clips: Vec<Option<Cow<'_, ClipCut>>> = (project.comparison.iter().zip(&samples))
@@ -570,8 +695,9 @@ pub(super) fn build_compare_frame_with(
             (opts.line_gap && same_view && project.same_camera(to, clip))
                 .then(|| line_gap_scene(to, clip, mapper.as_ref(), w, h).through_crop(crop))
         };
-        match slots[i] {
-            Some(slot) if tiled => {
+        match slots[i].zip(places.tile_of(i)).zip(places.picture_of(i)) {
+            Some(((slot, tile_area), picture)) if tiled => {
+                let (w, h) = dims(i);
                 // Each tile carries its own run's setup, track, drawings and
                 // caption, cut to the tile so nothing spills into its neighbour.
                 let mut tile = Scene::default();
@@ -603,8 +729,12 @@ pub(super) fn build_compare_frame_with(
                 {
                     tile.extend(gap);
                 }
-                let mut tile = tile.clip_to_unit();
+                scene.extend(
+                    tile.clip_to_unit()
+                        .map_into(picture.x, picture.y, picture.w, picture.h),
+                );
                 if opts.hud {
+                    let mut captions = Scene::default();
                     // By run and not by colour: two can have the same one.
                     let line = |i: Option<usize>| {
                         let found = hud.iter().find(|(run, _)| *run == i);
@@ -616,7 +746,7 @@ pub(super) fn build_compare_frame_with(
                         .chain(under.and_then(|(k, ..)| line(Some(k))))
                         .chain(line(Some(i)));
                     for (n, (text, c)) in lines.enumerate() {
-                        tile.label(
+                        captions.label(
                             Pt {
                                 x: 0.015,
                                 y: 0.07 + 0.06 * n as f32,
@@ -625,14 +755,14 @@ pub(super) fn build_compare_frame_with(
                             opaque(*c),
                         );
                     }
+                    let NormRect { x, y, w, h } = tile_area;
+                    scene.extend(captions.map_into(x, y, w, h));
                 }
-                let (x, y, tw, th) = opts.layout.tile_rect(slot, tiles);
-                scene.extend(tile.map_into(x, y, tw, th));
                 let mut shown = under.map_or_else(Vec::new, |(k, _, s)| {
                     drawn_notes(project, k, s, master, opts)
                 });
                 shown.extend(notes);
-                scene.add_notes(NormRect { x, y, w: tw, h: th }, shown);
+                scene.add_notes(tile_area, shown);
             }
             // Under every pair: already drawn in each tile.
             _ if tiled => {}
@@ -670,8 +800,11 @@ pub(super) fn build_compare_frame_with(
     );
     if let Some(inset) = spec.inset {
         // Outline the picture-in-picture window (drawn over the video by the renderer).
-        let (cols, rows) = opts.layout.grid(tiles);
-        let r = inset_rect(w * cols as f64, h * rows as f64, w, h);
+        let (canvas_w, canvas_h) = places.canvas();
+        let (w, h) = (samples[inset.lane].and_then(|s| project.source(s.source)))
+            .map_or((w, h), |s| (f64::from(s.width), f64::from(s.height)));
+        let part = (w * f64::from(inset.crop.w), h * f64::from(inset.crop.h));
+        let r = inset_rect(canvas_w, canvas_h, part.0, part.1);
         let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.w, r.y + r.h);
         // Notes stay beside it where there is room.
         for n in scene.notes.iter_mut().map(|n| &mut n.area) {
@@ -703,10 +836,22 @@ pub(super) fn build_compare_frame_with(
         hud.into_iter().map(|(_, line)| line).collect()
     };
     scene.scale_widths(opts.line_scale);
+    let enlarged = (project.comparison.iter().zip(&samples).enumerate())
+        .filter(|(_, (layer, _))| layer.visible)
+        .filter_map(|(i, (_, sample))| {
+            let s = sample.as_ref()?;
+            let part = places.picture_of(i).unwrap_or(NormRect::WHOLE);
+            let filmed = f64::from(project.source(s.source)?.width);
+            let filmed = filmed * s.crop.map_or(1.0, |c| f64::from(c.w));
+            Some(places.canvas().0 * f64::from(part.w) / filmed.max(1.0))
+        })
+        .fold(1.0, f64::max);
     FrameBundle {
         spec,
         scene,
         hud,
+        canvas: places.canvas(),
+        enlarged,
         samples,
         rivers_missing,
         banks_missing,
@@ -1049,6 +1194,99 @@ mod tests {
             x
         };
         assert!(x("Ana") < 0.5 && x("Ben") > 0.5);
+    }
+
+    #[test]
+    fn runs_of_different_shapes_share_a_canvas() {
+        use crate::model::{Framing, Shape};
+        let shape = |s: &str| Shape::parse(s).expect(s);
+        let (mut p, _, b) = two_clip_project();
+        let (w, h) = {
+            let s = p
+                .source(p.clip(b).expect("b").source_video_id)
+                .expect("video");
+            (f64::from(s.width), f64::from(s.height))
+        };
+        assert!(same_shape(w / h, 16.0 / 9.0), "the videos are wide");
+        p.clip_mut(b).expect("b").framing = Some(Framing::new(shape("9:16")));
+        let in_tiles = |p: &Project, shapes| {
+            let opts = CompareOpts {
+                layout: Layout::SideBySide,
+                shapes,
+                ..CompareOpts::default()
+            };
+            build_compare_frame(p, 0, &opts)
+        };
+        // Wide tiles, in which the upright run has a bar at each side.
+        let own = in_tiles(&p, Shapes::Own);
+        assert_eq!(own.canvas, (2.0 * w, h));
+        let [first, second] = [0, 1].map(|i| own.spec.layers[i].clone());
+        assert_eq!((first.fit, first.crop), (None, None));
+        let (fit, crop) = (second.fit.expect("bars"), second.crop.expect("a part"));
+        assert!((fit.x + fit.w / 2.0 - 0.5).abs() < 1e-3 && fit.h == 1.0);
+        assert!((f64::from(fit.w) - 81.0 / 256.0).abs() < 1e-3);
+        assert!((fit.w - crop.w).abs() < 1e-3 && own.enlarged < 1.01);
+        // The same whichever of them is the lowest.
+        p.comparison.swap(0, 1);
+        assert_eq!(in_tiles(&p, Shapes::Own).canvas, (2.0 * w, h));
+        // One shape for all: no bars.
+        for (shapes, tile) in [
+            (Shapes::Lowest, 9.0 / 16.0),
+            (Shapes::Filmed, 16.0 / 9.0),
+            (Shapes::All(shape("1:1")), 1.0),
+        ] {
+            let all = in_tiles(&p, shapes);
+            assert!(
+                all.spec.layers.iter().all(|l| l.fit.is_none()),
+                "{shapes:?}"
+            );
+            assert!(
+                same_shape(all.canvas.0 / all.canvas.1, 2.0 * tile),
+                "{shapes:?}"
+            );
+        }
+        // Over each other all show what the lowest one does.
+        for (shown, crops) in [(true, 2), (false, 0)] {
+            p.comparison[0].visible = shown;
+            let over = build_compare_frame(&p, 0, &CompareOpts::default());
+            let part = |i: usize| over.spec.layers[i].crop;
+            assert_eq!(part(0), part(1));
+            assert_eq!([part(0), part(1)].iter().flatten().count(), crops);
+        }
+    }
+
+    #[test]
+    fn a_zoomed_run_keeps_its_shape() {
+        use crate::model::{Framing, Shape, ZoomPath};
+        let (mut p, a, b) = two_clip_project();
+        let tall = Shape::parse("3:4").expect("a shape");
+        for id in [a, b] {
+            let clip = p.clip_mut(id).expect("clip");
+            let key =
+                |f, x: f32| HullKeyFrame::manual(f, Pt::new(x + 0.05, 0.5), Pt::new(x - 0.05, 0.5));
+            clip.hull_keys = vec![key(clip.in_frame, 0.5), key(clip.out_frame, 0.5)];
+            clip.framing = Some(Framing::new(tall));
+        }
+        p.clip_mut(a).expect("a").zoom = Some(ZoomPath::default());
+        p.comparison[0].zoomed = true;
+        let opts = CompareOpts {
+            layout: Layout::SideBySide,
+            ..CompareOpts::default()
+        };
+        let near = build_compare_frame(&p, 0, &opts);
+        let crop = |f: &FrameBundle, i: usize| f.spec.layers[i].crop.expect("a part");
+        assert!(crop(&near, 0).h < 0.9 && near.spec.layers.iter().all(|l| l.follows));
+        assert_eq!(crop(&near, 0), crop(&near, 1));
+        let (w, h) = near.canvas;
+        assert!(same_shape(w / h, 1.5), "{w} × {h}");
+        // In a corner window: the runs are not zoomed, but have their shape.
+        let corner = CompareOpts {
+            zoom_inset: true,
+            ..opts
+        };
+        let corner = build_compare_frame(&p, 0, &corner);
+        assert_eq!(crop(&corner, 0).h, 1.0);
+        assert_eq!(corner.spec.inset.map(|i| i.crop), Some(crop(&near, 0)));
     }
 
     #[test]

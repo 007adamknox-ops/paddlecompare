@@ -253,6 +253,17 @@ export component SettingsPage inherits Rectangle {
                                 CompareCheck { accessible-label: "Copy drawings to every clip"; text: "On"; checked <=> CompareBridge.mirror-drawings; }
                             }
                             Row {
+                                label: "Runs of different picture shapes";
+                                hint: "In side by side, top/bottom and grid. A shape picked in Overlay & Compare goes first";
+                                ComboBox {
+                                    accessible-label: "Runs of different picture shapes";
+                                    width: 290px;
+                                    model: ["Keep each shape, with dark bars", "All get the lowest layer's shape"];
+                                    current-index <=> SettingsBridge.one-shape;
+                                    selected => { SettingsBridge.changed(); }
+                                }
+                            }
+                            Row {
                                 label: "Line thickness";
                                 hint: "All overlay lines, on screen and in exports";
                                 ValueSlider {

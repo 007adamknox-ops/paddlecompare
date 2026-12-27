@@ -144,10 +144,17 @@ After a scan, frame-size strips appear for A and B (red I frames, blue P frames,
 | 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a PDF report with a still, split times, speed graphs and the notes of each run. The report has no emojis and writes some letters without their accents (*ř* as *r*, *ł* as *l*). |
 | 16 | **Video (MP4)…** · speed **1× ½× ¼×** | Export the comparison as an H.264 video with sound. ½× and ¼× make slow-motion video; the sound is slowed to match at the same pitch. |
 | 17 | **For phones (MP4)…** · **GIF…** | A small 720p video for WhatsApp, Instagram or email, or a short animated GIF (needs the `ffmpeg` program; keep the range short). Both use the In / Out range. |
-| 18 | **[ In** · **Out ]** · **✕** | Limit video exports to part of the comparison: move the playhead and click **[ In**, then **Out ]**. The label shows the range (*Whole comparison* when none is set). **✕** clears it. |
-| 19 | **Batch: comparison + each layer…** | Pick a folder; the comparison and each layer on its own are exported as separate videos, one after another. |
+| 18 | **Shape** · **Size** | The shape and size of the whole picture in exports. See [below](#shape-and-size-of-exports). |
+| 19 | **[ In** · **Out ]** · **✕** | Limit video exports to part of the comparison: move the playhead and click **[ In**, then **Out ]**. The label shows the range (*Whole comparison* when none is set). **✕** clears it. |
+| 20 | **Batch: comparison + each layer…** | Pick a folder; the comparison and each layer on its own are exported as separate videos, one after another. |
 
 Exports run in the background, with progress and **Cancel** in the status bar at the bottom of the window. They always use full-resolution video, whatever the preview quality.
+
+#### Shape and size of exports
+
+- **Shape** is *Same as on screen* at first. With another one, the comparison is made as large as fits, and the rest of the picture is black. Two wide runs above each other fit well into 9:16 for a phone.
+- **Size** is how many pixels the short side has: 720, 1080, 1440 or 2160. *As big as the picture is* enlarges nothing. Videos for phones and GIFs stay small.
+- The line under the lists says how many pixels the export gets, and when it is **softer than filmed** because the picture is enlarged.
 
 ### Coach page
 
@@ -256,10 +263,19 @@ Press `Esc` to put the pen down. Drawings are saved with the project. In a narro
 | 3 | **⬓ Top / bottom** | Each clip in its own row. |
 | 4 | **⊞ Grid** | Clips in a grid, for three or more. |
 | 5 | **⧉⧉ Pairs** | The base clip overlaid with each of the others in turn: A with B next to A with C. See [Pairs](#pairs). |
-| 6 | **⁂ Ghosts** | Strobe effect: faint copies of earlier frames show the boat's path. |
-| 7 | Ghost count | How many ghost copies (1–12). |
-| 8 | Ghost spacing | How many frames apart the copies are (1–30). |
-| 9 | **⧉ Zoom in corner** | Shows a zoomed layer in a corner window (picture-in-picture) and keeps the main view whole. Needs a layer with **⌕ Zoom** on. |
+| 6 | Shape | The picture shape of all runs in this comparison. *Each clip's own* at first. See [Picture shapes](#picture-shapes). |
+| 7 | **⁂ Ghosts** | Strobe effect: faint copies of earlier frames show the boat's path. |
+| 8 | Ghost count | How many ghost copies (1–12). |
+| 9 | Ghost spacing | How many frames apart the copies are (1–30). |
+| 10 | **⧉ Zoom in corner** | Shows a zoomed layer in a corner window (picture-in-picture) and keeps the main view whole. Needs a layer with **⌕ Zoom** on. |
+
+#### Picture shapes
+
+Each clip can have a [picture shape](clip-editor.md#picture-shape) of its own. The list in the tool row gives all of them one shape for this comparison: *As filmed*, a common one, or one you type. The clips keep theirs, and **Each clip's own** brings them back.
+
+- **Side by side, top/bottom and grid:** a run whose shape is different from the others' gets dark bars beside it. If you would rather have no bars, choose *All get the lowest layer's shape* in [Settings](settings.md#overlay--compare-display).
+- **Overlay and pairs:** the lowest layer decides. The others show the same part of the river, so that the runs stay lined up.
+- Each run follows its own boat, or stays where its box was put in the Clip Editor.
 
 #### Pairs
 

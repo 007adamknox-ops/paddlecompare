@@ -2,6 +2,7 @@
 //! pinned to the clip (and tile) they were drawn on.
 
 use super::*;
+use crate::model::NormRect;
 
 pub(super) const TELE_COLORS: [[u8; 3]; 4] = [
     [255, 222, 58],
@@ -16,8 +17,8 @@ pub(super) const TELE_COLORS: [[u8; 3]; 4] = [
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TeleTarget {
     pub clip: Option<ClipId>,
-    pub rect: Option<(f32, f32, f32, f32)>,
-    pub crop: Option<crate::model::NormRect>,
+    pub rect: Option<NormRect>,
+    pub crop: Option<NormRect>,
 }
 
 impl Controller {
@@ -173,22 +174,17 @@ impl Controller {
         let st = self.state.borrow();
         let project = &st.project;
         let samples = &st.compare.samples;
-        let slots = tile_slots(project, samples, opts.layout);
-        let tiles = slots.iter().flatten().count().max(1);
-        slots
-            .iter()
-            .zip(&project.comparison)
-            .zip(samples)
-            .find_map(|((slot, layer), sample)| {
-                let (x, y, w, h) = opts.layout.tile_rect((*slot)?, tiles);
-                let inside = (x..=x + w).contains(&p.x) && (y..=y + h).contains(&p.y);
-                let crop = sample.and_then(|s| s.crop);
-                inside.then_some(TeleTarget {
-                    clip: Some(layer.clip_id),
-                    rect: Some((x, y, w, h)),
-                    crop,
-                })
+        let places = Places::new(project, samples, opts.layout);
+        (project.comparison.iter().zip(samples).enumerate()).find_map(|(i, (layer, sample))| {
+            // The bars beside a picture belong to it.
+            let NormRect { x, y, w, h } = places.tile_of(i)?;
+            let inside = (x..=x + w).contains(&p.x) && (y..=y + h).contains(&p.y);
+            inside.then_some(TeleTarget {
+                clip: Some(layer.clip_id),
+                rect: places.picture_of(i),
+                crop: sample.and_then(|s| s.crop),
             })
+        })
     }
 
     /// Where a drawing over the stacked overlay lands: the base layer's view.
@@ -213,7 +209,7 @@ impl Controller {
     pub(super) fn tele_local(&self, p: Pt) -> Pt {
         let target = self.state.borrow().compare.tele_target;
         let view = match target.rect {
-            Some((x, y, w, h)) => Pt::new(
+            Some(NormRect { x, y, w, h }) => Pt::new(
                 ((p.x - x) / w.max(1e-6)).clamp(0.0, 1.0),
                 ((p.y - y) / h.max(1e-6)).clamp(0.0, 1.0),
             ),

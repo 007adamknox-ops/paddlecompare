@@ -14,6 +14,7 @@ pub mod perfect;
 mod project;
 mod run;
 mod setup;
+mod shape;
 mod source;
 mod stops;
 pub mod strokes;
@@ -41,8 +42,9 @@ pub use run::{BoatClass, Discipline, PenaltyStatus, RunMetadata};
 pub use setup::{
     CameraSetup, GateKind, TriggerGate, TriggerMarker, WaterFeatureKind, WaterFeatureOverlay,
 };
+pub use shape::{Framed, Framing, Part, Shape, Shapes, fit_in, largest, part_shown, same_shape};
 pub use source::{FrameRate, SourceId, SourceVideo};
 pub use stops::{NotePlan, NoteStop, Said, note_stops, stops_on_way};
 pub use telestrator::{Annotation, TelestratorShape};
 pub use warp::Warp;
-pub use zoom::{MAX_ZOOM, ZoomMode, ZoomPath, zoom_rect};
+pub use zoom::{MAX_ZOOM, ZoomMode, ZoomPath};

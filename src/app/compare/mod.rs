@@ -278,6 +278,8 @@ impl Controller {
                 wait: false,
             }),
             banks: b.get_match_banks().then_some(BankOpts { wait: false }),
+            shapes: self.chosen_shapes(),
+            output: self.chosen_output(),
             max_width: Some(max_width),
             water: b.get_show_water(),
             gates: b.get_show_gates(),
@@ -567,6 +569,7 @@ impl Controller {
         self.state.borrow_mut().compare.samples = bundle.samples.clone();
         self.check_marking();
         self.show_marks(&mut bundle, &opts);
+        self.show_export_size(bundle.canvas, bundle.enlarged);
         let banks_note = self.banks_note(&opts, &bundle.banks_unsure);
         let marking = self.marking_hint();
         let marks = self.has_clicked_here();

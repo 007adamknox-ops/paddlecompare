@@ -50,12 +50,13 @@ fn paint(c: Rgba) -> Paint<'static> {
 }
 
 /// Draws `scene` over `pixels` (`w × h` RGBA8, opaque). Stroke widths and text
-/// are specified at 720p and scaled with frame height. `readable` is the size
+/// are specified at 720p and scaled with the short side of the frame. `readable` is the size
 /// of the smallest letters that can still be read, in pixels: notes are not
 /// written smaller where there is room.
 pub fn draw_scene(pixels: &mut [u8], w: u32, h: u32, scene: &Scene, readable: f32) {
     // Floor keeps HUD text and hairlines legible on small exports.
-    let scale = (h as f32 / 720.0).max(0.6);
+    // An upright picture is narrow for its height.
+    let scale = (w.min(h) as f32 / 720.0).max(0.6);
     let Some(mut pixmap) = PixmapMut::from_bytes(pixels, w, h) else {
         return;
     };

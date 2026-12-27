@@ -3,6 +3,7 @@
 import { Button, ComboBox, GroupBox, LineEdit, Slider } from "std-widgets.slint";
 import { CompareBridge } from "../bridge.slint";
 import { LayerRow } from "../widgets/layer_row.slint";
+import { EvenButton } from "../widgets/tool_bar.slint";
 import { ComparePage, Toggle } from "shared.slint";
 import { Theme } from "../theme.slint";
 
@@ -63,25 +64,24 @@ export component LayersPage inherits ComparePage {
                 font-size: 11px;
                 wrap: word-wrap;
             }
-            if CompareBridge.layers.length > 1: HorizontalLayout {
-                spacing: 8px;
-                Toggle {
-                    Tooltip { text: @markdown("Line the runs up by the bank, trees and rocks, whatever each camera did. For cameras that turned and zoomed from about the same spot"); }
-                    horizontal-stretch: 0;
-                    text: "Match backgrounds";
-                    checked <=> CompareBridge.match-banks;
-                    enabled: !CompareBridge.marking;
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if !CompareBridge.marking && CompareBridge.marks-here: Button {
-                    Tooltip { text: @markdown("Forget the points you clicked in these runs"); }
-                    text: "Forget points";
-                    clicked => { CompareBridge.forget-marks(); root.refocus(); }
-                }
-                if !CompareBridge.marking && (CompareBridge.match-banks || CompareBridge.marks-here): Button {
+            if CompareBridge.layers.length > 1: Toggle {
+                Tooltip { text: @markdown("Line the runs up by the bank, trees and rocks, whatever each camera did. For cameras that turned and zoomed from about the same spot"); }
+                text: "Match backgrounds";
+                checked <=> CompareBridge.match-banks;
+                enabled: !CompareBridge.marking;
+            }
+            // A row of their own: beside the switch they are wider than the panel.
+            if CompareBridge.layers.length > 1 && !CompareBridge.marking && (CompareBridge.match-banks || CompareBridge.marks-here): HorizontalLayout {
+                spacing: 6px;
+                EvenButton {
                     Tooltip { text: @markdown("Click the same fixed things in two runs, where the app cannot line them up by itself"); }
                     text: "Click points…";
                     clicked => { CompareBridge.start-marking(); root.refocus(); }
+                }
+                if CompareBridge.marks-here: EvenButton {
+                    Tooltip { text: @markdown("Forget the points you clicked in these runs"); }
+                    text: "Forget points";
+                    clicked => { CompareBridge.forget-marks(); root.refocus(); }
                 }
             }
             if CompareBridge.marking: VerticalLayout {

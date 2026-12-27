@@ -7,15 +7,16 @@ use serde::{Deserialize, Serialize};
 
 use super::timeline::{clip_to_master, master_to_clip};
 use super::{
-    Annotation, CameraSetup, ClickedBanks, ClipCut, ClipId, FrameRate, GateKind, Lens, LineSeg,
-    Moved, NormRect, Pt, SourceId, SourceVideo, TriggerGate, TriggerMarker, VoiceOver, zoom_rect,
+    Annotation, CameraSetup, ClickedBanks, ClipCut, ClipId, FrameRate, Framed, Framing, GateKind,
+    Lens, LineSeg, Moved, NormRect, Part, Pt, Shape, Shapes, SourceId, SourceVideo, TalkView,
+    TriggerGate, TriggerMarker, VoiceOver, part_shown,
 };
 
 /// v2: camera setups, run metadata, pauses. v3: point/line trigger markers,
 /// gate distances, line/point telestrator shapes (older builds can't read them).
 /// v4: notes at a moment, voice-overs, official times. v5: notes that are
 /// spoken, for which the video waits, or that say how long they stay. v6:
-/// backgrounds that are matched.
+/// backgrounds that are matched, straightened videos, picture shapes.
 pub const PROJECT_FORMAT_VERSION: u32 = 6;
 /// The newest ones that versions before 0.3.0, 0.2.1 and 0.2.0 open.
 const BEFORE_BANKS: u32 = 5;
@@ -243,8 +244,11 @@ pub enum ZoomView {
 pub struct LayerSample {
     pub source: SourceId,
     pub frame: u64,
-    /// Zoom-follow crop for this frame, when the layer is zoomed.
+    /// The part of the picture that is shown; `None` = all of it. Only known
+    /// from [`Project::layer_samples`].
     pub crop: Option<NormRect>,
+    /// That part moves with the boat.
+    pub follows: bool,
     /// Clip time (seconds relative to sync) after pause mapping.
     pub clip_seconds: f64,
     /// Remaining freeze time if this layer is inside a simulated pause.
@@ -517,6 +521,10 @@ impl Project {
             for k in &mut clip.hull_keys {
                 (k.bow, k.stern) = (by.of(k.bow), by.of(k.stern));
             }
+            if let Some(f) = &mut clip.framing {
+                let at = by.of(f.at);
+                f.at = Pt::new(at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0));
+            }
             if let Some(own) = clip.setup_override.take() {
                 clip.setup_override = Some(own.moved(by));
             } else if together.is_none() && shared != CameraSetup::default() && !fits(by) {
@@ -689,7 +697,7 @@ impl Project {
     /// The oldest version of the file format that knows everything in the
     /// project: an older one would open the file and lose the rest.
     pub fn version_needed(&self) -> u32 {
-        if self.has_banks() || self.sources.iter().any(|s| s.lens.is_some()) {
+        if self.has_banks() || self.has_shapes() || self.sources.iter().any(|s| s.lens.is_some()) {
             PROJECT_FORMAT_VERSION
         } else if self.has_note_times() {
             BEFORE_BANKS
@@ -710,10 +718,21 @@ impl Project {
         }
     }
 
-    /// Whether there is anything in it that came with 0.3.0.
+    /// Whether there is anything of *Match backgrounds* in it, which came with
+    /// 0.3.0.
     fn has_banks(&self) -> bool {
-        let shown = |v: &VoiceOver| v.view.banks || v.changes.iter().any(|c| c.view.banks);
-        !self.clicked_banks.is_empty() || self.voice_overs.iter().any(shown)
+        !self.clicked_banks.is_empty() || self.any_view(|v| v.banks)
+    }
+
+    /// Whether there are picture shapes in it, which came with 0.3.0.
+    fn has_shapes(&self) -> bool {
+        self.clips.iter().any(|c| c.framing.is_some()) || self.any_view(|v| !v.shapes.is_own())
+    }
+
+    /// Whether a voice-over shows the comparison in such a way.
+    fn any_view(&self, how: impl Fn(&TalkView) -> bool) -> bool {
+        let views = |v: &VoiceOver| how(&v.view) || v.changes.iter().any(|c| how(&c.view));
+        self.voice_overs.iter().any(views)
     }
 
     /// Whether there is anything in it that came with 0.2.1.
@@ -881,62 +900,102 @@ impl Project {
             timing.pauses,
         );
         let (frame, held) = clip.source_frame_at(source.fps.seconds_to_frame(t.seconds));
-        let crop = clip.zoom.filter(|_| layer.zoomed).and_then(|z| {
-            zoom_rect(
-                clip,
-                &z,
-                frame,
-                source.fps.as_f64(),
-                f64::from(source.width),
-                f64::from(source.height),
-            )
-        });
         Some(LayerSample {
             source: source.id,
             frame,
-            crop,
+            crop: None,
+            follows: false,
             clip_seconds: t.seconds,
             paused_remaining: t.paused_remaining,
             held,
         })
     }
 
-    /// What every layer shows at `master_rel`. When a layer is zoomed, its
-    /// clip's crop at this moment frames all the layers, so the other runs are
-    /// seen through the same window as it follows that paddler.
+    /// What every layer shows at `master_rel`, and which part of its picture.
     ///
-    /// The window only makes sense for runs filmed from the same spot: a run
-    /// with a different camera setup or picture size follows its own zoom path
-    /// if it has one, and is otherwise shown whole (see [`Self::zoom_view`]).
-    pub fn layer_samples(&self, master_rel: i64, timing: Timing) -> Vec<Option<LayerSample>> {
+    /// When a layer is zoomed, its clip's crop at this moment frames all the
+    /// layers, so the other runs are seen through the same window as it follows
+    /// that paddler. The window only makes sense for runs filmed from the same
+    /// spot: a run with a different camera setup or picture size follows its own
+    /// zoom path if it has one, and is otherwise not zoomed (see
+    /// [`Self::zoom_view`]).
+    pub fn layer_samples(
+        &self,
+        master_rel: i64,
+        timing: Timing,
+        how: Framed,
+    ) -> Vec<Option<LayerSample>> {
         let mut samples: Vec<Option<LayerSample>> = self
             .comparison
             .iter()
             .map(|l| self.layer_sample(l, master_rel, timing))
             .collect();
-        let Some(leader) = self.zoom_leader() else {
-            return samples;
-        };
-        let crop = samples.get(leader).copied().flatten().and_then(|s| s.crop);
-        for (i, sample) in samples.iter_mut().enumerate() {
-            let Some(s) = sample.as_mut() else { continue };
-            s.crop = match self.zoom_view(i) {
-                ZoomView::Leader | ZoomView::Follows => crop,
-                ZoomView::Own => self.clip(self.comparison[i].clip_id).and_then(|clip| {
-                    let source = self.clip_source(clip)?;
-                    zoom_rect(
-                        clip,
-                        &clip.zoom?,
-                        s.frame,
-                        source.fps.as_f64(),
-                        f64::from(source.width),
-                        f64::from(source.height),
-                    )
-                }),
-                ZoomView::Whole | ZoomView::Off => None,
-            };
+        let parts: Vec<Option<Part>> = (0..samples.len())
+            .map(|i| self.part_of(i, &samples, how))
+            .collect();
+        for (sample, part) in samples.iter_mut().zip(parts) {
+            if let Some(s) = sample {
+                s.crop = part.map(|p| p.rect);
+                s.follows = part.is_some_and(|p| p.follows);
+            }
         }
         samples
+    }
+
+    /// The lowest layer that is shown and has a picture.
+    pub fn lowest_shown(&self, samples: &[Option<LayerSample>]) -> Option<usize> {
+        let mut layers = self.comparison.iter().zip(samples);
+        layers.position(|(l, s)| l.visible && s.is_some())
+    }
+
+    /// The part of layer `i` that is shown.
+    fn part_of(&self, i: usize, samples: &[Option<LayerSample>], how: Framed) -> Option<Part> {
+        let lowest = self.lowest_shown(samples);
+        // Runs that lie over each other all show what the lowest one does.
+        let shaped = lowest.filter(|_| how.stacked).unwrap_or(i);
+        let leader = self.zoom_leader().filter(|_| !how.unzoomed);
+        // Whose boat is followed, and whether it is closer in.
+        let (run, zoomed) = match leader.map(|l| (l, self.zoom_view(i))) {
+            Some((leader, ZoomView::Leader | ZoomView::Follows)) => (leader, true),
+            Some((_, ZoomView::Own)) => (i, true),
+            _ => (shaped, false),
+        };
+        let clip = self.clip(self.comparison.get(run)?.clip_id)?;
+        let source = self.clip_source(clip)?;
+        let framing = self.framing_of(shaped, lowest, how.shapes);
+        part_shown(
+            clip,
+            framing.as_ref(),
+            clip.zoom.as_ref().filter(|_| zoomed),
+            samples.get(run).copied().flatten()?.frame,
+            source.fps.as_f64(),
+            (f64::from(source.width), f64::from(source.height)),
+        )
+    }
+
+    /// The picture shape of layer `i`, among others; `None` = as filmed.
+    fn framing_of(&self, i: usize, lowest: Option<usize>, shapes: Shapes) -> Option<Framing> {
+        let clip = |i: usize| self.clip(self.comparison.get(i)?.clip_id);
+        let own = clip(i)?.framing;
+        let shape = match shapes {
+            Shapes::Own => return own,
+            Shapes::Filmed => return None,
+            Shapes::All(shape) => shape,
+            Shapes::Lowest => {
+                let lowest = clip(lowest.unwrap_or(i))?;
+                match lowest.framing {
+                    Some(f) => f.shape,
+                    None => {
+                        let s = self.clip_source(lowest)?;
+                        Shape::of_video(s.width.into(), s.height.into())?
+                    }
+                }
+            }
+        };
+        Some(Framing {
+            shape,
+            ..own.unwrap_or(Framing::new(shape))
+        })
     }
 
     /// Whether two clips were filmed from the same spot (same camera setup and
@@ -1322,14 +1381,14 @@ mod tests {
         p.comparison.push(ComparisonLayer::new(cb, 0.5));
         let t = Timing::default();
         assert!(
-            p.layer_samples(0, t)
+            p.layer_samples(0, t, Framed::default())
                 .iter()
                 .flatten()
                 .all(|s| s.crop.is_none())
         );
         p.comparison[0].zoomed = true;
         assert_eq!(p.zoom_leader(), Some(0));
-        let samples = p.layer_samples(0, t);
+        let samples = p.layer_samples(0, t, Framed::default());
         let crop = samples[0].expect("a").crop.expect("zoomed");
         assert_eq!(
             samples[1].expect("b").crop,
@@ -1344,7 +1403,10 @@ mod tests {
         };
         p.clip_mut(cb).expect("b").setup_override = Some(other);
         assert_eq!(p.zoom_view(1), ZoomView::Whole);
-        assert_eq!(p.layer_samples(0, t)[1].expect("b").crop, None);
+        assert_eq!(
+            p.layer_samples(0, t, Framed::default())[1].expect("b").crop,
+            None
+        );
     }
 
     #[test]
@@ -1473,6 +1535,33 @@ mod tests {
             assert_eq!(p.clips[2].gate_frames.len(), 2);
             assert_eq!(p.sources[0].total_frames, frames);
         }
+    }
+
+    #[test]
+    fn a_picture_shape_stays_in_the_file() {
+        let mut p = Project::new();
+        let a = p.add_source(source("/tmp/a.mp4", FrameRate::new(25, 1)));
+        let id = clip(&mut p, a, 10);
+        assert_eq!(p.version_needed(), BEFORE_COACHING);
+        let own = Framing {
+            at: Pt::new(0.3, 0.5),
+            ..Framing::new(Shape::parse("3:4").expect("a shape"))
+        };
+        p.clip_mut(id).expect("clip").framing = Some(own);
+        assert_eq!(p.version_needed(), PROJECT_FORMAT_VERSION);
+        let text = serde_json::to_string(&p).expect("json");
+        let mut back: Project = serde_json::from_str(&text).expect("project");
+        assert_eq!(back.clips[0].framing, Some(own));
+        // One that no picture can have is left out.
+        let clip = back.clip_mut(id).expect("clip");
+        clip.framing = clip.framing.map(|f| Framing {
+            shape: Shape {
+                width: 0.0,
+                ..f.shape
+            },
+            ..f
+        });
+        assert!(clip.repair() && clip.framing.is_none());
     }
 
     #[test]

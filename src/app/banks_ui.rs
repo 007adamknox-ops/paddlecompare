@@ -69,9 +69,10 @@ impl Marking {
 
 impl CompareOpts {
     /// While fixed things are clicked, the pictures are shown side by side as
-    /// they are.
+    /// they are, and whole.
     pub(super) fn for_marking(self) -> Self {
         Self {
+            shapes: crate::model::Shapes::Filmed,
             layout: Layout::SideBySide,
             banks: None,
             wipe: None,

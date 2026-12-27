@@ -3,7 +3,33 @@
 
 use super::*;
 use crate::app::notes_ui::{editor_notes, note_tick};
-use crate::model::NormRect;
+use crate::model::{NormRect, Part, SourceVideo};
+
+/// The part of the picture that is shown of the clip being cut, unless that is
+/// all of it.
+pub(in crate::app) fn shown_part(ed: &EditorSession, source: &SourceVideo) -> Option<Part> {
+    part_shown(
+        &ed.draft,
+        ed.draft.framing.as_ref(),
+        ed.draft.zoom.as_ref(),
+        ed.frame,
+        source.fps.as_f64(),
+        (f64::from(source.width), f64::from(source.height)),
+    )
+}
+
+/// What stands beside the box around it: "3:4 · zoom 2.0×".
+fn part_name(ed: &EditorSession, part: NormRect, w: f64, h: f64) -> String {
+    let shape = ed.draft.framing.map(|f| f.shape);
+    let most = shape.map_or(1.0, |s| s.largest_in(w, h).0);
+    let zoom = ed
+        .draft
+        .zoom
+        .map(|_| format!("zoom {:.1}×", most / f64::from(part.w).max(1e-3)));
+    let shape = shape.map(|s| s.to_string());
+    let words: Vec<String> = shape.into_iter().chain(zoom).collect();
+    words.join(" · ")
+}
 
 impl Controller {
     pub(in crate::app) fn refresh_sources(&self) {
@@ -369,6 +395,7 @@ impl Controller {
             b.set_shape_in_progress(points > 0 && tool.collects_points());
         });
         self.show_lens();
+        self.show_clip_shape();
         self.refresh_clip_notes();
         self.refresh_editor_overlay();
     }
@@ -412,15 +439,16 @@ impl Controller {
                 key_size: prefs.key_size,
             };
             scene.extend(hull_scene(&ed.draft, style, w, h));
-            // Zoom-follow preview: the crop for this frame as a dashed box.
+            // The part that is shown, with its shape and zoom, as a dashed box.
             let preview = self
                 .ui
                 .upgrade()
                 .is_some_and(|ui| ui.global::<EditorBridge>().get_zoom_preview());
             if preview
-                && let (Some(z), Some(src)) = (ed.draft.zoom, source)
-                && let Some(r) = zoom_rect(&ed.draft, &z, ed.frame, src.fps.as_f64(), w, h)
+                && let Some(src) = source
+                && let Some(part) = shown_part(ed, src)
             {
+                let r = part.rect;
                 let c = [77, 210, 255, 255];
                 let corners = vec![
                     Pt { x: r.x, y: r.y },
@@ -445,11 +473,7 @@ impl Controller {
                     width: 2.0,
                     dashed: true,
                 });
-                scene.label(
-                    Pt { x: r.x, y: r.y },
-                    format!("zoom {:.1}×", 1.0 / r.w.max(1e-3)),
-                    c,
-                );
+                scene.label(Pt { x: r.x, y: r.y }, part_name(ed, r, w, h), c);
             }
             drop(st);
             scene.extend(self.tool_draft_scene(w, h));

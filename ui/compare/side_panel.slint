@@ -14,7 +14,8 @@ export component CompareSidePanel inherits VerticalLayout {
     // Gives keyboard focus back to the comparison after a click.
     callback refocus();
 
-    width: 380px;
+    // Wider where a row would not fit, e.g. with a wide system font.
+    width: max(380px, page.min-width);
     spacing: 8px;
 
     TabStrip {
@@ -34,7 +35,7 @@ export component CompareSidePanel inherits VerticalLayout {
 
     ScrollView {
         vertical-stretch: 1;
-        VerticalLayout {
+        page := VerticalLayout {
             alignment: start;
             padding-right: 10px;
             if CompareBridge.side-tab == 0: LayersPage { refocus => { root.refocus(); } }

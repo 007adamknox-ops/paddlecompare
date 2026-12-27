@@ -222,6 +222,7 @@ mod tests {
         w.finish().expect("voice");
         let job = ExportJob {
             kind: ExportKind::Mp4(out.clone()),
+            output: Default::default(),
             sources: vec![voice.clone()],
             count: 25,
             fps: FrameRate::new(25, 1),

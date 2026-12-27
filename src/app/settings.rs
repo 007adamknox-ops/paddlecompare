@@ -68,6 +68,9 @@ pub struct Settings {
     pub mirror_drawings: bool,
     /// Thickness multiplier for every overlay line (both tabs and exports).
     pub line_scale: f32,
+    /// Runs of different shapes beside each other: 0 dark bars, 1 all get the
+    /// shape of the lowest layer.
+    pub one_shape: i32,
     // Appearance
     pub light_theme: bool,
     /// How the window is drawn: 0 automatic, 1 graphics card, 2 processor.
@@ -112,6 +115,7 @@ impl Default for Settings {
             show_notes: true,
             mirror_drawings: true,
             line_scale: 1.0,
+            one_shape: 0,
             light_theme: false,
             renderer: 0,
             ease_playback: true,
@@ -148,6 +152,7 @@ impl Settings {
         self.zoom_fill = self.zoom_fill.clamp(0.15, 0.9);
         self.zoom_smoothing = self.zoom_smoothing.clamp(0.0, 2.0);
         self.line_scale = self.line_scale.clamp(0.5, 3.0);
+        self.one_shape = self.one_shape.clamp(0, 1);
         self.renderer = self.renderer.clamp(0, 2);
         self.proxy_limit_gb = self.proxy_limit_gb.clamp(0, 10_000);
         self.viewer_scale = self.viewer_scale.clamp(1.0, 3.0);
@@ -257,6 +262,7 @@ pub fn read(ui: &AppWindow) -> Settings {
         show_notes: ui.global::<crate::NotesBridge>().get_show(),
         mirror_drawings: c.get_mirror_drawings(),
         line_scale: s.get_line_scale(),
+        one_shape: s.get_one_shape(),
         light_theme: s.get_light_theme(),
         renderer: s.get_renderer(),
         ease_playback: a.get_ease_playback(),
@@ -297,6 +303,7 @@ fn push(ui: &AppWindow, v: &Settings) {
     ui.global::<crate::NotesBridge>().set_show(v.show_notes);
     c.set_mirror_drawings(v.mirror_drawings);
     s.set_line_scale(v.line_scale);
+    s.set_one_shape(v.one_shape);
     s.set_light_theme(v.light_theme);
     s.set_renderer(v.renderer);
     a.set_ease_playback(v.ease_playback);
