@@ -17,13 +17,23 @@ This tab plays several clips together as **layers**. By default they are stacked
 | 5 | **Comparison video** | The combined picture. Draw on it with a drawing tool. Wheel to zoom, right-drag to pan, double-click to fit. |
 | 6 | **Split-time HUD** | A live race clock (overlay layout). First line: `t` relative to sync. Then one line per layer, in its colour: time since the start gate (or *ready* before it), the last split (**S1 11.03**) and, for other layers, the difference to layer 1 in brackets, the live **gap** to layer 1 in seconds and metres, stroke rate (**150/min**) and **PAUSE +1.7s** while a simulated pause holds. |
 | 7 | **Track lines and pitch meters** | Each tracked boat's path in its layer colour, its bow-to-stern arrow and the hull pitch angle. |
-| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. Pink handles at the top: [notes](#notes). Blue and orange bands with a white handle at each end: [slow and fast parts](#slow-and-fast-parts). Drag a handle to move it; the video shows where it goes. After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
+| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. Pink handles at the top: [notes](#notes). Blue and orange bands with a white handle at each end: [slow and fast parts](#slow-and-fast-parts). Drag a handle to move it; the video shows where it goes. [Zoom in](#a-closer-look-at-the-timeline) with the mouse wheel. After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
 | 9 | **Transport** | **◀◀ J** backwards, **◀ −1** frame back, **▶ Play** / **⏸ Pause** (`Space`), **+1 ▶** frame forward, **t = 0** jump to the sync point. **Loop ▾** plays the comparison, or one section of it, over and over, see [below](#looping-a-section). **🔊** turns the sound of layer 1 on or off. |
 | 10 | **Playback speed** · **Slow part ▾** | 0.1×, 0.25×, 0.5× or 1.0× for everything. **Slow part ▾** shows only one [part](#slow-and-fast-parts) slower or faster. The videos are heard only where they play at normal speed. |
 | 11 | **Graph ▾** | Hides or shows the graph, to give the video more room. It also makes room while you write a note. |
 | 12 | **Timecode** | Time relative to sync and the comparison frame number. |
 | 13 | **Graph** | Plots every layer in its colour, with a line at the playhead. |
 | 14 | **Graph mode** | **Speed** (boat speed from the track and calibration, or GoPro GPS; choose **m/s** or **km/h**), **Gap** (how far each layer is ahead of or behind layer 1, in seconds) or **Stroke rate** (strokes per minute from the strokes marked in the Clip Editor). |
+
+### A closer look at the timeline
+
+In a long comparison, or with many marks close together, zoom in on the timeline. It works the same in the Clip Editor and in theatre mode.
+
+- **Mouse wheel** over the timeline: zoom in or out where the pointer is, until you see single frames. **+** and **−** under the timeline do the same around the playhead.
+- **Shift + wheel**, or sideways on a touchpad: move along. Or drag the bar between the two buttons; the line in it is the playhead.
+- **All**, or a double-click on the bar: the whole timeline again.
+
+The timeline follows the playhead, and the filmstrip and the graph show the same part. Handles can be dragged as far as you see; let go at the edge, and the timeline moves on for the next pull.
 
 ### Looping a section
 
@@ -198,10 +208,11 @@ To move a note to another moment, drag its pink handle on the timeline.
 | Control | What it does |
 |---|---|
 | **● Record voice** | Records you with the microphone. **■ Stop** ends it. After that you can hear it with **▶ Listen**, or take it away with **✕ Remove voice** and record it again. A voice note can be five minutes long. Not shown in builds without FFmpeg. |
-| **Draw:** arrow, line, pen, circle, point, angle | Pick one and draw on the video, on the run the note is about. Whatever you draw while the field is open belongs to the note: it shows only with it, and is drawn again before the viewer's eyes, one shape after the other. The dots pick the colour. **↶** takes the last shape back, **✕** all of them. |
+| **Draw:** arrow, line, pen, circle, point, angle | Pick one and draw on the video, on the run the note is about. Whatever you draw while the field is open belongs to the note: it shows only with it, and is drawn again before the viewer's eyes, one shape after the other (see **Drawing**). The dots pick the colour. **↶** takes the last shape back, **✕** all of them. |
 | **Text** size | *As usual* is the size of all notes. Or choose one for this note. |
 | **⤓** | Shown when the text was moved: puts it back at the bottom. |
 | **Video: Keeps playing** or **Freezes** | **Keeps playing**: the video goes on while the note shows or is heard. **Freezes**: the video waits at this frame, all runs together, and goes on by itself when the time is over and you have finished speaking. |
+| **Drawing** | How the drawing comes up with the note. *Normal* draws it again about as fast as by hand, *¼×* and *½× speed* slower, *2×* and *4× speed* faster. *At once* shows all of it together with the note. The next note begins with what you chose last. If the note is too short for it, the drawing goes faster. |
 | **Shows for … s** | How long the note stays, in seconds. Empty is automatic: as long as it takes to read, 3 seconds at least, as long as your voice speaks, or long enough to draw everything and look at it. *auto 4.5* tells how long that is. Type a number from 0.5 to 60 for a time of your own. A voice is never cut short. |
 
 **Move the text:** drag it on the video to where it does not cover the boat, while the video is paused. That works while you write and later, and exports have it in the same place.

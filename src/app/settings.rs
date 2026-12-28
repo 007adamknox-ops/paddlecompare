@@ -90,6 +90,8 @@ pub struct Settings {
     pub voice_volume: f32,
     /// How large the text of notes is: 0 small, 1 medium, 2 large, 3 very large.
     pub note_size: i32,
+    /// How fast the drawings of a new note come up, by its place in the list.
+    pub note_pen: i32,
     /// Text and line size on the pop-out viewer.
     pub viewer_scale: f32,
     /// Ask GitHub for a new version when the app starts.
@@ -131,6 +133,7 @@ impl Default for Settings {
             video_volume: 1.0,
             voice_volume: 1.0,
             note_size: 1,
+            note_pen: crate::model::PenPace::default().index(),
             viewer_scale: 1.5,
             check_updates: true,
         }
@@ -167,6 +170,7 @@ impl Settings {
         self.video_volume = self.video_volume.clamp(0.0, 1.0);
         self.voice_volume = self.voice_volume.clamp(0.0, 1.0);
         self.note_size = self.note_size.clamp(0, 3);
+        self.note_pen = self.note_pen.clamp(0, 5);
         self.viewer_scale = self.viewer_scale.clamp(1.0, 3.0);
         self
     }
@@ -284,6 +288,7 @@ pub fn read(ui: &AppWindow) -> Settings {
         video_volume: s.get_video_volume(),
         voice_volume: s.get_voice_volume(),
         note_size: ui.global::<crate::NotesBridge>().get_usual_size(),
+        note_pen: ui.global::<crate::NotesBridge>().get_usual_pen_pace(),
         viewer_scale: s.get_viewer_scale(),
         check_updates: s.get_check_updates(),
     }
@@ -330,6 +335,8 @@ fn push(ui: &AppWindow, v: &Settings) {
     set_volumes(v);
     ui.global::<crate::NotesBridge>()
         .set_usual_size(v.note_size);
+    ui.global::<crate::NotesBridge>()
+        .set_usual_pen_pace(v.note_pen);
     s.set_viewer_scale(v.viewer_scale);
     s.set_check_updates(v.check_updates);
 }

@@ -346,6 +346,7 @@ impl Controller {
 
         self.with_ui(|ui| {
             let b = ui.global::<EditorBridge>();
+            b.set_frames(last as i32 + 1);
             b.set_position(norm(frame) as f32);
             b.set_timecode(timecode.into());
             b.set_shuttle_label(shuttle.into());

@@ -1,10 +1,43 @@
 // Scrubbable timeline with mark/pause/gate ticks, slow and fast parts, notes and
 // parts that can be dragged along it, an optional clip-range band
 // and an optional quality sparkline (1000 × 1000 viewbox path from Rust).
+// It can be zoomed in, with the wheel or the strip under it.
 
 import { TimelineTick } from "../bridge.slint";
 import { TimelineBand, TimelineGrip } from "../speed_bridge.slint";
+import { FocusRing } from "keys.slint";
 import { Theme } from "../theme.slint";
+
+// A small button at an end of the strip.
+component StripButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: label;
+    accessible-description: tip;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    min-width: max(24px, name.preferred-width + 10px);
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    background: touch.has-hover && enabled ? Theme.bg3 : Theme.button;
+    name := Text {
+        // The button has a name of its own.
+        accessible-role: none;
+        text: root.text;
+        color: Theme.text;
+        font-size: 11px;
+        opacity: root.enabled ? 1 : 0.4;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    FocusRing { radius: 4px; enabled: root.enabled; pressed => { root.clicked(); } }
+    Tooltip { text: @markdown("\{root.tip}"); }
+}
 
 export component TimelineBar inherits Rectangle {
     in property <float> position;
@@ -19,138 +52,284 @@ export component TimelineBar inherits Rectangle {
     in property <[TimelineGrip]> grips;
     callback grip-dropped(TimelineGrip, float);
 
-    accessible-role: slider;
-    accessible-label: "Position in the video, in percent";
-    accessible-value: "\{round(position * 1000) / 10}";
-    accessible-value-minimum: 0;
-    accessible-value-maximum: 100;
-    accessible-value-step: 1;
-    accessible-enabled: enabled;
-    accessible-action-increment => { if root.enabled { root.scrub(min(1, position + 0.01)); } }
-    accessible-action-decrement => { if root.enabled { root.scrub(max(0, position - 0.01)); } }
-    accessible-action-set-value(v) => { if root.enabled && v.is-float() { root.scrub(max(0, min(1, v.to-float() / 100))); } }
+    // Which part of it is shown: how many times as large, and from where (0..1).
+    in property <bool> zoomable: true;
+    in property <int> frames;
+    // What it is about: all of it is shown again when that changes.
+    in property <int> about;
+    out property <float> zoom: 1;
+    out property <float> from: 0;
+    property <float> span: 1 / zoom;
+    // Until a frame is a few pixels wide.
+    property <float> most: max(1, max(1, frames) * 14px / max(1px, root.width));
+    property <bool> held;
 
-    height: sparkline != "" ? 64px : 34px;
-    background: Theme.bg0;
-    border-radius: 4px;
-
-    if range-start >= 0 && range-end >= range-start: Rectangle {
-        x: range-start * root.width;
-        width: max(2px, (range-end - range-start) * root.width);
-        background: #2b4a8f80;
+    function show-from(f: float) { root.from = max(0, min(1 - root.span, f)); }
+    // `at` (0..1 of what is shown) stays where it is.
+    function zoom-at(factor: float, at: float) {
+        let there = root.from + at * root.span;
+        root.zoom = max(1, min(root.most, root.zoom * factor));
+        root.show-from(there - at / root.zoom);
     }
-
-    if sparkline != "": Path {
-        x: 0;
-        y: 2px;
-        width: root.width;
-        height: root.height - 18px;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: 1000;
-        viewbox-height: 1000;
-        fit: fill;
-        commands: sparkline;
-        stroke: #5fd38d;
-        stroke-width: 1.5px;
+    // Zooms about the playhead, or the middle if that is somewhere else.
+    function zoom-by(factor: float) {
+        let at = (root.position - root.from) * root.zoom;
+        root.zoom-at(factor, at >= 0 && at <= 1 ? at : 0.5);
     }
-
-    for t in ticks: Rectangle {
-        x: t.pos * root.width - self.width / 2;
-        y: t.kind == 3 || t.kind == 6 || t.kind == 10 || t.kind == 11 ? 0 : root.height - self.height;
-        width: t.kind == 3 ? 4px : t.kind == 11 ? 6px : 2px;
-        height: t.kind == 3 ? root.height : t.kind == 6 ? root.height - 16px : t.kind == 10 ? 9px : t.kind == 11 ? 11px : 14px;
-        background: t.kind == 0 ? #50e678
-            : t.kind == 1 ? #ff5050
-            : t.kind == 2 ? #4ab8ff
-            : t.kind == 3 ? #ffb000c0
-            : t.kind == 4 ? #ffd400
-            : t.kind == 5 ? #ffffff90
-            : t.kind == 7 ? #50e678b0
-            : t.kind == 8 ? #ffb000
-            : t.kind == 9 ? #ff3b3b
-            : t.kind == 10 ? #4dd2ff
-            : t.kind == 11 ? #e36bff
-            : #ff3b3b90;
+    function show-all() { root.zoom = 1; root.from = 0; }
+    // A wheel zooms as it does on the picture; sideways, or with Shift, it moves
+    // along. A touchpad sends many small steps.
+    function wheel(dx: length, dy: length, shift: bool, at: float) {
+        let along = abs(dx / 1px) > abs(dy / 1px) ? dx : shift ? dy : 0px;
+        if along != 0 {
+            if root.zoom > 1 { root.show-from(root.from - along / area.width * root.span); }
+        } else {
+            root.zoom-at(pow(1.3, max(-1, min(1, dy / 60px))), max(0, min(1, at)));
+        }
     }
-
-    for b in bands: Rectangle {
-        x: max(0, b.from) * root.width;
-        width: max(2px, (min(1, b.to) - max(0, b.from)) * root.width);
-        height: 12px;
-        y: root.height - self.height;
-        background: b.slow ? #2f8fffb0 : #ff8a2fb0;
-        border-radius: 2px;
-        clip: true;
-        // Not between two ends that are close together.
-        Text {
-            visible: parent.width > self.preferred-width + 24px;
-            text: b.label;
-            color: white;
-            font-size: 10px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+    // What was dragged to an edge can be dragged on from there.
+    function let-go() {
+        root.held = false;
+        let at = (root.position - root.from) * root.zoom;
+        if root.zoom > 1 && (at < 0.03 || at > 0.97) { root.show-from(root.position - root.span / 2); }
+    }
+    changed about => { root.show-all(); }
+    changed most => { if root.zoom > root.most { root.zoom-at(1, 0.5); } }
+    // The playhead is followed, page by page.
+    changed position => {
+        if !root.held && root.zoom > 1 {
+            let at = (root.position - root.from) * root.zoom;
+            if at > 1 && at < 2 { root.show-from(root.position - 0.05 * root.span); }
+            else if at < 0 && at > -1 { root.show-from(root.position - 0.95 * root.span); }
+            else if at < 0 || at > 1 { root.show-from(root.position - 0.5 * root.span); }
         }
     }
 
-    // Playhead
-    Rectangle {
-        x: max(0, min(1, position)) * root.width - 1px;
-        width: 2px;
-        background: Theme.playhead;
-    }
+    height: area.height + (zoomable ? 19px : 0px);
 
-    TouchArea {
-        enabled: root.enabled;
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
-                root.scrub(max(0, min(1, self.mouse-x / self.width)));
+    area := Rectangle {
+        accessible-role: slider;
+        accessible-label: "Position in the video, in percent";
+        accessible-value: "\{round(position * 1000) / 10}";
+        accessible-value-minimum: 0;
+        accessible-value-maximum: 100;
+        accessible-value-step: 1;
+        accessible-enabled: enabled;
+        accessible-action-increment => { if root.enabled { root.scrub(min(1, position + 0.01)); } }
+        accessible-action-decrement => { if root.enabled { root.scrub(max(0, position - 0.01)); } }
+        accessible-action-set-value(v) => { if root.enabled && v.is-float() { root.scrub(max(0, min(1, v.to-float() / 100))); } }
+
+        y: 0;
+        height: sparkline != "" ? 64px : 34px;
+        background: Theme.bg0;
+        border-radius: 4px;
+        // Grips at its ends stand out a little when all of it is shown.
+        clip: root.zoom > 1;
+        // Where a place on the whole timeline is on this one, and the other way round.
+        pure function to-x(p: float) -> length { return (p - root.from) * root.zoom * self.width; }
+        pure function to-place(x: length) -> float { return root.from + max(0, min(1, x / max(1px, self.width))) * root.span; }
+
+        if range-start >= 0 && range-end >= range-start: Rectangle {
+            x: area.to-x(range-start);
+            width: max(2px, (range-end - range-start) * root.zoom * area.width);
+            background: #2b4a8f80;
+        }
+
+        if sparkline != "": Path {
+            x: area.to-x(0);
+            y: 2px;
+            width: area.width * root.zoom;
+            height: area.height - 18px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 1000;
+            viewbox-height: 1000;
+            fit: fill;
+            commands: sparkline;
+            stroke: #5fd38d;
+            stroke-width: 1.5px;
+        }
+
+        for t in ticks: Rectangle {
+            x: area.to-x(t.pos) - self.width / 2;
+            y: t.kind == 3 || t.kind == 6 || t.kind == 10 || t.kind == 11 ? 0 : area.height - self.height;
+            width: t.kind == 3 ? 4px : t.kind == 11 ? 6px : 2px;
+            height: t.kind == 3 ? area.height : t.kind == 6 ? area.height - 16px : t.kind == 10 ? 9px : t.kind == 11 ? 11px : 14px;
+            background: t.kind == 0 ? #50e678
+                : t.kind == 1 ? #ff5050
+                : t.kind == 2 ? #4ab8ff
+                : t.kind == 3 ? #ffb000c0
+                : t.kind == 4 ? #ffd400
+                : t.kind == 5 ? #ffffff90
+                : t.kind == 7 ? #50e678b0
+                : t.kind == 8 ? #ffb000
+                : t.kind == 9 ? #ff3b3b
+                : t.kind == 10 ? #4dd2ff
+                : t.kind == 11 ? #e36bff
+                : #ff3b3b90;
+        }
+
+        for b in bands: Rectangle {
+            x: area.to-x(max(0, b.from));
+            width: max(2px, (min(1, b.to) - max(0, b.from)) * root.zoom * area.width);
+            height: 12px;
+            y: area.height - self.height;
+            background: b.slow ? #2f8fffb0 : #ff8a2fb0;
+            border-radius: 2px;
+            clip: true;
+            // Not between two ends that are close together.
+            Text {
+                visible: parent.width > self.preferred-width + 24px;
+                text: b.label;
+                color: white;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
-        moved => {
-            if self.pressed {
-                root.scrub(max(0, min(1, self.mouse-x / self.width)));
-            }
-        }
-    }
 
-    for g in grips: grip := Rectangle {
-        property <length> drag;
-        property <float> at: max(0, min(1, g.pos + drag / root.width));
-        property <bool> note: g.kind == 0;
-        x: at * root.width - self.width / 2 + (g.kind == 1 ? 3px : g.kind == 2 ? -3px : 0px);
-        y: note ? 0px : root.height - self.height;
-        width: note ? 14px : 12px;
-        height: note ? 15px : 16px;
-        Rectangle {
-            width: note ? 10px : 6px;
-            height: note ? 12px : 16px;
-            y: note ? 0px : (parent.height - self.height) / 2;
-            border-radius: note ? 3px : 2px;
-            background: note ? #e36bff : white;
-            border-width: hold.has-hover || hold.pressed ? 2px : 1px;
-            border-color: hold.has-hover || hold.pressed ? (note ? white : #4a8cff) : #00000090;
+        playhead := Rectangle {
+            x: area.to-x(max(0, min(1, position))) - 1px;
+            width: 2px;
+            background: Theme.playhead;
         }
-        hold := TouchArea {
+
+        TouchArea {
             enabled: root.enabled;
-            mouse-cursor: ew-resize;
-            moved => {
-                grip.drag += self.mouse-x - self.pressed-x;
-                // The video shows where it goes.
-                root.scrub(grip.at);
-            }
             pointer-event(event) => {
-                if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
-                    if grip.drag != 0 {
-                        root.grip-dropped(g, grip.at);
-                        grip.drag = 0;
-                    } else {
-                        root.scrub(g.pos);
+                if event.button == PointerEventButton.left {
+                    if event.kind == PointerEventKind.down {
+                        root.held = true;
+                        root.scrub(area.to-place(self.mouse-x));
+                    } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                        root.let-go();
                     }
                 }
             }
+            moved => {
+                if self.pressed {
+                    root.scrub(area.to-place(self.mouse-x));
+                }
+            }
+            scroll-event(event) => {
+                if !root.zoomable { return reject; }
+                root.wheel(event.delta-x, event.delta-y, event.modifiers.shift, self.mouse-x / area.width);
+                accept
+            }
         }
-        if !hold.pressed: Tooltip { text: @markdown("\{g.label}"); }
+
+        for g in grips: grip := Rectangle {
+            property <float> at: g.pos + drag;
+            property <float> drag;
+            property <bool> note: g.kind == 0;
+            visible: hold.pressed || (g.pos >= root.from && g.pos <= root.from + root.span);
+            x: area.to-x(at) - self.width / 2 + (g.kind == 1 ? 3px : g.kind == 2 ? -3px : 0px);
+            y: note ? 0px : area.height - self.height;
+            width: note ? 14px : 12px;
+            height: note ? 15px : 16px;
+            Rectangle {
+                width: note ? 10px : 6px;
+                height: note ? 12px : 16px;
+                y: note ? 0px : (parent.height - self.height) / 2;
+                border-radius: note ? 3px : 2px;
+                background: note ? #e36bff : white;
+                border-width: hold.has-hover || hold.pressed ? 2px : 1px;
+                border-color: hold.has-hover || hold.pressed ? (note ? white : #4a8cff) : #00000090;
+            }
+            hold := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: ew-resize;
+                moved => {
+                    // As far as the timeline is seen.
+                    grip.drag = max(root.from, min(root.from + root.span, grip.at + (self.mouse-x - self.pressed-x) / area.width * root.span)) - g.pos;
+                    // The video shows where it goes.
+                    root.scrub(grip.at);
+                }
+                pointer-event(event) => {
+                    if event.button == PointerEventButton.left && event.kind == PointerEventKind.down { root.held = true; }
+                    if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                        root.let-go();
+                        if grip.drag != 0 {
+                            root.grip-dropped(g, grip.at);
+                            grip.drag = 0;
+                        } else {
+                            root.scrub(g.pos);
+                        }
+                    }
+                }
+            }
+            if !hold.pressed: Tooltip { text: @markdown("\{g.label}"); }
+        }
+    }
+
+    // How much of the timeline is shown, and which part.
+    if root.zoomable: HorizontalLayout {
+        y: area.height + 3px;
+        height: 16px;
+        spacing: 4px;
+        StripButton {
+            text: "−";
+            label: "Zoom the timeline out";
+            tip: "Show more of the timeline";
+            enabled: root.enabled && root.zoom > 1;
+            clicked => { root.zoom-by(1 / 1.6); }
+        }
+        track := Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 4px;
+            background: Theme.bg0;
+            property <length> room: self.width - thumb.width;
+            thumb := Rectangle {
+                x: root.zoom > 1 ? root.from / (1 - root.span) * track.room : 0px;
+                width: max(28px, track.width * root.span);
+                y: 3px;
+                height: parent.height - 6px;
+                border-radius: 4px;
+                background: slide.has-hover && root.zoom > 1 ? Theme.muted : Theme.border;
+            }
+            // Where the playhead is on all of it.
+            if root.zoom > 1: Rectangle {
+                x: max(0, min(1, root.position)) * (parent.width - 2px);
+                width: 2px;
+                background: Theme.playhead;
+            }
+            slide := TouchArea {
+                property <length> grab;
+                enabled: root.enabled;
+                mouse-cursor: root.zoom == 1 ? MouseCursor.default : self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                function follow() {
+                    if root.zoom > 1 && track.room > 0 { root.show-from((self.mouse-x - self.grab) / track.room * (1 - root.span)); }
+                }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        let on = self.mouse-x - thumb.x;
+                        self.grab = on >= 0 && on <= thumb.width ? on : thumb.width / 2;
+                        self.follow();
+                    }
+                }
+                moved => { if self.pressed { self.follow(); } }
+                double-clicked => { root.show-all(); }
+                // As over the timeline itself.
+                scroll-event(event) => {
+                    root.wheel(event.delta-x, event.delta-y, event.modifiers.shift, (slide.absolute-position.x + self.mouse-x - area.absolute-position.x) / area.width);
+                    accept
+                }
+            }
+        }
+        StripButton {
+            text: "All";
+            label: "Show the whole timeline";
+            tip: "Show the whole timeline again";
+            enabled: root.enabled && root.zoom > 1;
+            clicked => { root.show-all(); }
+        }
+        StripButton {
+            text: "+";
+            label: "Zoom the timeline in";
+            tip: "Look closer at the timeline, around the playhead. The mouse wheel does it too; Shift and the wheel move along";
+            enabled: root.enabled && root.zoom < root.most;
+            clicked => { root.zoom-by(1.6); }
+        }
     }
 }

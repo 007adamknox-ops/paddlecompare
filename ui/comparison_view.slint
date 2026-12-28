@@ -119,6 +119,8 @@ export component ComparisonView inherits Rectangle {
                     }
                     timeline := TimelineBar {
                         position: CompareBridge.position;
+                        frames: CompareBridge.frames;
+                        about: CompareBridge.layers.length;
                         ticks: CompareBridge.ticks;
                         sparkline: CompareBridge.sparkline;
                         range-start: CompareBridge.loop-start;
@@ -181,6 +183,9 @@ export component ComparisonView inherits Rectangle {
                             horizontal-stretch: 1;
                             series: CompareBridge.graph-series;
                             playhead: CompareBridge.graph-playhead;
+                            // The same part as the timeline.
+                            zoom: timeline.zoom;
+                            from: timeline.from;
                             max-label: CompareBridge.graph-max-label;
                             min-label: CompareBridge.graph-min-label;
                             zero: CompareBridge.graph-zero;

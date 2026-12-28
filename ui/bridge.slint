@@ -262,6 +262,8 @@ export global EditorBridge {
 
     // Transport (positions normalised over the whole source)
     in property <float> position;
+    // How many frames the timeline is long.
+    in property <int> frames;
     in property <[TimelineTick]> ticks;
     in property <float> range-start: -1;
     in property <float> range-end: -1;
@@ -621,6 +623,8 @@ export global CompareBridge {
 
     // Transport (positions normalised over the comparison range)
     in property <float> position;
+    // How many frames the timeline is long.
+    in property <int> frames;
     in property <[TimelineTick]> ticks;
     in property <string> timecode;
     in property <bool> playing;

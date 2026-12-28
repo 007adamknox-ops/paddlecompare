@@ -14,11 +14,14 @@ Seven things a coach asked for after trying 0.3.0.
   those of the race, and exported videos have the parts in them.
 - **Draw in a note.** The field of a note has an arrow, line, pen, circle, point and
   angle. What you draw shows only with that note, while the video waits or plays on, and
-  is drawn again shape by shape. Other drawings stay on the picture as before.
+  is drawn again shape by shape, slower or faster if you like, or is there at once.
+  Other drawings stay on the picture as before.
 - **Move the text of a note.** Drag it anywhere on the video. Exports have it there too.
 - **Text size of notes.** Small, medium, large or very large: one size for all notes on
   the *Coach* page, and another for a single note if you like.
 - **Drag notes along the timeline** to another moment.
+- **Zoom in on the timeline** with the mouse wheel or **+** under it, to see and drag
+  what lies close together. The filmstrip and the speed graph follow.
 - **Two volumes**, for the sound of the videos and for your voice, while playing and in
   exports. All the way down is mute. They are on the *Coach* and *Export* pages and in
   Settings.

@@ -44,7 +44,7 @@ A drawing stays on the picture. A **note** belongs to one moment of one run and 
 
 To say it instead, click **● Record voice** in the same field, speak, and click **■ Stop**.
 
-To draw in the note, pick an arrow, circle or another shape in the same field and draw on the video. It shows only with this note, and is drawn again before the paddler's eyes. Drawings you make while no note is open stay on the picture, as in step 1.
+To draw in the note, pick an arrow, circle or another shape in the same field and draw on the video. It shows only with this note, and is drawn again before the paddler's eyes. **Drawing** in the field makes that slower or faster, or shows all of it **At once**. Drawings you make while no note is open stay on the picture, as in step 1.
 
 Does the text cover the boat? Drag it somewhere else on the video. **Text** in the field makes it larger or smaller for this note, and **Text size of notes** on the **Coach** page for all.
 
@@ -57,6 +57,8 @@ All notes are listed on the **Coach** page. Click one to go there, or step throu
 1. Go to where it gets interesting, for example just before the gate.
 2. Pick a speed in **Slow part ▾** under the video, such as *½×* or *1/10×*.
 3. Drag the ends of the blue band on the timeline to where the part begins and ends.
+
+Is it hard to grab? Turn the mouse wheel over the timeline, or click **+** under it, to zoom in. **All** shows the whole timeline again.
 
 All runs slow down together there, while the clock keeps the real race time. With *2×* or *4×* you hurry through a part instead. Exports have the parts in them too. More about it: [Slow and fast parts](../reference/overlay-compare.md#slow-and-fast-parts).
 

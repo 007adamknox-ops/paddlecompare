@@ -265,6 +265,16 @@ export component NoteField inherits Rectangle {
                 clicked => { NotesBridge.freeze = true; }
             }
             Rectangle { horizontal-stretch: 1; }
+            Small { text: "Drawing"; }
+            ComboBox {
+                accessible-label: "How fast the drawing appears";
+                Tooltip { text: @markdown("How what you drew comes up with the note: all of it at once, or drawn again slower or faster"); }
+                width: 112px;
+                model: NotesBridge.pen-paces;
+                current-index <=> NotesBridge.pen-pace;
+                selected => { NotesBridge.pen-pace-chosen(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
             Small { text: "Shows for"; }
             LineEdit {
                 width: 78px;

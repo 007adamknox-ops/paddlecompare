@@ -11,6 +11,9 @@ export component SpeedGraph inherits Rectangle {
     in property <float> zero: 1;   // normalised y of the zero line
     in property <string> note;
     in property <bool> show-playhead: true;
+    // The part of it that is shown: how many times as large, and from where (0..1).
+    in property <float> zoom: 1;
+    in property <float> from: 0;
     // Labels spread evenly along the bottom (e.g. gate names); none by default.
     in property <[string]> x-labels;
 
@@ -29,9 +32,9 @@ export component SpeedGraph inherits Rectangle {
     }
 
     for s in series: Path {
-        x: 0;
+        x: -root.from * root.zoom * root.width;
         y: 6px;
-        width: root.width;
+        width: root.width * root.zoom;
         height: plot-height - 12px;
         viewbox-x: 0;
         viewbox-y: 0;
@@ -53,7 +56,7 @@ export component SpeedGraph inherits Rectangle {
     }
 
     if show-playhead: Rectangle {
-        x: max(0, min(1, playhead)) * root.width;
+        x: (max(0, min(1, playhead)) - root.from) * root.zoom * root.width;
         width: 1px;
         background: Theme.playhead.with-alpha(0.75);
     }

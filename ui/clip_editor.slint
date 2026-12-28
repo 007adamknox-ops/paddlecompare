@@ -205,17 +205,24 @@ export component ClipEditor inherits Rectangle {
                 if EditorBridge.filmstrip.length > 1: HorizontalLayout {
                     height: 40px;
                     spacing: 1px;
-                    for pic[k] in EditorBridge.filmstrip: Rectangle {
+                    // As many when the timeline is zoomed in: each place shows the
+                    // picture nearest to it.
+                    for _[k] in EditorBridge.filmstrip: Rectangle {
+                        property <int> last: EditorBridge.filmstrip.length - 1;
+                        property <float> place: timeline.zoom == 1 ? k / last
+                            : timeline.from + (k + 0.5) / (last + 1) / timeline.zoom;
                         background: #101215;
-                        Image { width: parent.width; height: parent.height; source: pic; image-fit: cover; }
+                        Image { width: parent.width; height: parent.height; source: EditorBridge.filmstrip[round(place * last)]; image-fit: cover; }
                         TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { EditorBridge.scrub(k / (EditorBridge.filmstrip.length - 1)); keys.focus(); }
+                            clicked => { EditorBridge.scrub(place); keys.focus(); }
                         }
                     }
                 }
-                TimelineBar {
+                timeline := TimelineBar {
                     position: EditorBridge.position;
+                    frames: EditorBridge.frames;
+                    about: EditorBridge.active-source;
                     ticks: EditorBridge.ticks;
                     range-start: EditorBridge.range-start;
                     range-end: EditorBridge.range-end;

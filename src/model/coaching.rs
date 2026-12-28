@@ -31,6 +31,9 @@ pub struct MomentNote {
     /// It draws itself again while the note shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawings: Vec<TelestratorShape>,
+    /// How fast it does that.
+    #[serde(default, skip_serializing_if = "PenPace::is_by_hand")]
+    pub pen: PenPace,
     /// How large its text is; `None` = as the user has all notes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<NoteSize>,
@@ -71,6 +74,63 @@ impl NoteSize {
             Self::Large => 1.5,
             Self::VeryLarge => 2.1,
         }
+    }
+}
+
+/// How fast what is drawn in a note comes up again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PenPace {
+    /// All of it together with the note.
+    AtOnce,
+    Quarter,
+    Half,
+    /// About as fast as it is drawn by hand.
+    #[default]
+    ByHand,
+    Double,
+    Fourfold,
+}
+
+impl PenPace {
+    pub const ALL: [Self; 6] = [
+        Self::AtOnce,
+        Self::Quarter,
+        Self::Half,
+        Self::ByHand,
+        Self::Double,
+        Self::Fourfold,
+    ];
+
+    /// By its position in the list of the window.
+    pub fn from_index(i: i32) -> Option<Self> {
+        Self::ALL.get(usize::try_from(i).ok()?).copied()
+    }
+
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+
+    fn is_by_hand(&self) -> bool {
+        *self == Self::ByHand
+    }
+
+    /// How many times as fast as by hand; `None` = at once.
+    fn speed(self) -> Option<f64> {
+        match self {
+            Self::AtOnce => None,
+            Self::Quarter => Some(0.25),
+            Self::Half => Some(0.5),
+            Self::ByHand => Some(1.0),
+            Self::Double => Some(2.0),
+            Self::Fourfold => Some(4.0),
+        }
+    }
+
+    /// How long drawing `shapes` takes, in seconds.
+    pub fn seconds(self, shapes: &[TelestratorShape]) -> f64 {
+        let by_hand: f64 = shapes.iter().map(TelestratorShape::pen_seconds).sum();
+        self.speed().map_or(0.0, |s| by_hand / s)
     }
 }
 
@@ -126,6 +186,9 @@ pub struct SeenNote<'a> {
 }
 
 impl MomentNote {
+    /// All of it is drawn after this share of the time it shows.
+    const DRAWN_BY: f64 = 0.7;
+
     #[cfg(test)]
     pub fn written(frame: u64, text: &str) -> Self {
         Self {
@@ -139,21 +202,20 @@ impl MomentNote {
         self.text.trim().is_empty() && self.voice.is_none() && self.drawings.is_empty()
     }
 
-    /// How long drawing all of it takes by hand, in seconds.
+    /// How long drawing all of it takes, in seconds.
     pub fn pen_seconds(&self) -> f64 {
-        self.drawings
-            .iter()
-            .map(TelestratorShape::pen_seconds)
-            .sum()
+        self.pen.seconds(&self.drawings)
     }
 
     /// What is drawn of it `since` seconds after it came up. All of it is there
     /// well before the note goes.
     pub fn drawn(&self, since: f64) -> Vec<TelestratorShape> {
-        const SHARE: f64 = 0.7;
+        let Some(speed) = self.pen.speed() else {
+            return self.drawings.clone();
+        };
         let all = self.pen_seconds();
-        let quicker = (all / (SHARE * self.shown_for()).max(0.1)).max(1.0);
-        let mut left = since * quicker;
+        let quicker = (all / (Self::DRAWN_BY * self.shown_for()).max(0.1)).max(1.0);
+        let mut left = since * quicker * speed;
         let mut out = Vec::new();
         for shape in &self.drawings {
             if left <= 0.0 {
@@ -169,7 +231,7 @@ impl MomentNote {
     /// Whether the picture of the note still changes `since` seconds after it
     /// came up.
     pub fn is_drawing(&self, since: f64) -> bool {
-        !self.drawings.is_empty() && since < self.shown_for()
+        self.pen != PenPace::AtOnce && !self.drawings.is_empty() && since < self.shown_for()
     }
 
     /// How long it stays on screen if nothing else was chosen: as long as the
@@ -183,7 +245,7 @@ impl MomentNote {
         // In halves, as it can be chosen.
         let halves = |s: f64| (s * 2.0).ceil() / 2.0;
         let looked = if pen > 0.0 {
-            halves(pen + LOOK).min(30.0)
+            halves((pen + LOOK).max(pen / Self::DRAWN_BY)).min(30.0)
         } else {
             0.0
         };
@@ -967,6 +1029,22 @@ pub mod tests {
         // Shown for a moment only, it is quicker: all is there in time.
         n.seconds = Some(1.0);
         assert!(n.drawn(0.5).len() == 3 && n.drawn(0.71) == n.drawings);
+        // It can be drawn slower or faster, or be there at once.
+        n.seconds = None;
+        n.pen = PenPace::Double;
+        assert!((n.pen_seconds() - 0.85).abs() < 1e-9 && n.shown_for() == 3.0);
+        assert!((end(&n.drawn(0.175)) - 0.3).abs() < 1e-3);
+        assert_eq!(n.drawn(0.86), n.drawings);
+        n.pen = PenPace::Quarter;
+        assert!((end(&n.drawn(1.4)) - 0.3).abs() < 1e-3);
+        assert!(n.shown_for() == 10.0 && n.drawn(6.7).len() == 3);
+        assert_eq!(n.drawn(6.81), n.drawings);
+        n.pen = PenPace::AtOnce;
+        assert_eq!((n.drawn(0.0), n.shown_for()), (n.drawings.clone(), 3.0));
+        assert!(!n.is_drawing(0.5));
+        for (i, pen) in PenPace::ALL.into_iter().enumerate() {
+            assert_eq!(pen.index(), i as i32);
+        }
         // It is seen as long as somebody speaks, and the other way round.
         assert_eq!(MomentNote::time_by_itself("", Some(9.0), 1.7), 9.0);
         assert_eq!(MomentNote::time_by_itself("", Some(1.0), 1.7), 4.0);

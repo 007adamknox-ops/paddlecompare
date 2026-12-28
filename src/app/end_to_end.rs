@@ -1977,7 +1977,7 @@ async fn coaching_script(dir: &Path) {
     // Where a frame is on the timeline.
     let along = |frame: i64| {
         let [x, y, w, h] = places_of(&app, "ComparisonView::timeline")[0];
-        (x + w * frame as f32 / 199.0, y + h / 2.0)
+        (x + w * frame as f32 / 199.0, y + h.min(34.0) / 2.0)
     };
 
     // A slow part of two seconds from here on. Its end is dragged.
@@ -2207,6 +2207,224 @@ async fn coaching_script(dir: &Path) {
         panic!("two notes");
     };
     assert!(circle.text.is_empty() && circle.drawings.len() == 1);
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
+#[test]
+fn a_note_begun_while_playing_and_a_timeline_looked_at_closer() {
+    run_apart("closer", |dir| {
+        video(&dir.join("a.mp4"), "320x180", 25, 8, 880)
+            && video(&dir.join("b.mp4"), "320x180", 25, 8, 660)
+    });
+}
+
+#[test]
+#[ignore = "run by a_note_begun_while_playing_and_a_timeline_looked_at_closer"]
+fn closer() {
+    play(|dir| async move { closer_script(&dir).await });
+}
+
+async fn closer_script(dir: &Path) {
+    use crate::model::PenPace;
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let k = app.ui.global::<CompareBridge>();
+    let e = app.ui.global::<EditorBridge>();
+    let n = app.ui.global::<NotesBridge>();
+    a.set_sound_on(false);
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    app.ui
+        .window()
+        .set_size(slint::LogicalSize::new(1400.0, 900.0));
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "Ann", [0, 0, 199]);
+    app.cut(1, "Bea", [0, 0, 199]);
+    app.show_tab(1);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    until("the picture", || k.get_frame().size().width > 0).await;
+    let master = || app.c.state.borrow().compare.master;
+    let lines = || {
+        let rows = &app.c.compare_overlay.paths;
+        rows.iter().map(|p| p.commands.len()).sum::<usize>()
+    };
+    let texts = || {
+        let areas = n.get_compared_shown();
+        areas.iter().map(|a| a.notes.row_count()).sum::<usize>()
+    };
+    let send = |event| app.ui.window().dispatch_event(event);
+    let button = PointerEventButton::Left;
+    let spot = |id: &str, px: f32, py: f32| {
+        let [x, y, w, h] = places_of(&app, id)[0];
+        LogicalPosition::new(x + w * px, y + h * py)
+    };
+
+    // The video plays, and a note is begun where it is stopped, or while it
+    // still plays: what is typed and drawn is seen at once.
+    let canvas = "ComparisonView::compare-canvas";
+    for (stopped, pace) in [(true, PenPace::ByHand), (false, PenPace::AtOnce)] {
+        let from = master() + 20;
+        k.invoke_toggle_play();
+        until("playing", || master() >= from).await;
+        if stopped {
+            k.invoke_toggle_play();
+        }
+        let before = lines();
+        app.key("a");
+        wait(20).await;
+        assert!(n.get_writing() == 1 && !k.get_playing());
+        app.type_text("Lo");
+        assert_eq!(texts(), 1, "{stopped}");
+        click(&app, "Draw an arrow in the note");
+        wait(20).await;
+        let position = spot(canvas, 0.4, 0.4);
+        send(WindowEvent::PointerMoved { position });
+        send(WindowEvent::PointerPressed { position, button });
+        let position = spot(canvas, 0.6, 0.6);
+        send(WindowEvent::PointerMoved { position });
+        wait(20).await;
+        assert!(lines() > before, "while it is drawn, {stopped}");
+        send(WindowEvent::PointerReleased { position, button });
+        wait(20).await;
+        assert!(n.get_drawn() == 1 && lines() > before, "{stopped}");
+        // How it comes up again.
+        n.set_pen_pace(pace.index());
+        n.invoke_pen_pace_chosen();
+        assert_eq!(n.get_drawing_seconds() > 0.0, pace == PenPace::ByHand);
+        n.set_freeze(true);
+        n.set_seconds("1".into());
+        assert_eq!(app.unnamed_controls(), [""; 0]);
+        click(&app, "Save note");
+        wait(20).await;
+        let notes = app.project().clips[0].moment_notes.clone();
+        let note = notes.last().expect("a note").clone();
+        assert_eq!((note.pen, note.drawings.len()), (pace, 1));
+        let there = note.frame as i64;
+        app.c.seek_master(there);
+        let all = lines();
+        app.c.seek_master(there - 5);
+        k.invoke_toggle_play();
+        until("the note", || master() == there).await;
+        // What is seen first is all of it, or only its beginning.
+        until("the first of it", || lines() > 0).await;
+        assert_eq!(lines() == all, pace == PenPace::AtOnce, "{} {all}", lines());
+        until("all of it", || lines() == all).await;
+        until("going on", || master() > there).await;
+        k.invoke_toggle_play();
+    }
+    // The next one begins with what was chosen last, and so does the app.
+    app.c.seek_master(150);
+    app.key("a");
+    wait(20).await;
+    assert_eq!(n.get_pen_pace(), 0);
+    app.key(slint::platform::Key::Escape);
+    assert_eq!(super::settings::load().note_pen, 0);
+    assert_eq!(app.project().clips[0].moment_notes.len(), 2);
+
+    // The timeline is looked at closer, about the playhead.
+    let grips = || places_of(&app, "TimelineBar::grip");
+    let head = || places_of(&app, "TimelineBar::playhead")[0][0];
+    let [x, y, w, _] = places_of(&app, "ComparisonView::timeline")[0];
+    wait(20).await;
+    let (whole, apart) = (head(), grips()[1][0] - grips()[0][0]);
+    assert!((whole - (x + w * 150.0 / 199.0)).abs() < 2.0);
+    click(&app, "Zoom the timeline in");
+    wait(20).await;
+    assert!((head() - whole).abs() < 1.5, "it stays where it is");
+    // The wheel does the same where the mouse is.
+    let position = LogicalPosition::new(x + w * 0.2, y + 25.0);
+    let wheel = |delta_y| WindowEvent::PointerScrolled {
+        position,
+        delta_x: 0.0,
+        delta_y,
+    };
+    send(wheel(-60.0));
+    send(wheel(-60.0));
+    wait(20).await;
+    let now = grips()[1][0] - grips()[0][0];
+    assert!((now - apart).abs() < 1.5, "all of it again: {now}, {apart}");
+    for _ in 0..4 {
+        send(wheel(60.0));
+    }
+    wait(20).await;
+    let zoom = 1.3f32.powi(4);
+    // The frame that was under the mouse still is.
+    app.c.seek_master(40);
+    wait(20).await;
+    let want = x + w * (0.2 + (40.0 / 199.0 - 0.2) * zoom);
+    assert!((head() - want).abs() < 2.0, "{} {want}", head());
+    // A click goes to what is seen there.
+    let position = LogicalPosition::new(x + w * 0.5, y + 25.0);
+    send(WindowEvent::PointerMoved { position });
+    send(WindowEvent::PointerPressed { position, button });
+    send(WindowEvent::PointerReleased { position, button });
+    let there = 199.0 * (0.2 + 0.3 / zoom);
+    assert!(
+        (master() as f32 - there).abs() < 1.1,
+        "{} {there}",
+        master()
+    );
+    // The playhead is followed.
+    app.c.seek_master(190);
+    wait(20).await;
+    assert!((x..x + w).contains(&head()), "{}", head());
+    // A note is dragged exactly there, also from a part of the timeline.
+    let second = app.project().clips[0].moment_notes[1].frame as i64;
+    app.c.seek_master(second);
+    wait(20).await;
+    let frame = w * zoom / 199.0;
+    let grip = grips()
+        .into_iter()
+        .find(|g| (middle(*g).0 - head()).abs() < 3.0);
+    let from = middle(grip.expect("its handle"));
+    drag(&app, from, (from.0 + 6.0 * frame, from.1)).await;
+    let moved = app.project().clips[0].moment_notes[1].frame as i64;
+    assert!((moved - second - 6).abs() <= 1, "{second} to {moved}");
+    click(&app, "Show the whole timeline");
+    app.c.seek_master(150);
+    wait(20).await;
+    assert!((head() - whole).abs() < 1.5);
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+
+    // The same in the Clip Editor.
+    app.show_tab(0);
+    e.invoke_select_clip(1);
+    let frame = || app.c.state.borrow().editor.frame;
+    let lines = || {
+        let rows = &app.c.editor_overlay.paths;
+        rows.iter().map(|p| p.commands.len()).sum::<usize>()
+    };
+    app.c.seek_editor(20);
+    e.invoke_toggle_play();
+    until("playing", || frame() >= 40).await;
+    e.invoke_toggle_play();
+    let before = lines();
+    app.key("a");
+    wait(20).await;
+    app.type_text("Lo");
+    let shown = n.get_clip_shown();
+    assert_eq!(shown.iter().map(|a| a.notes.row_count()).sum::<usize>(), 1);
+    click(&app, "Draw a line in the note");
+    wait(20).await;
+    let canvas = "ClipEditor::editor-canvas";
+    let position = spot(canvas, 0.4, 0.4);
+    send(WindowEvent::PointerMoved { position });
+    send(WindowEvent::PointerPressed { position, button });
+    let position = spot(canvas, 0.6, 0.6);
+    send(WindowEvent::PointerMoved { position });
+    wait(20).await;
+    assert!(lines() > before, "while it is drawn");
+    send(WindowEvent::PointerReleased { position, button });
+    wait(20).await;
+    assert!(n.get_drawn() == 1 && lines() > before);
+    click(&app, "Save note");
+    click(&app, "Zoom the timeline in");
+    wait(20).await;
+    assert_eq!(app.unnamed_controls(), [""; 0]);
     app.c.state.borrow_mut().dirty = false;
     app.c.shutdown();
     app.ui.hide().expect("hide");

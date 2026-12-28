@@ -91,6 +91,8 @@ This works in both tabs, in theatre mode and in the pop-out viewer:
 - **Double-click**, the **Fit** button (shown while zoomed), or `Ctrl+0`: back to the whole picture.
 - `+` and `−`: zoom in and out around the centre.
 
+Over the timeline the wheel [zooms the timeline](overlay-compare.md#a-closer-look-at-the-timeline) instead.
+
 Zooming only changes your view. It never changes the video, the marks or the export.
 
 ## Drag and drop

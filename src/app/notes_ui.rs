@@ -8,8 +8,8 @@ use super::compare::{COMPARE_TAB, CompareOpts};
 use super::convert::{color, model, rgb, same_rows};
 use super::{Controller, EditorSession, format_seconds, row, to_i32, with_controller};
 use crate::model::{
-    ClipCut, ClipId, LayerSample, MomentNote, NoteSize, NoteVoice, NotesPlaying, Pace, Project, Pt,
-    SeenNote, SourceId, TelestratorShape, notes_playing,
+    ClipCut, ClipId, LayerSample, MomentNote, NoteSize, NoteVoice, NotesPlaying, Pace, PenPace,
+    Project, Pt, SeenNote, SourceId, TelestratorShape, notes_playing,
 };
 use crate::overlay::{VNote, VNotes};
 use crate::{AppBridge, AppWindow, NoteArea, NoteItem, NoteRun, NoteText, NotesBridge};
@@ -89,6 +89,12 @@ impl Writing {
             freeze: b.get_freeze(),
             voice: self.voice.clone(),
             drawings: self.drawings.clone(),
+            // Without a drawing there is nothing to remember it for.
+            pen: if self.drawings.is_empty() {
+                self.before.pen
+            } else {
+                chosen_pen(b)
+            },
             size: NoteSize::from_index(b.get_text_size() - 1),
             place: self.place,
         }
@@ -119,6 +125,11 @@ pub(super) struct OpenNote {
     pub master: Option<i64>,
     pub clip: Option<ClipId>,
     pub note: MomentNote,
+}
+
+/// How fast the field says that its drawings come up.
+fn chosen_pen(b: &NotesBridge) -> PenPace {
+    PenPace::from_index(b.get_pen_pace()).unwrap_or_default()
 }
 
 /// The seconds in the field; `None` for those that come by themselves.
@@ -310,6 +321,20 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         seconds_text(MomentNote::time_by_itself(&text, voice, f64::from(pen))).into()
     });
     on!(ctrl, b, on_edited, |c| c.refresh_note_view());
+    on!(ctrl, b, on_pen_pace_chosen, |c| {
+        // The next note that is drawn in begins with it.
+        c.with_ui(|ui| {
+            let b = ui.global::<NotesBridge>();
+            b.set_usual_pen_pace(b.get_pen_pace());
+            super::settings::save(ui);
+        });
+        let open = c.writing.borrow();
+        if let Some(w) = open.as_ref() {
+            c.with_ui(|ui| show_drawn(&ui.global::<NotesBridge>(), &w.drawings));
+        }
+        drop(open);
+        c.focus_note();
+    });
     on!(ctrl, b, on_usual_size_chosen, |c| {
         c.with_ui(super::settings::save);
         c.refresh_editor_overlay();
@@ -469,6 +494,8 @@ impl Controller {
             }
             if !was.drawings.is_empty() {
                 other.drawings = std::mem::take(&mut was.drawings);
+            } else if !other.drawings.is_empty() {
+                b.set_pen_pace(other.before.pen.index());
             }
             other.place = was.place.or(other.place);
             show_voice(&b, other.voice.as_ref());
@@ -979,13 +1006,18 @@ fn show_note(b: &NotesBridge, note: &MomentNote) {
     b.set_seconds(note.seconds.map(seconds_text).unwrap_or_default().into());
     b.set_text_size(note.size.map_or(0, |s| s.index() + 1));
     b.set_placed(note.place.is_some());
+    b.set_pen_pace(if note.drawings.is_empty() {
+        b.get_usual_pen_pace()
+    } else {
+        note.pen.index()
+    });
     show_drawn(b, &note.drawings);
     show_voice(b, note.voice.as_ref());
 }
 
 fn show_drawn(b: &NotesBridge, drawings: &[TelestratorShape]) {
     b.set_drawn(to_i32(drawings.len()));
-    let seconds: f64 = drawings.iter().map(TelestratorShape::pen_seconds).sum();
+    let seconds = chosen_pen(b).seconds(drawings);
     b.set_drawing_seconds(seconds as f32);
 }
 
@@ -1008,7 +1040,10 @@ pub(super) fn editor_notes<'a>(
         return Vec::new();
     };
     let all = ed.draft.moment_notes.iter();
-    if ed.rolling {
+    // Where one is being written the video stands still, also if it was stopped
+    // there just now.
+    let open = open.filter(|o| o.master.is_none() && o.note.frame == ed.frame);
+    if ed.rolling && (open.is_none() || ed.shuttle != 0) {
         let how = NotesPlaying {
             speed: 1.0,
             paces,
@@ -1024,7 +1059,6 @@ pub(super) fn editor_notes<'a>(
         return notes_playing(all, ed.frame as i64, fps, &pace, how);
     }
     let since = f64::INFINITY;
-    let open = open.filter(|o| o.master.is_none() && o.note.frame == ed.frame);
     let written = all.filter(|n| n.frame == ed.frame && open.is_none());
     let notes = written.chain(open.map(|o| &o.note));
     notes.map(|note| SeenNote { note, since }).collect()

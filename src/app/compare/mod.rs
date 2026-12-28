@@ -265,7 +265,11 @@ impl Controller {
             .unwrap_or(3840);
         let playing = {
             let c = &self.state.borrow().compare;
-            let playing = c.shuttle != 0 || c.played_to == Some(c.master);
+            // Where a note is being written the video stands still, also if it
+            // was stopped there just now.
+            let writing = self.written_at().is_some_and(|(_, at)| at == c.master);
+            let stopped = c.played_to == Some(c.master) && !writing;
+            let playing = c.shuttle != 0 || stopped;
             playing.then(|| NotesPlaying {
                 speed: self.chosen_speed() * f64::from(c.shuttle.abs().max(1)),
                 paces: self.uses_paces(),
@@ -478,6 +482,7 @@ impl Controller {
             b.set_metric_a(a);
             b.set_metric_b(m);
         }
+        b.set_frames(span as i32 + 1);
         b.set_ticks(model(ticks));
         b.set_sparkline(sparkline.into());
         b.set_graph_series(model(graph.series));

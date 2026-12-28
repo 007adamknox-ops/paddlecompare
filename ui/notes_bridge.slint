@@ -107,6 +107,12 @@ export global NotesBridge {
     in property <float> drawing-seconds;
     in property <TeleTool> pen;
     callback choose-pen(TeleTool);
+    // How fast it is drawn again: at once, or slower and faster than by hand.
+    // A new note begins with what was chosen last.
+    in-out property <int> pen-pace: 3;
+    in-out property <int> usual-pen-pace: 3;
+    in property <[string]> pen-paces: ["At once", "¼× speed", "½× speed", "Normal", "2× speed", "4× speed"];
+    callback pen-pace-chosen();
     callback undo-drawing();
     callback clear-drawing();
     in property <[NoteRun]> runs;

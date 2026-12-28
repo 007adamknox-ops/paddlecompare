@@ -112,6 +112,8 @@ export component TheatreView inherits Rectangle {
                 spacing: 6px;
                 TimelineBar {
                     position: editor ? EditorBridge.position : CompareBridge.position;
+                    frames: editor ? EditorBridge.frames : CompareBridge.frames;
+                    about: editor ? EditorBridge.active-source : -1 - CompareBridge.layers.length;
                     ticks: editor ? EditorBridge.ticks : CompareBridge.ticks;
                     range-start: editor ? EditorBridge.range-start : CompareBridge.loop-start;
                     range-end: editor ? EditorBridge.range-end : CompareBridge.loop-end;

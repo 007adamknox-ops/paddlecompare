@@ -395,6 +395,9 @@ impl Project {
                     n.text = both.collect::<Vec<_>>().join("; ");
                     n.freeze |= next.freeze;
                     n.voice = n.voice.take().or_else(|| next.voice.take());
+                    if n.drawings.is_empty() {
+                        n.pen = next.pen;
+                    }
                     n.drawings.append(&mut next.drawings);
                 }
                 same
