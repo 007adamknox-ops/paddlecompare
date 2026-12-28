@@ -3229,7 +3229,7 @@ async fn updating_script(dir: &Path) {
     assert!(a.get_error().contains("second time"), "{}", a.get_error());
     assert!(a.get_unsaved_prompt().is_empty());
     // It is opened while the question is on screen.
-    drop(other);
+    other.end();
     a.invoke_dismiss_error();
     a.invoke_update_install();
     assert!(!a.get_unsaved_prompt().is_empty());
@@ -3243,7 +3243,7 @@ async fn updating_script(dir: &Path) {
         "given up although it did not close"
     );
     app.c.state.borrow_mut().dirty = false;
-    drop(other);
+    other.end();
 
     // Saved and alone: closes, and the project opens again afterwards.
     let project = dir.join("my project.json");

@@ -78,6 +78,16 @@ impl RecoverySlot {
         }
         own
     }
+
+    /// Ends the session of this slot, for tests. A program that another test
+    /// is starting at this moment has the lock file open too, for an instant,
+    /// and closing ours would leave it locked for that long.
+    #[cfg(test)]
+    pub(super) fn end(self) {
+        if let Some(lock) = &self._lock {
+            lock.unlock().expect("unlock");
+        }
+    }
 }
 
 /// Whether another copy of the app is open besides the one with the slot
@@ -518,16 +528,16 @@ mod tests {
             .expect("write");
         };
         let start = || RecoverySlot::claim(&dir).expect("slot");
-        drop(start());
+        start().end();
         assert!(waiting_recoveries(&dir).is_empty());
         write("first.json");
-        drop(start());
+        start().end();
         // This session's autosaves and clean exit leave the old work alone.
         assert!(!dir.join("recovery.json").exists());
         std::thread::sleep(std::time::Duration::from_millis(5));
         write("second.json");
         assert_eq!(waiting_recoveries(&dir).len(), 1);
-        drop(start());
+        start().end();
         let names: Vec<_> = waiting_recoveries(&dir)
             .iter()
             .filter_map(|f| read_recovery(f)?.path)
@@ -540,7 +550,7 @@ mod tests {
         // Work of a newer version is not offered, but waits for it.
         let newer = r#"{"path":null,"project":{"version":9999,"clips":[]}}"#;
         fs::write(dir.join("recovery.json"), newer).expect("write");
-        drop(start());
+        start().end();
         assert_eq!(waiting_recoveries(&dir).len(), 2);
         assert!(!dir.join("recovery.json").exists());
         assert!(
@@ -551,7 +561,7 @@ mod tests {
         );
         // Damaged files are never offered.
         fs::write(dir.join("recovery.json"), "{").expect("write");
-        drop(start());
+        start().end();
         assert_eq!(waiting_recoveries(&dir).len(), 2);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -576,7 +586,8 @@ mod tests {
         assert!(first.file.exists() && waiting_recoveries(&dir).is_empty());
         save(&second, "second.json");
         // Both crash: the next start offers both.
-        drop((first, second));
+        first.end();
+        second.end();
         let next = RecoverySlot::claim(&dir).expect("slot");
         let mut names: Vec<_> = waiting_recoveries(&dir)
             .iter()
