@@ -225,20 +225,21 @@ export component ClipEditor inherits Rectangle {
                     scrub(p) => { EditorBridge.scrub(p); keys.focus(); }
                 }
 
+                // A small window has no room for the keys, which the tooltips name.
                 HorizontalLayout {
                     spacing: root.roomy ? 6px : 4px;
-                    Button { accessible-label: "Play backwards"; Tooltip { text: @markdown("Play backwards; press again to go faster (J)"); } text: "◀◀ J"; clicked => { EditorBridge.shuttle(-1); keys.focus(); } }
+                    Button { accessible-label: "Play backwards"; Tooltip { text: @markdown("Play backwards; press again to go faster (J)"); } text: root.roomy ? "◀◀ J" : "◀◀"; clicked => { EditorBridge.shuttle(-1); keys.focus(); } }
                     Button { accessible-label: "Back one frame"; Tooltip { text: @markdown("Step back one frame (←)"); } text: "◀ −1"; clicked => { EditorBridge.step(-1); keys.focus(); } }
                     Button {
-                        min-width: 88px;   // the same for both texts
+                        min-width: root.roomy ? 88px : 60px;   // the same for both texts
                         Tooltip { text: @markdown("Play or pause (Space)"); }
-                        text: EditorBridge.playing ? "⏸ K" : "▶ Space";
+                        text: EditorBridge.playing ? (root.roomy ? "⏸ K" : "⏸") : (root.roomy ? "▶ Space" : "▶");
                         accessible-label: EditorBridge.playing ? "Pause" : "Play";
                         primary: true;
                         clicked => { EditorBridge.toggle-play(); keys.focus(); }
                     }
                     Button { accessible-label: "Forward one frame"; Tooltip { text: @markdown("Step forward one frame (→)"); } text: "+1 ▶"; clicked => { EditorBridge.step(1); keys.focus(); } }
-                    Button { accessible-label: "Play forwards"; Tooltip { text: @markdown("Play forwards; press again to go faster (L)"); } text: "L ▶▶"; clicked => { EditorBridge.shuttle(1); keys.focus(); } }
+                    Button { accessible-label: "Play forwards"; Tooltip { text: @markdown("Play forwards; press again to go faster (L)"); } text: root.roomy ? "L ▶▶" : "▶▶"; clicked => { EditorBridge.shuttle(1); keys.focus(); } }
                     EditorLoopButton { compact: !root.roomy; refocus => { keys.focus(); } }
                     SpeedPartButton { compact: !root.roomy; enabled: EditorBridge.active-source >= 0; refocus => { keys.focus(); } }
                     if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
