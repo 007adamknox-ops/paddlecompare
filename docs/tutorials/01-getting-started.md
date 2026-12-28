@@ -22,7 +22,7 @@
 
 1. Click a video in **Source Videos**. It shows in the video area.
 2. Play with **Space**, or shuttle with **J / K / L** (press **L** twice to go faster). Step frame by frame with **←** and **→**; hold **Shift** to jump 10 frames.
-3. Click or drag on the **timeline** under the video to jump. The **filmstrip** of thumbnails above it helps you spot where the boat is.
+3. Click or drag on the **timeline** under the video to jump. The **filmstrip** of thumbnails above it helps you spot where the boat is. In a long video, turn the mouse wheel over the timeline to zoom in.
 
 > **Long recording with several paddlers?** Click **Auto-split runs**. The app looks for motion and makes a clip for each run. Check each clip afterwards and adjust its In and Out.
 

@@ -3,9 +3,10 @@
 use std::time::Instant;
 
 use super::*;
-use crate::app::clock::{PlayClock, Strain, advance};
+use crate::app::clock::{PlayClock, Strain, advance, passes};
 use crate::app::note_play::LOOK_AGAIN;
 use crate::app::sound_ui::Owner;
+use crate::app::speed_ui::frame_time;
 
 impl Controller {
     pub(in crate::app) fn seek_editor(&self, frame: i64) {
@@ -64,6 +65,8 @@ impl Controller {
     #[cfg(feature = "ffmpeg")]
     fn editor_sound(&self) {
         use crate::sound::{Plan, spans};
+        let pace = self.pace_of(Owner::Editor);
+        let real = self.speed_here_of(Owner::Editor) == 1.0;
         let looped = self.editor_loop();
         let on_screen = self.current_tab() == 0;
         let st = self.state.borrow();
@@ -71,7 +74,7 @@ impl Controller {
             .editor
             .active
             .and_then(|id| st.project.source(id))
-            .filter(|_| on_screen && st.editor.shuttle == 1)
+            .filter(|_| on_screen && real && st.editor.shuttle == 1)
         else {
             drop(st);
             self.sound_stop(Owner::Editor);
@@ -83,14 +86,17 @@ impl Controller {
             &video.file_path,
             Some(at as f64 / fps),
             || {
-                let end = looped.map_or(video.last_frame(), |l| l.1 as u64);
+                let end = looped.map_or(video.last_frame() as i64, |l| l.1);
+                // Up to where the picture gets slower or faster.
+                let turn = pace.turn(at as i64, false);
+                let end = turn.map_or(end, |t| end.min(t - 1)).max(0) as u64;
                 Plan {
                     path: video.file_path.clone(),
                     lead: spans((at..=end).map(Some), fps),
                     repeat: looped
+                        .filter(|(a, b)| pace.is_even(*a, *b))
                         .map(|(a, b)| spans((a as u64..=b as u64).map(Some), fps))
                         .unwrap_or_default(),
-                    slow: 1,
                 }
             },
         );
@@ -141,7 +147,9 @@ impl Controller {
             self.refresh_editor();
             return;
         }
-        let interval = Duration::from_secs_f64(1.0 / fps.as_f64().max(1.0));
+        let fps = fps.as_f64();
+        let mut speed = self.speed_here_of(Owner::Editor);
+        let mut interval = frame_time(fps, speed);
         let weak = Rc::downgrade(self);
         let mut clock = PlayClock::new(Instant::now(), interval);
         let mut strain = Strain::default();
@@ -159,7 +167,8 @@ impl Controller {
                 if due == 0 {
                     return;
                 }
-                if strain.tick(now, due, c.engine.is_behind()) {
+                // Faster than it was filmed, pictures may be left out.
+                if speed <= 1.0 && strain.tick(now, due, c.engine.is_behind()) {
                     let video = {
                         let st = c.state.borrow();
                         let source = st.editor.active.and_then(|id| st.project.source(id));
@@ -183,6 +192,11 @@ impl Controller {
                 };
                 let looped = c.editor_loop();
                 let (mut next, mut ended) = advance(frame, due * step, (0, last), looped);
+                // Where another speed begins, none of it is skipped.
+                let turn = c.pace_of(Owner::Editor).turn(frame, step < 0);
+                if let Some(turn) = turn.filter(|t| passes(frame, next, *t, looped)) {
+                    (next, ended) = (turn, false);
+                }
                 if step == 1 {
                     let stop = c.notes_on_way(Owner::Editor, (frame, fresh), next, looped);
                     if let Some(at) = stop {
@@ -194,6 +208,12 @@ impl Controller {
                     c.stop_editor_playback();
                 }
                 c.show_editor_frame(next, true);
+                let here = c.speed_here_of(Owner::Editor);
+                if here != speed {
+                    (speed, interval) = (here, frame_time(fps, here));
+                    clock = PlayClock::new(now, interval);
+                    c.editor_timer.set_interval(interval);
+                }
                 c.editor_sound();
             });
         self.refresh_editor();

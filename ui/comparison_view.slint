@@ -5,6 +5,8 @@
 import { Button, ComboBox } from "std-widgets.slint";
 import { AppBridge, CompareBridge, TeleTool } from "bridge.slint";
 import { NotesBridge } from "notes_bridge.slint";
+import { SpeedBridge } from "speed_bridge.slint";
+import { SpeedPartButton } from "widgets/speed_parts.slint";
 import { VoiceBridge } from "voice_bridge.slint";
 import { EvenTool, ToolButton } from "widgets/tool_bar.slint";
 import { PlayerKeys } from "widgets/keys.slint";
@@ -18,6 +20,7 @@ import { SpeedGraph } from "widgets/speed_graph.slint";
 import { Accent } from "compare/shared.slint";
 import { CompareSidePanel } from "compare/side_panel.slint";
 import { CompareToolRow } from "compare/tool_row.slint";
+import { Shapes, TeleHint } from "compare/draw_tools.slint";
 
 export component ComparisonView inherits Rectangle {
     in property <bool> active;
@@ -37,14 +40,7 @@ export component ComparisonView inherits Rectangle {
         fit => { compare-canvas.reset-zoom(); }
         own-key(event) => {
             if event.text == Key.Escape { CompareBridge.select-tele-tool(TeleTool.none); return accept; }
-            if event.text == "q" || event.text == "Q" { CompareBridge.select-tele-tool(TeleTool.line); return accept; }
-            if event.text == "w" || event.text == "W" { CompareBridge.select-tele-tool(TeleTool.point); return accept; }
-            if event.text == "e" || event.text == "E" { CompareBridge.select-tele-tool(TeleTool.arrow); return accept; }
-            if event.text == "r" || event.text == "R" { CompareBridge.select-tele-tool(TeleTool.freehand); return accept; }
-            if event.text == "t" || event.text == "T" { CompareBridge.select-tele-tool(TeleTool.circle); return accept; }
-            if event.text == "y" || event.text == "Y" { CompareBridge.select-tele-tool(TeleTool.protractor); return accept; }
-            if event.text == "u" || event.text == "U" { CompareBridge.select-tele-tool(TeleTool.text); return accept; }
-            if event.text == "m" || event.text == "M" { CompareBridge.select-tele-tool(TeleTool.measure); return accept; }
+            if Shapes.press(event.text) { return accept; }
             if event.text == "b" || event.text == "B" { CompareBridge.loop-enabled = !CompareBridge.loop-enabled; CompareBridge.loop-toggled(); return accept; }
             if event.text == "[" { CompareBridge.loop-mark(true); return accept; }
             if event.text == "]" { CompareBridge.loop-mark(false); return accept; }
@@ -72,6 +68,8 @@ export component ComparisonView inherits Rectangle {
                             overlay-paths: CompareBridge.overlay-paths;
                             overlay-labels: CompareBridge.overlay-labels;
                             notes: NotesBridge.compared-shown;
+                            notes-movable: !CompareBridge.playing && !CompareBridge.marking && VoiceBridge.playing < 0;
+                            note-moved(note, x, y) => { NotesBridge.text-moved(note, x, y); }
                             crosshair: CompareBridge.marking || CompareBridge.active-tele-tool != TeleTool.none;
                             placeholder: CompareBridge.layers.length > 0 ? "Loading the picture…" : "Add two or more extracted clips as layers";
                             loupe-enabled: CompareBridge.loupe-enabled;
@@ -90,19 +88,13 @@ export component ComparisonView inherits Rectangle {
                             y: 10px;
                             lines: CompareBridge.hud-lines;
                         }
-                        if CompareBridge.tele-hint != "": Rectangle {
-                            x: parent.width - self.width - 10px;
-                            y: 10px;
-                            width: hint.preferred-width + 16px;
-                            height: hint.preferred-height + 8px;
-                            background: #000000c0;
-                            border-radius: 6px;
-                            hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
-                        }
-                        if NotesBridge.writing == 1: NoteField {
-                            y: parent.height - self.height - 10px;
-                            width: min(620px, parent.width - 20px);
-                        }
+                        if CompareBridge.tele-hint != "": TeleHint { x: parent.width - self.width - 10px; y: 10px; }
+                    }
+                    // Not over the video, which is drawn on.
+                    if NotesBridge.writing == 1: HorizontalLayout {
+                        Rectangle { horizontal-stretch: 1; }
+                        NoteField { max-width: 680px; horizontal-stretch: 1000; }
+                        Rectangle { horizontal-stretch: 1; }
                     }
 
                     // Not over the video: the times are at its top and notes at
@@ -111,13 +103,18 @@ export component ComparisonView inherits Rectangle {
                         alignment: center;
                         VoicePill { refocus => { keys.focus(); } }
                     }
-                    TimelineBar {
+                    timeline := TimelineBar {
                         position: CompareBridge.position;
+                        frames: CompareBridge.frames;
+                        about: CompareBridge.layers.length;
                         ticks: CompareBridge.ticks;
                         sparkline: CompareBridge.sparkline;
                         range-start: CompareBridge.loop-start;
                         range-end: CompareBridge.loop-end;
                         enabled: CompareBridge.layers.length > 0;
+                        bands: SpeedBridge.on ? SpeedBridge.compared-bands : [];
+                        grips: SpeedBridge.compared-grips;
+                        grip-dropped(g, p) => { SpeedBridge.drop-grip(g, p); }
                         scrub(p) => { CompareBridge.scrub(p); keys.focus(); }
                     }
 
@@ -145,6 +142,7 @@ export component ComparisonView inherits Rectangle {
                             selected => { CompareBridge.set-speed(self.current-index); }
                         }
                         CompareLoopButton { compact: !root.roomy; refocus => { keys.focus(); } }
+                        SpeedPartButton { compared: true; compact: !root.roomy; enabled: CompareBridge.layers.length > 0; refocus => { keys.focus(); } }
                         if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
                         Button {
                             Tooltip { text: @markdown("Show or hide the speed, gap and stroke-rate graph to give the video more room"); }
@@ -163,13 +161,17 @@ export component ComparisonView inherits Rectangle {
                         }
                     }
 
-                    if CompareBridge.graph-open: HorizontalLayout {
+                    // A note being written needs the room, for a picture to draw on.
+                    if CompareBridge.graph-open && NotesBridge.writing != 1: HorizontalLayout {
                         height: 130px;
                         spacing: 6px;
                         SpeedGraph {
                             horizontal-stretch: 1;
                             series: CompareBridge.graph-series;
                             playhead: CompareBridge.graph-playhead;
+                            // The same part as the timeline.
+                            zoom: timeline.zoom;
+                            from: timeline.from;
                             max-label: CompareBridge.graph-max-label;
                             min-label: CompareBridge.graph-min-label;
                             zero: CompareBridge.graph-zero;

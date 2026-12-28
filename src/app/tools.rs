@@ -204,7 +204,12 @@ impl Controller {
         self.set_tool(tool);
     }
 
-    fn set_tool(&self, tool: Tool) {
+    pub(super) fn set_tool(&self, tool: Tool) {
+        // One of the two draws.
+        self.with_ui(|ui| {
+            ui.global::<crate::NotesBridge>()
+                .set_pen(crate::TeleTool::None);
+        });
         {
             let mut st = self.state.borrow_mut();
             st.editor.tool = tool;
@@ -216,6 +221,15 @@ impl Controller {
 
     /// Esc: drop the shape in progress, or put the tool down if there is none.
     pub(super) fn cancel_shape(&self) {
+        if self.note_pen() {
+            self.with_ui(|ui| {
+                ui.global::<crate::NotesBridge>()
+                    .set_pen(crate::TeleTool::None);
+            });
+            self.pen_changed();
+            self.refresh_editor_overlay();
+            return;
+        }
         let idle = {
             let st = self.state.borrow();
             st.editor.points.is_empty() && st.editor.drag.is_none()
@@ -230,6 +244,15 @@ impl Controller {
             st.editor.drag = None;
         }
         self.refresh_editor();
+    }
+
+    /// Whether the pointer draws in the note being written in the Clip Editor.
+    fn note_pen(&self) -> bool {
+        self.current_tab() == 0
+            && self.draws_in_note()
+            && (self.ui.upgrade()).is_some_and(|ui| {
+                ui.global::<crate::NotesBridge>().get_pen() != crate::TeleTool::None
+            })
     }
 
     // ── Pointer routing ────────────────────────────────────────────────────
@@ -256,6 +279,10 @@ impl Controller {
     }
 
     pub(super) fn canvas_pressed(&self, p: Pt) {
+        if self.note_pen() {
+            self.tele_pressed(p);
+            return;
+        }
         let tool = self.state.borrow().editor.tool;
         if tool.drags() {
             self.state.borrow_mut().editor.drag = Some((p, p));
@@ -274,6 +301,10 @@ impl Controller {
     }
 
     pub(super) fn canvas_dragged(&self, p: Pt) {
+        if self.note_pen() {
+            self.tele_dragged(p);
+            return;
+        }
         if self.drag_handle(p) {
             return;
         }
@@ -287,6 +318,10 @@ impl Controller {
     }
 
     pub(super) fn canvas_released(&self, p: Pt) {
+        if self.note_pen() {
+            self.tele_released(p);
+            return;
+        }
         if self.release_handle() {
             self.refresh_editor_overlay();
             return;

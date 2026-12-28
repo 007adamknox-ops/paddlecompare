@@ -4,6 +4,7 @@
 import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, ScrollView, Slider, SpinBox } from "std-widgets.slint";
 import { AppBridge, CompareBridge, EditorBridge, SettingsBridge } from "bridge.slint";
 import { NotesBridge } from "notes_bridge.slint";
+import { Volumes } from "widgets/volumes.slint";
 import { Theme } from "theme.slint";
 
 // One setting: name and explanation on the left, its control on the right.
@@ -116,6 +117,7 @@ export component SettingsPage inherits Rectangle {
 
         ScrollView {
             vertical-stretch: 1;
+            content-y <=> SettingsBridge.scrolled;
             HorizontalLayout {
                 alignment: center;
                 padding: 16px;
@@ -124,6 +126,52 @@ export component SettingsPage inherits Rectangle {
                     min-width: 640px;
                     spacing: 14px;
                     alignment: start;
+
+                    GroupBox {
+                        title: "About";
+                        HorizontalLayout {
+                            spacing: 16px;
+                            Image {
+                                width: 72px;
+                                height: 72px;
+                                source: @image-url("../packaging/paddlecompare.svg");
+                                accessible-label: "PaddleCompare logo";
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: "PaddleCompare"; color: Theme.text; font-size: 18px; font-weight: 600; }
+                                Text {
+                                    text: "Version " + SettingsBridge.version + (SettingsBridge.update-status != "" ? " · " + SettingsBridge.update-status : "");
+                                    color: Theme.dim2;
+                                    wrap: word-wrap;
+                                }
+                                Text { text: "By " + SettingsBridge.author; color: Theme.dim2; }
+                                Text { text: "Kayak run comparison and video compression inspection"; color: Theme.dim2; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    padding-top: 8px;
+                                    alignment: start;
+                                    Button {
+                                        Tooltip { text: @markdown("Put together a text about the app and this computer to send. Nothing is sent by itself"); }
+                                        text: "Report a problem…";
+                                        clicked => { AppBridge.report-problem(); }
+                                    }
+                                }
+                            }
+                            // Slint's royalty-free licence asks for this in an About screen.
+                            AboutSlint { }
+                        }
+                    }
+
+                    if AppBridge.sound-available: GroupBox {
+                        title: "Sound";
+                        Row {
+                            label: "Volume";
+                            hint: "While playing and in exported videos. A video that runs slower or faster than it was filmed has no sound of its own";
+                            Volumes { horizontal-stretch: 1; }
+                        }
+                    }
 
                     GroupBox {
                         title: "Appearance";
@@ -246,6 +294,16 @@ export component SettingsPage inherits Rectangle {
                                 label: "Notes";
                                 hint: "The notes written at moments of the runs, when a run gets there";
                                 CompareCheck { accessible-label: "Notes"; text: "Show"; checked <=> NotesBridge.show; }
+                            }
+                            Row {
+                                label: "Text size of notes";
+                                hint: "For all notes over the video and in exports. A note can have a size of its own";
+                                ComboBox {
+                                    accessible-label: "Text size of notes";
+                                    model: NotesBridge.sizes;
+                                    current-index <=> NotesBridge.usual-size;
+                                    selected => { NotesBridge.usual-size-chosen(); }
+                                }
                             }
                             Row {
                                 label: "Copy drawings to every clip";
@@ -423,39 +481,6 @@ export component SettingsPage inherits Rectangle {
                                 }
                                 Button { text: "Check now"; clicked => { SettingsBridge.look-for-updates(); } }
                             }
-                        }
-                    }
-
-                    GroupBox {
-                        title: "About";
-                        HorizontalLayout {
-                            spacing: 16px;
-                            Image {
-                                width: 72px;
-                                height: 72px;
-                                source: @image-url("../packaging/paddlecompare.svg");
-                                accessible-label: "PaddleCompare logo";
-                            }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 2px;
-                                Text { text: "PaddleCompare"; color: Theme.text; font-size: 18px; font-weight: 600; }
-                                Text { text: "Version " + SettingsBridge.version; color: Theme.dim2; }
-                                Text { text: "By " + SettingsBridge.author; color: Theme.dim2; }
-                                Text { text: "Kayak run comparison and video compression inspection"; color: Theme.dim2; wrap: word-wrap; }
-                                HorizontalLayout {
-                                    padding-top: 8px;
-                                    alignment: start;
-                                    Button {
-                                        Tooltip { text: @markdown("Put together a text about the app and this computer to send. Nothing is sent by itself"); }
-                                        text: "Report a problem…";
-                                        clicked => { AppBridge.report-problem(); }
-                                    }
-                                }
-                            }
-                            // Slint's royalty-free licence asks for this in an About screen.
-                            AboutSlint { }
                         }
                     }
                 }

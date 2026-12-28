@@ -13,8 +13,8 @@ use super::convert::counted;
 use super::jobs::Job;
 use super::{Controller, with_controller};
 use crate::app::notes_ui::NotesShown;
-use crate::export::{self, ExportEvent, ExportFrame, ExportJob, ExportKind};
-use crate::model::{NotePlan, Project};
+use crate::export::{self, ExportEvent, ExportFrame, ExportJob, ExportKind, Volumes};
+use crate::model::{NotesPlaying, Pace, Project, Reel};
 use crate::overlay::hud_scene;
 use crate::{AppWindow, CompareBridge};
 
@@ -80,6 +80,9 @@ pub(super) fn export_frame(project: &Project, master: i64, opts: &CompareOpts) -
         spec: bundle.spec,
         scene,
         heard: None,
+        // Pauses and frames held at the ends are silent.
+        real: (bundle.samples.first().copied().flatten())
+            .is_some_and(|s| !s.held && s.paused_remaining.is_none()),
     }
 }
 
@@ -88,40 +91,57 @@ fn export_job(
     kind: ExportKind,
     mut project: Project,
     (lo, hi): (i64, i64),
-    mut opts: CompareOpts,
+    opts: CompareOpts,
     slow: u32,
 ) -> ExportJob {
-    let mut plan = NotePlan::default();
-    if !matches!(kind, ExportKind::Png(_)) {
-        opts.notes = opts.notes.in_video(slow);
-        if matches!(kind, ExportKind::Gif(_)) {
-            // It would wait for a voice that nobody hears.
-            for clip in &mut project.clips {
-                clip.silence_notes();
-            }
-        }
-        if opts.notes != NotesShown::Off {
-            let rate = project.master_fps().standardize().as_f64().max(1.0);
-            let stops = project.note_stops(opts.timing);
-            plan = NotePlan::new(&stops, (lo, hi), rate / f64::from(slow.max(1)));
+    let still = matches!(kind, ExportKind::Png(_));
+    if matches!(kind, ExportKind::Gif(_)) {
+        // It would wait for a voice that nobody hears.
+        for clip in &mut project.clips {
+            clip.silence_notes();
         }
     }
+    let speed = 1.0 / f64::from(slow.max(1));
+    let (mut stops, mut pace) = (Vec::new(), Pace::default());
+    if !still && opts.notes != NotesShown::Off {
+        stops = project.note_stops(opts.timing);
+    }
+    if !still && opts.paces {
+        pace = project.pace(opts.timing);
+    }
+    let rate = project.master_fps().standardize().as_f64().max(1.0);
+    let reel = Reel::new(&stops, &pace, (lo, hi), rate, speed);
     let mut sources = project.source_paths();
-    sources.extend(plan.said.iter().map(|s| s.voice.sound.clone()));
-    let count = usize::try_from(hi - lo + 1).unwrap_or(0) + plan.added();
+    sources.extend(reel.said.iter().map(|s| s.voice.sound.clone()));
     ExportJob {
         kind,
         output: opts.output,
         sources,
-        count,
+        count: reel.len(),
         fps: project.master_fps(),
         ghost_reach: opts
             .ghosts
             .map_or(0, |g| u64::from(g.count) * u64::from(g.spacing)),
-        slow,
+        volumes: Volumes::default(),
         voice: None,
-        said: plan.said.clone(),
-        frame: Box::new(move |i| export_frame(&project, lo + plan.picture(i) as i64, &opts)),
+        said: reel.said.clone(),
+        frame: Box::new(move |i| {
+            let picture = reel.picture(i);
+            let mut opts = opts;
+            if !still {
+                opts.notes = opts.notes.in_video(NotesPlaying {
+                    speed,
+                    paces: opts.paces,
+                    freezes: true,
+                    waited: picture.waited.unwrap_or(0.0),
+                });
+            }
+            let frame = export_frame(&project, picture.frame, &opts);
+            ExportFrame {
+                real: frame.real && picture.real,
+                ..frame
+            }
+        }),
     }
 }
 
@@ -232,7 +252,11 @@ impl Controller {
     /// Runs `jobs` one after another. Refuses to write over the project's
     /// videos, and with `ask` checks before replacing other files.
     pub(super) async fn start_exports(self: Rc<Self>, mut jobs: Vec<ExportJob>, ask: bool) {
-        for job in &jobs {
+        for job in &mut jobs {
+            job.volumes = {
+                let (videos, voices) = self.volumes();
+                crate::export::Volumes { videos, voices }
+            };
             if let Err(e) = export::target::refuse_sources(job.kind.path(), &job.sources) {
                 self.set_error(format!("Nothing was exported: {e}"));
                 return;
@@ -579,6 +603,7 @@ mod tests {
         let job = |p: &Project, kind: fn(PathBuf) -> ExportKind, notes, slow| {
             let opts = CompareOpts {
                 notes,
+                paces: true,
                 ..CompareOpts::default()
             };
             export_job(kind("/tmp/x".into()), p.clone(), (10, 199), opts, slow)
@@ -600,7 +625,7 @@ mod tests {
         }
         assert_eq!(job(&p, ExportKind::Png, here, 1).count, 190);
         // Slow motion makes the runs longer, and not what is written.
-        assert_eq!(job(&p, ExportKind::Mp4, here, 2).count, 190 + 25);
+        assert_eq!(job(&p, ExportKind::Mp4, here, 2).count, 2 * 190 + 50);
 
         // A voice is in the sound, and nobody hears it in a GIF.
         let note = &mut p.clips[0].moment_notes[0];
@@ -616,6 +641,30 @@ mod tests {
         assert!(shown(&j).is_empty(), "nothing is written");
         let j = job(&p, ExportKind::Gif, here, 1);
         assert_eq!((j.count, j.said.len()), (190, 0));
+
+        // A slow part takes longer, and the note is seen for as long as before.
+        let clip = &mut p.clips[0];
+        clip.moment_notes[0] = crate::model::MomentNote::written(60, "Wide");
+        clip.add_speed_part(50, 50, 0.25);
+        clip.add_speed_part(120, 40, 4.0);
+        let j = job(&p, ExportKind::Mp4, here, 1);
+        assert_eq!(j.count, 190 + 3 * 50 - 30);
+        let noted = shown(&j);
+        // (In whole pictures of the video, each of which shows four times.)
+        assert_eq!(
+            (noted.len(), noted[0], noted[75]),
+            (76, (80, 60), (155, 78))
+        );
+        // Only what goes on as it was filmed can be heard.
+        let heard = (0..j.count).filter(|i| (j.frame)(*i).real).count();
+        assert_eq!(heard, 190 - 50 - 40);
+        // Unless they are switched off.
+        let opts = CompareOpts {
+            paces: false,
+            ..CompareOpts::default()
+        };
+        let kind = ExportKind::Mp4("/tmp/x".into());
+        assert_eq!(export_job(kind, p.clone(), (10, 199), opts, 1).count, 190);
     }
 
     /// Runs `job` to its end.
@@ -865,7 +914,7 @@ mod tests {
         assert!(matches!(event, ExportEvent::Done(_)), "png export failed");
         assert!(std::fs::metadata(&png).expect("png written").len() > 1000);
 
-        // Half-speed phone clip: twice the frames, sound stretched to match.
+        // Half-speed phone clip: twice the frames, and no buzzing sound.
         let phone = dir.join("phone.mp4");
         let part = (lo, lo + 24);
         match run_slow(ExportKind::PhoneMp4(phone.clone()), part, 2) {
@@ -890,15 +939,7 @@ mod tests {
             out.contains("video,") && out.contains(",50"),
             "phone video: {out}"
         );
-        let audio_secs: f64 = out
-            .lines()
-            .find(|l| l.starts_with("audio"))
-            .and_then(|l| l.split(',').nth(1)?.parse().ok())
-            .expect("phone clip has sound");
-        assert!(
-            (audio_secs - 2.0).abs() < 0.1,
-            "slow-motion sound {audio_secs} s"
-        );
+        assert!(!out.contains("audio"), "sound in slow motion: {out}");
         let gif = dir.join("clip.gif");
         match run(ExportKind::Gif(gif.clone()), part) {
             ExportEvent::Done(_) => {}

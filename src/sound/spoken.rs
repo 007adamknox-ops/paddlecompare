@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, bounded};
 
-use super::{MAX_AHEAD, OUTPUT_DELAY, Output, Plan, RATE, SLICE, Span, Stopper};
+use super::{MAX_AHEAD, OUTPUT_DELAY, Output, Plan, RATE, SLICE, Span, Stopper, VOICES};
 use crate::voice::AS_RECORDED;
 
 /// Between two reports from the output, the voice goes on by itself for this
@@ -74,7 +74,6 @@ impl Spoken {
                 seconds: (seconds - from).max(0.0),
             }],
             repeat: Vec::new(),
-            slow: 1,
         };
         let _ = thread::Builder::new()
             .name("voice-decode".into())
@@ -212,9 +211,10 @@ fn speak(
             continue;
         }
         let n = SLICE.min(queue.len() / 2);
+        let loud = VOICES.get();
         let bytes: Vec<u8> = queue
             .drain(..n * 2)
-            .flat_map(|s: f32| (s * AS_RECORDED).clamp(-1.0, 1.0).to_ne_bytes())
+            .flat_map(|s: f32| ((s * AS_RECORDED).clamp(-1.0, 1.0) * loud).to_ne_bytes())
             .collect();
         let before = clock();
         if out.write_all(&bytes).is_err() {

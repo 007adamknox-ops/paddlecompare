@@ -226,6 +226,8 @@ export global AppBridge {
     callback exit-theatre();
     callback toggle-fullscreen();
     callback pop-out-viewer();
+    // The drawing tools of theatre mode, kept as they were left.
+    in-out property <bool> theatre-tools;
 
     // Sound of the playing video (speaker button in every transport).
     in-out property <bool> sound-on: true;
@@ -262,6 +264,8 @@ export global EditorBridge {
 
     // Transport (positions normalised over the whole source)
     in property <float> position;
+    // How many frames the timeline is long.
+    in property <int> frames;
     in property <[TimelineTick]> ticks;
     in property <float> range-start: -1;
     in property <float> range-end: -1;
@@ -448,6 +452,9 @@ export global SettingsBridge {
     in-out property <bool> open;
     in property <string> version;
     in property <string> author;
+    in-out property <length> scrolled;
+    // Opens the page at its top, where it says what app this is.
+    public function about() { root.open = true; root.scrolled = 0px; }
     // General
     in-out property <int> autosave-minutes: 1;
     in-out property <float> layer-opacity: 0.5;
@@ -479,6 +486,11 @@ export global SettingsBridge {
     callback measure-proxies();
     callback clear-proxies();
     in-out property <float> viewer-scale: 1.5;
+    // How loud videos and voices are, playing and in exports: 0 to 1.
+    in-out property <float> video-volume: 1;
+    in-out property <float> voice-volume: 1;
+    callback volume-moved();
+    callback volume-chosen();
     in-out property <bool> check-updates: true;
     in property <string> update-status;
     callback look-for-updates();
@@ -491,7 +503,7 @@ export global SettingsBridge {
 }
 
 export global CompareBridge {
-    // Page of the left-hand panel (layers, sync, quality, export) and group
+    // Page of the left-hand panel (layers, sync, quality, coach, export) and group
     // of the tool row (draw, layout, inspect, show).
     in-out property <int> side-tab;
     in-out property <int> tool-group;
@@ -613,6 +625,8 @@ export global CompareBridge {
 
     // Transport (positions normalised over the comparison range)
     in property <float> position;
+    // How many frames the timeline is long.
+    in property <int> frames;
     in property <[TimelineTick]> ticks;
     in property <string> timecode;
     in property <bool> playing;

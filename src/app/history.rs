@@ -183,6 +183,11 @@ impl Controller {
             }
             return;
         }
+        // So are those of a note that is being written.
+        if back && self.draws_in_note() && self.take_back_in_note(false) {
+            self.focus_note();
+            return;
+        }
         // Fold any pending edit in first so it is what gets undone.
         self.observe_history();
         let Some(snap) = self.history.borrow_mut().step(back) else {

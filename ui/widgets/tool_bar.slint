@@ -32,7 +32,8 @@ export component ToolButton inherits Rectangle {
     border-radius: 5px;
     border-width: 1px;
     border-color: active ? accent : touch.has-hover && enabled ? Theme.border : Theme.bg4b;
-    background: active ? accent.transparentize(0.72) : touch.has-hover && enabled ? Theme.bg3 : Theme.button;
+    // In the light theme also readable on the dark bar of theatre mode.
+    background: active ? (Theme.light ? Theme.button.mix(accent, 0.72) : accent.transparentize(0.72)) : touch.has-hover && enabled ? Theme.bg3 : Theme.button;
     opacity: enabled ? 1 : 0.4;
 
     touch := TouchArea {

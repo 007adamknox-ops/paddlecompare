@@ -1,0 +1,70 @@
+// Between the window and src/app/speed_ui.rs: parts of a clip that are shown
+// slower or faster, and what can be dragged along the timelines.
+
+// A slow or fast part in a list.
+export struct SpeedPartItem {
+    // Clip it belongs to (0 = the one being cut) and its number there.
+    clip: int,
+    part: int,
+    // Layer of the comparison; -1 in the Clip Editor's list.
+    layer: int,
+    who: string,
+    color: color,
+    // "0:03.2 – 0:05.2".
+    time: string,
+    speed: int,
+    // Frame of the view at which it begins.
+    at: int,
+    // The playhead is in it.
+    here: bool,
+}
+
+// The same on a timeline (0..1).
+export struct TimelineBand {
+    from: float,
+    to: float,
+    slow: bool,
+    label: string,
+}
+
+// Something to drag along a timeline.
+export struct TimelineGrip {
+    pos: float,
+    // 0 note, 1 start and 2 end of a slow or fast part.
+    kind: int,
+    clip: int,
+    // Frame of the note, or number of the part.
+    item: int,
+    // As in the list.
+    layer: int,
+    label: string,
+}
+
+export global SpeedBridge {
+    in property <[string]> speeds: ["1/10×", "¼×", "½×", "1×", "2×", "4×"];
+    // The comparison and its exports go slower and faster where a part says so.
+    in-out property <bool> on: true;
+    callback toggled();
+
+    in property <[SpeedPartItem]> clip-parts;
+    in property <[SpeedPartItem]> compared-parts;
+    in property <[TimelineBand]> clip-bands;
+    in property <[TimelineBand]> compared-bands;
+    in property <[TimelineGrip]> clip-grips;
+    in property <[TimelineGrip]> compared-grips;
+    // The speed of the part the playhead is in; -1 = in none.
+    in property <int> clip-here: -1;
+    in property <int> compared-here: -1;
+
+    // All of these are for the view on screen. A part from the playhead on; in
+    // one that is there already it changes the speed.
+    callback add(int);
+    // The nearest part starts (or ends) at the playhead.
+    callback edge(bool);
+    callback remove-here();
+    callback set-speed(SpeedPartItem, int);
+    callback remove(SpeedPartItem);
+    callback go(SpeedPartItem);
+
+    callback drop-grip(TimelineGrip, float);
+}

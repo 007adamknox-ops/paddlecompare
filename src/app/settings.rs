@@ -84,6 +84,14 @@ pub struct Settings {
     pub proxy_limit_gb: i32,
     /// Play the sound of the video (speaker button).
     pub play_sound: bool,
+    /// How loud the videos, and the voice notes and voice-overs, are: playing
+    /// and in exports, 0 to 1.
+    pub video_volume: f32,
+    pub voice_volume: f32,
+    /// How large the text of notes is: 0 small, 1 medium, 2 large, 3 very large.
+    pub note_size: i32,
+    /// How fast the drawings of a new note come up, by its place in the list.
+    pub note_pen: i32,
     /// Text and line size on the pop-out viewer.
     pub viewer_scale: f32,
     /// Ask GitHub for a new version when the app starts.
@@ -122,6 +130,10 @@ impl Default for Settings {
             auto_proxies: true,
             proxy_limit_gb: 20,
             play_sound: true,
+            video_volume: 1.0,
+            voice_volume: 1.0,
+            note_size: 1,
+            note_pen: crate::model::PenPace::default().index(),
             viewer_scale: 1.5,
             check_updates: true,
         }
@@ -155,6 +167,10 @@ impl Settings {
         self.one_shape = self.one_shape.clamp(0, 1);
         self.renderer = self.renderer.clamp(0, 2);
         self.proxy_limit_gb = self.proxy_limit_gb.clamp(0, 10_000);
+        self.video_volume = self.video_volume.clamp(0.0, 1.0);
+        self.voice_volume = self.voice_volume.clamp(0.0, 1.0);
+        self.note_size = self.note_size.clamp(0, 3);
+        self.note_pen = self.note_pen.clamp(0, 5);
         self.viewer_scale = self.viewer_scale.clamp(1.0, 3.0);
         self
     }
@@ -269,6 +285,10 @@ pub fn read(ui: &AppWindow) -> Settings {
         auto_proxies: s.get_auto_proxies(),
         proxy_limit_gb: s.get_proxy_limit_gb(),
         play_sound: a.get_sound_on(),
+        video_volume: s.get_video_volume(),
+        voice_volume: s.get_voice_volume(),
+        note_size: ui.global::<crate::NotesBridge>().get_usual_size(),
+        note_pen: ui.global::<crate::NotesBridge>().get_usual_pen_pace(),
         viewer_scale: s.get_viewer_scale(),
         check_updates: s.get_check_updates(),
     }
@@ -310,8 +330,26 @@ fn push(ui: &AppWindow, v: &Settings) {
     s.set_auto_proxies(v.auto_proxies);
     s.set_proxy_limit_gb(v.proxy_limit_gb);
     a.set_sound_on(v.play_sound);
+    s.set_video_volume(v.video_volume);
+    s.set_voice_volume(v.voice_volume);
+    set_volumes(v);
+    ui.global::<crate::NotesBridge>()
+        .set_usual_size(v.note_size);
+    ui.global::<crate::NotesBridge>()
+        .set_usual_pen_pace(v.note_pen);
     s.set_viewer_scale(v.viewer_scale);
     s.set_check_updates(v.check_updates);
+}
+
+/// What plays now gets louder or quieter at once.
+fn set_volumes(v: &Settings) {
+    #[cfg(feature = "ffmpeg")]
+    {
+        crate::sound::VIDEOS.set(v.video_volume);
+        crate::sound::VOICES.set(v.voice_volume);
+    }
+    #[cfg(not(feature = "ffmpeg"))]
+    let _ = v;
 }
 
 /// Writes the UI's current settings to disk if they changed.
@@ -370,6 +408,11 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     s.set_drawing_on_cpu(DRAWS_ON_CPU.with(std::cell::Cell::get));
     on!(ctrl, s, on_changed, |c| apply(&c, true));
     on!(ctrl, s, on_preview, |c| apply(&c, false));
+    on!(ctrl, s, on_volume_moved, |c| set_volumes(&current(&c)));
+    on!(ctrl, s, on_volume_chosen, |c| {
+        set_volumes(&current(&c));
+        c.with_ui(save);
+    });
     on!(ctrl, s, on_reset, |c| {
         let Some(ui) = c.ui.upgrade() else { return };
         let keep = read(&ui);

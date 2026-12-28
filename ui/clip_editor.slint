@@ -3,8 +3,10 @@
 // boat and zoom on the right.
 
 import { Button, CheckBox, GroupBox, ListView } from "std-widgets.slint";
-import { AppBridge, EditorBridge, EditorTool, SettingsBridge } from "bridge.slint";
+import { AppBridge, EditorBridge, EditorTool, SettingsBridge, TeleTool } from "bridge.slint";
 import { NotesBridge } from "notes_bridge.slint";
+import { SpeedBridge } from "speed_bridge.slint";
+import { SpeedPartButton } from "widgets/speed_parts.slint";
 import { PlayerKeys } from "widgets/keys.slint";
 import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
@@ -137,8 +139,10 @@ export component ClipEditor inherits Rectangle {
                         overlay-paths: EditorBridge.overlay-paths;
                         overlay-labels: EditorBridge.overlay-labels;
                         notes: NotesBridge.clip-shown;
+                        notes-movable: !EditorBridge.playing;
+                        note-moved(note, x, y) => { NotesBridge.text-moved(note, x, y); }
                         show-overlays: EditorBridge.show-overlays;
-                        crosshair: tool != EditorTool.none;
+                        crosshair: tool != EditorTool.none || NotesBridge.pen != TeleTool.none;
                         // Room to place a bow or stern that has left the picture.
                         margin: tool == EditorTool.hull-key-frame ? SettingsBridge.key-border : 0;
                         placeholder: EditorBridge.active-source >= 0 ? "Loading the picture…" : "Import a video and select it in the Source Videos bin";
@@ -190,47 +194,61 @@ export component ClipEditor inherits Rectangle {
                         y: 10px;
                         refocus => { keys.focus(); }
                     }
-                    if NotesBridge.writing == 0: NoteField {
-                        y: parent.height - self.height - 10px;
-                        width: min(620px, parent.width - 20px);
-                    }
+                }
+                // Not over the video, which is drawn on.
+                if NotesBridge.writing == 0: HorizontalLayout {
+                    Rectangle { horizontal-stretch: 1; }
+                    NoteField { max-width: 680px; horizontal-stretch: 1000; }
+                    Rectangle { horizontal-stretch: 1; }
                 }
 
                 if EditorBridge.filmstrip.length > 1: HorizontalLayout {
                     height: 40px;
                     spacing: 1px;
-                    for pic[k] in EditorBridge.filmstrip: Rectangle {
+                    // As many when the timeline is zoomed in: each place shows the
+                    // picture nearest to it.
+                    for _[k] in EditorBridge.filmstrip: Rectangle {
+                        property <int> last: EditorBridge.filmstrip.length - 1;
+                        property <float> place: timeline.zoom == 1 ? k / last
+                            : timeline.from + (k + 0.5) / (last + 1) / timeline.zoom;
                         background: #101215;
-                        Image { width: parent.width; height: parent.height; source: pic; image-fit: cover; }
+                        Image { width: parent.width; height: parent.height; source: EditorBridge.filmstrip[round(place * last)]; image-fit: cover; }
                         TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { EditorBridge.scrub(k / (EditorBridge.filmstrip.length - 1)); keys.focus(); }
+                            clicked => { EditorBridge.scrub(place); keys.focus(); }
                         }
                     }
                 }
-                TimelineBar {
+                timeline := TimelineBar {
                     position: EditorBridge.position;
+                    frames: EditorBridge.frames;
+                    about: EditorBridge.active-source;
                     ticks: EditorBridge.ticks;
                     range-start: EditorBridge.range-start;
                     range-end: EditorBridge.range-end;
+                    bands: SpeedBridge.on ? SpeedBridge.clip-bands : [];
+                    grips: SpeedBridge.clip-grips;
+                    grip-dropped(g, p) => { SpeedBridge.drop-grip(g, p); }
                     scrub(p) => { EditorBridge.scrub(p); keys.focus(); }
                 }
 
+                // A small window has no room for the keys, which the tooltips name.
                 HorizontalLayout {
                     spacing: root.roomy ? 6px : 4px;
-                    Button { accessible-label: "Play backwards"; Tooltip { text: @markdown("Play backwards; press again to go faster (J)"); } text: "◀◀ J"; clicked => { EditorBridge.shuttle(-1); keys.focus(); } }
+                    Button { accessible-label: "Play backwards"; Tooltip { text: @markdown("Play backwards; press again to go faster (J)"); } text: root.roomy ? "◀◀ J" : "◀◀"; clicked => { EditorBridge.shuttle(-1); keys.focus(); } }
                     Button { accessible-label: "Back one frame"; Tooltip { text: @markdown("Step back one frame (←)"); } text: "◀ −1"; clicked => { EditorBridge.step(-1); keys.focus(); } }
                     Button {
-                        min-width: 88px;   // the same for both texts
+                        min-width: root.roomy ? 88px : 60px;   // the same for both texts
                         Tooltip { text: @markdown("Play or pause (Space)"); }
-                        text: EditorBridge.playing ? "⏸ K" : "▶ Space";
+                        text: EditorBridge.playing ? (root.roomy ? "⏸ K" : "⏸") : (root.roomy ? "▶ Space" : "▶");
                         accessible-label: EditorBridge.playing ? "Pause" : "Play";
                         primary: true;
                         clicked => { EditorBridge.toggle-play(); keys.focus(); }
                     }
                     Button { accessible-label: "Forward one frame"; Tooltip { text: @markdown("Step forward one frame (→)"); } text: "+1 ▶"; clicked => { EditorBridge.step(1); keys.focus(); } }
-                    Button { accessible-label: "Play forwards"; Tooltip { text: @markdown("Play forwards; press again to go faster (L)"); } text: "L ▶▶"; clicked => { EditorBridge.shuttle(1); keys.focus(); } }
+                    Button { accessible-label: "Play forwards"; Tooltip { text: @markdown("Play forwards; press again to go faster (L)"); } text: root.roomy ? "L ▶▶" : "▶▶"; clicked => { EditorBridge.shuttle(1); keys.focus(); } }
                     EditorLoopButton { compact: !root.roomy; refocus => { keys.focus(); } }
+                    SpeedPartButton { compact: !root.roomy; enabled: EditorBridge.active-source >= 0; refocus => { keys.focus(); } }
                     if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
                     CheckBox {
                         text: "Overlays";

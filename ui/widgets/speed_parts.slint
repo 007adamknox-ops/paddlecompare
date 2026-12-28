@@ -1,0 +1,147 @@
+// Slow and fast parts of clips: the button beside the playback controls, and
+// the list on the side panels.
+
+import { CheckBox, ComboBox, GroupBox } from "std-widgets.slint";
+import { SpeedBridge, SpeedPartItem } from "../speed_bridge.slint";
+import { FocusRing } from "keys.slint";
+import { EvenTool, ToolButton } from "tool_bar.slint";
+import { Theme } from "../theme.slint";
+
+// A menu, because a part has a start, an end and a speed.
+export component SpeedPartButton inherits Rectangle {
+    in property <bool> compared;
+    in property <bool> compact;
+    in property <bool> enabled: true;
+    callback refocus();
+    property <int> here: compared ? SpeedBridge.compared-here : SpeedBridge.clip-here;
+    horizontal-stretch: 0;
+    pure function tick(on: bool) -> string { return on ? "✓  " : "     "; }
+
+    HorizontalLayout {
+        ToolButton {
+            icon: "◔";
+            text: root.compact ? "▾" : "Slow part ▾";
+            label: "Slow or fast part";
+            tip: "Show a part of the clip slower or faster: choose a speed here, then drag its ends on the timeline";
+            active: root.here >= 0;
+            enabled: root.enabled;
+            clicked => { menu.show({ x: 0px, y: 0px }); }
+        }
+    }
+    menu := ContextMenuArea {
+        width: 0px;
+        height: 0px;
+        Menu {
+            for name[i] in SpeedBridge.speeds: MenuItem {
+                title: root.here >= 0 ? tick(root.here == i) + "This part at " + name : "Part at " + name + " from here on";
+                activated => { SpeedBridge.add(i); root.refocus(); }
+            }
+            MenuSeparator { }
+            MenuItem { title: "The part starts here"; activated => { SpeedBridge.edge(true); root.refocus(); } }
+            MenuItem { title: "The part ends here"; activated => { SpeedBridge.edge(false); root.refocus(); } }
+            MenuItem { title: "Remove this part"; enabled: root.here >= 0; activated => { SpeedBridge.remove-here(); root.refocus(); } }
+            MenuSeparator { }
+            MenuItem {
+                title: tick(SpeedBridge.on) + "Use slow and fast parts";
+                activated => { SpeedBridge.on = !SpeedBridge.on; SpeedBridge.toggled(); root.refocus(); }
+            }
+        }
+    }
+}
+
+component PartRow inherits Rectangle {
+    in property <SpeedPartItem> part;
+    callback refocus();
+    property <string> named: (part.who != "" ? part.who + ", " : "") + part.time;
+
+    background: part.here ? Theme.bg3 : Theme.bg1b;
+    border-radius: 5px;
+    clip: true;
+    if part.who != "": Rectangle { x: 0; width: 4px; background: part.color; }
+    HorizontalLayout {
+        padding: 4px;
+        padding-left: part.who != "" ? 7px : 4px;
+        spacing: 4px;
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 4px;
+            background: touch.has-hover ? Theme.row-hover : transparent;
+            accessible-role: button;
+            accessible-label: root.named + ": " + SpeedBridge.speeds[part.speed];
+            accessible-description: "Go to this part";
+            accessible-action-default => { SpeedBridge.go(part); }
+            touch := TouchArea { mouse-cursor: pointer; clicked => { SpeedBridge.go(part); root.refocus(); } }
+            FocusRing { pressed => { SpeedBridge.go(part); } }
+            VerticalLayout {
+                padding: 3px;
+                alignment: center;
+                Text { text: part.time; color: Theme.dim; font-family: "monospace"; font-size: 11px; overflow: elide; }
+                if part.who != "": Text {
+                    text: part.who;
+                    color: Theme.light ? part.color.darker(0.6) : part.color;
+                    font-size: 11px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+            }
+        }
+        ComboBox {
+            accessible-label: "Speed of the part " + root.named;
+            width: 92px;
+            model: SpeedBridge.speeds;
+            current-index: part.speed;
+            selected => { SpeedBridge.set-speed(part, self.current-index); }
+        }
+        VerticalLayout {
+            alignment: center;
+            ToolButton { min-height: 24px; icon: "✕"; label: "Remove the part: " + root.named; tip: "Show this part at normal speed again"; clicked => { SpeedBridge.remove(part); root.refocus(); } }
+        }
+    }
+}
+
+export component SpeedPartsBox inherits GroupBox {
+    in property <bool> compared;
+    in property <bool> usable: true;
+    // Gives keyboard focus back to the view after a click.
+    callback refocus();
+    property <int> here: compared ? SpeedBridge.compared-here : SpeedBridge.clip-here;
+    property <[SpeedPartItem]> parts: compared ? SpeedBridge.compared-parts : SpeedBridge.clip-parts;
+    title: "Slow and Fast Parts";
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: root.here >= 0 ? "Speed of the part here:" : "Show a part slower or faster, from here on:";
+            color: Theme.muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            for name[i] in SpeedBridge.speeds: EvenTool {
+                text: name;
+                label: root.here >= 0 ? "This part at " + name : "Part at " + name + " from here on";
+                tip: root.here >= 0 ? "Show the part here at this speed" : "Begin a part of this speed here. Drag its ends on the timeline";
+                active: root.here == i;
+                enabled: root.usable;
+                clicked => { SpeedBridge.add(i); root.refocus(); }
+            }
+        }
+        if root.parts.length > 0: HorizontalLayout {
+            spacing: 6px;
+            EvenTool { text: "Starts here"; tip: "The nearest part starts at this frame"; clicked => { SpeedBridge.edge(true); root.refocus(); } }
+            EvenTool { text: "Ends here"; tip: "The nearest part ends at this frame"; clicked => { SpeedBridge.edge(false); root.refocus(); } }
+        }
+        for part in root.parts: PartRow { part: part; refocus => { root.refocus(); } }
+        if root.compared && root.parts.length > 0: CheckBox {
+            text: "Use them here and in exports";
+            checked <=> SpeedBridge.on;
+            toggled => { SpeedBridge.toggled(); root.refocus(); }
+        }
+        if root.compared && root.parts.length > 0: Text {
+            text: "All runs slow down together, so they stay in step. Times stay those of the race.";
+            color: Theme.muted;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+    }
+}

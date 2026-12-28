@@ -4,9 +4,12 @@
 use std::sync::atomic::AtomicBool;
 
 use super::*;
+use crate::app::notes_ui::{OpenNote, note_drawings, note_texts, seen_notes};
 use crate::camera::{self, BankPair, Banks, Clicked, Laid};
 use crate::export::Output;
-use crate::model::{CameraSetup, Framed, NormRect, Shapes, TalkView, fit_in, largest, same_shape};
+use crate::model::{
+    CameraSetup, Framed, NormRect, NoteSize, Shapes, TalkView, fit_in, largest, same_shape,
+};
 use crate::render::{BoatFinder, Ghost, Space};
 use crate::solid::Stretch;
 
@@ -55,6 +58,10 @@ pub struct CompareOpts {
     pub hud: bool,
     /// Notes written at moments of the runs.
     pub notes: NotesShown,
+    /// How large their text is, unless they say so themselves.
+    pub note_size: NoteSize,
+    /// Go slower and faster where the clips say so.
+    pub paces: bool,
     pub annotations: bool,
     /// Tiled layouts: show every drawing in every tile, not only in the tile
     /// it was drawn on.
@@ -145,6 +152,9 @@ impl CompareOpts {
             },
             // Belong to this window.
             line_scale: self.line_scale,
+            note_size: self.note_size,
+            // What was recorded went as fast as it went.
+            paces: false,
             output: self.output,
             max_width: self.max_width,
         }
@@ -192,6 +202,8 @@ pub struct FrameBundle {
     /// How many times larger than filmed the most enlarged picture is in it.
     pub enlarged: f64,
     pub samples: Vec<Option<LayerSample>>,
+    /// From the view each layer is brought to, to its own picture.
+    pub warps: Vec<Option<Warp>>,
     /// Rivers "Solid boats" still has to learn, with their clip's name.
     pub rivers_missing: Vec<(Stretch, String)>,
     /// Pairs "Match backgrounds" still has to look at, with the upper clip's
@@ -286,7 +298,13 @@ pub(super) fn solid_blocked(project: &Project, opts: &CompareOpts) -> Option<&'s
 /// Deterministic, UI-independent frame description: shared by the live view,
 /// pop-out viewer, PNG stills, MP4 export and the PDF report so they always agree.
 pub fn build_compare_frame(project: &Project, master: i64, opts: &CompareOpts) -> FrameBundle {
-    build_compare_frame_with(project, master, opts, project.annotations.iter().collect())
+    build_compare_frame_with(
+        project,
+        master,
+        opts,
+        project.annotations.iter().collect(),
+        None,
+    )
 }
 
 /// Tile slot of each layer: visible layers that have something to show get
@@ -420,6 +438,7 @@ pub(super) fn build_compare_frame_with(
     master: i64,
     opts: &CompareOpts,
     drawings: Vec<&Annotation>,
+    open: Option<&OpenNote>,
 ) -> FrameBundle {
     let mut samples = project.layer_samples(master, opts.timing, opts.framed());
     // Picture-in-picture: the zoom goes in a corner window and the layers
@@ -664,8 +683,24 @@ pub(super) fn build_compare_frame_with(
             })
         })
         .collect();
+    let warps: Vec<Option<Warp>> = (brought.iter().zip(&samples))
+        .map(|(b, s)| Some(b.as_ref()?.to_frame(s.as_ref()?.frame, s.as_ref()?.frame)))
+        .collect();
     // The run under every pair: its clip and sample.
     let under = paired.and_then(|i| Some((i, clips[i].as_deref()?, samples[i].as_ref()?)));
+
+    // What is drawn in the notes of a run, in the view it is shown in.
+    let sketched = |i: usize, seen: &[crate::model::SeenNote]| -> Vec<TelestratorShape> {
+        let drawn = note_drawings(seen);
+        match warps[i].map(|w| w.inverse()) {
+            None => drawn,
+            Some(None) => Vec::new(),
+            Some(Some(back)) => drawn
+                .iter()
+                .filter_map(|d| d.mapped(|p| back.pt(p)))
+                .collect(),
+        }
+    };
 
     let mut scene = Scene::default();
     // Notes of the stacked overlay: of all runs together.
@@ -684,7 +719,9 @@ pub(super) fn build_compare_frame_with(
         if !layer.visible {
             continue;
         }
-        let notes = drawn_notes(project, i, s, master, opts);
+        let seen = seen_notes(project, i, s, master, opts, open);
+        let notes = note_texts(project, i, &seen, opts.note_size);
+        let sketch = sketched(i, &seen);
         let setup = project.setup_for(clip);
         let style = hull_style(i, setup, s);
         // Racing-line comparison with the run in `to` that lies under this one.
@@ -707,6 +744,8 @@ pub(super) fn build_compare_frame_with(
                     let setup = project.setup_for(below);
                     let mut own = setup_scene(setup, setup_layers, w, h);
                     own.extend(hull_scene(below, hull_style(k, setup, sample), w, h));
+                    let seen = seen_notes(project, k, sample, master, opts, open);
+                    own.extend(annotation_scene(sketched(k, &seen).iter(), w, h));
                     tile.extend(own.through_crop(sample.crop));
                 }
                 let mut own = if under.is_some() {
@@ -723,6 +762,7 @@ pub(super) fn build_compare_frame_with(
                     });
                     own.extend(annotation_scene(shown.map(|a| &a.shape), w, h));
                 }
+                own.extend(annotation_scene(sketch.iter(), w, h));
                 tile.extend(own.through_crop(s.crop));
                 if let Some((k, below, sample)) = under
                     && let Some(gap) = gap_to((k, below), sample.crop)
@@ -759,7 +799,8 @@ pub(super) fn build_compare_frame_with(
                     scene.extend(captions.map_into(x, y, w, h));
                 }
                 let mut shown = under.map_or_else(Vec::new, |(k, _, s)| {
-                    drawn_notes(project, k, s, master, opts)
+                    let seen = seen_notes(project, k, s, master, opts, open);
+                    note_texts(project, k, &seen, opts.note_size)
                 });
                 shown.extend(notes);
                 scene.add_notes(tile_area, shown);
@@ -768,7 +809,9 @@ pub(super) fn build_compare_frame_with(
             _ if tiled => {}
             _ => {
                 noted.extend(notes);
-                scene.extend(hull_scene(clip, style, w, h).through_crop(s.crop));
+                let mut own = hull_scene(clip, style, w, h);
+                own.extend(annotation_scene(sketch.iter(), w, h));
+                scene.extend(own.through_crop(s.crop));
                 if i > 0
                     && let Some(base) = clips.first().and_then(Option::as_deref)
                     && let Some(gap) = gap_to((0, base), base_crop)
@@ -853,6 +896,7 @@ pub(super) fn build_compare_frame_with(
         canvas: places.canvas(),
         enlarged,
         samples,
+        warps,
         rivers_missing,
         banks_missing,
         banks_unsure,
@@ -1451,7 +1495,13 @@ mod tests {
         let overlay = |notes, master| show(&p, Layout::Overlay, notes, master).len();
         assert_eq!(overlay(NotesShown::Off, 10), 0);
         assert_eq!((overlay(here, 9), overlay(here, 11)), (0, 0));
-        let playing = |speed, freezes| NotesShown::Playing(NotesPlaying { speed, freezes });
+        let playing = |speed, freezes| {
+            NotesShown::Playing(NotesPlaying {
+                speed,
+                freezes,
+                ..NotesShown::SPOKEN_OVER
+            })
+        };
         assert_eq!(overlay(playing(1.0, true), 9), 0);
         assert_eq!(overlay(playing(1.0, true), 80), 1);
         // As long on the clock on the wall when the video plays slowly.

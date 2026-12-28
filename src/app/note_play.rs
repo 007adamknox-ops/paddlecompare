@@ -9,7 +9,7 @@ use slint::ComponentHandle;
 
 use super::Controller;
 use super::sound_ui::Owner;
-use crate::model::{NoteStop, NoteVoice, note_stops, stops_on_way};
+use crate::model::{MomentNote, NoteStop, NoteVoice, note_stops, stops_on_way};
 
 /// How often a video that waits looks whether it may go on.
 pub(super) const LOOK_AGAIN: Duration = Duration::from_millis(15);
@@ -30,6 +30,10 @@ struct Line {
 /// What goes on in one view.
 #[derive(Default)]
 pub(super) struct NotePlay {
+    /// Since when the video waits.
+    since: Option<Instant>,
+    /// When what is drawn there was last brought up to date.
+    drawn: Option<Instant>,
     /// The video waits until then, for what is written.
     until: Option<Instant>,
     /// What is being said, and then what is next.
@@ -97,11 +101,18 @@ impl NotePlay {
         self.until = self.until.filter(|until| now < *until);
         let speaks = self.speak();
         self.over &= speaks;
-        self.until.is_some() || self.over || self.lines.iter().any(|l| l.waits)
+        let waits = self.until.is_some() || self.over || self.lines.iter().any(|l| l.waits);
+        if !waits {
+            self.since = None;
+        }
+        waits
     }
 
     /// The video came to this stop.
     fn stop_at(&mut self, stop: &NoteStop, now: Instant) {
+        if stop.waits() {
+            self.since = Some(now);
+        }
         if stop.wait > 0.0 {
             self.until = Some(now + Duration::from_secs_f64(stop.wait));
         }
@@ -188,8 +199,61 @@ impl Controller {
         let waits = self.note_play(owner).waits(now);
         if waits {
             self.sound_stop(owner);
+            self.draw_on(owner, now);
         }
         waits
+    }
+
+    /// While the video waits at a note, what is drawn in it goes on.
+    fn draw_on(&self, owner: Owner, now: Instant) {
+        /// Pictures a second are enough for a line.
+        const EVERY: Duration = Duration::from_millis(33);
+        let waited = {
+            let mut play = self.note_play(owner);
+            let due = play
+                .drawn
+                .is_none_or(|t| now.saturating_duration_since(t) >= EVERY);
+            let Some(since) = play.since.filter(|_| due) else {
+                return;
+            };
+            play.drawn = Some(now);
+            now.saturating_duration_since(since).as_secs_f64()
+        };
+        // Once more when it is all there.
+        let goes_on = |n: &MomentNote| n.freeze && n.is_drawing(waited - 0.1);
+        match owner {
+            Owner::Editor => {
+                let drawing = {
+                    let ed = &self.state.borrow().editor;
+                    let mut notes = ed.draft.moment_notes.iter();
+                    notes.any(|n| n.frame == ed.frame && goes_on(n))
+                };
+                if drawing {
+                    self.refresh_editor_overlay();
+                }
+            }
+            Owner::Compare => {
+                let timing = self.compare_opts().timing;
+                let drawing = {
+                    let st = self.state.borrow();
+                    let mut notes = st.project.compared_notes(timing).into_iter();
+                    notes.any(|(at, _, n)| at == st.compare.master && goes_on(n))
+                };
+                if drawing {
+                    self.refresh_compare_frame();
+                }
+            }
+        }
+    }
+
+    /// For how many seconds the video has been waiting where it is. Once it is
+    /// stopped there is all the time in the world.
+    pub(super) fn notes_waited(&self, owner: Owner) -> f64 {
+        let play = self.note_play(owner);
+        if play.paused_at.is_some() {
+            return f64::INFINITY;
+        }
+        play.since.map_or(0.0, |s| s.elapsed().as_secs_f64())
     }
 
     /// Playing forwards goes on from `from`, which was not played to yet if it

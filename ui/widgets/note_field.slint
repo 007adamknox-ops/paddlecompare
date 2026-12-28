@@ -1,6 +1,8 @@
-// Writing a note at the moment shown: a small field over the video.
+// Writing a note at the moment shown, and drawing in it: a small field under
+// the video.
 
-import { Button, LineEdit } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { CompareBridge, TeleTool } from "../bridge.slint";
 import { NoteRun, NotesBridge } from "../notes_bridge.slint";
 import { VoiceBridge } from "../voice_bridge.slint";
 import { FocusRing } from "keys.slint";
@@ -19,6 +21,15 @@ component Small inherits Text {
     color: Theme.subtle;
     font-size: 12px;
     vertical-alignment: center;
+}
+
+// A shape to draw in the note.
+component PenButton inherits ToolButton {
+    in property <TeleTool> shape;
+    min-height: 26px;
+    accent: #e36bff;
+    active: (NotesBridge.writing == 1 ? CompareBridge.active-tele-tool : NotesBridge.pen) == shape;
+    clicked => { NotesBridge.choose-pen(shape); }
 }
 
 // Which of the compared runs the note is about.
@@ -124,6 +135,7 @@ export component NoteField inherits Rectangle {
                 accessible-label: "Text of the note";
                 placeholder-text: "e.g. Late on the left stroke";
                 text <=> NotesBridge.text;
+                edited => { NotesBridge.edited(); }
                 accepted => { NotesBridge.done(); }
                 key-pressed(event) => {
                     if event.text == Key.Escape { NotesBridge.leave(); return accept; }
@@ -196,6 +208,46 @@ export component NoteField inherits Rectangle {
             }
         }
         HorizontalLayout {
+            spacing: 4px;
+            Small { text: "Draw:"; }
+            PenButton { shape: TeleTool.arrow; icon: "↗"; label: "Draw an arrow in the note"; tip: "Arrow: drag on the video from tail to head. It is drawn again when the note shows"; }
+            PenButton { shape: TeleTool.line; icon: "/"; label: "Draw a line in the note"; tip: "Line: drag on the video. It is drawn again when the note shows"; }
+            PenButton { shape: TeleTool.freehand; icon: "✎"; label: "Draw freehand in the note"; tip: "Pen: drag on the video. It is drawn again when the note shows"; }
+            PenButton { shape: TeleTool.circle; icon: "○"; label: "Draw a circle in the note"; tip: "Circle: drag on the video from the centre to the edge"; }
+            PenButton { shape: TeleTool.point; icon: "•"; label: "Draw a point in the note"; tip: "Point: click on the video"; }
+            PenButton { shape: TeleTool.protractor; icon: "∠"; label: "Draw an angle in the note"; tip: "Angle: click one arm, the vertex, then the other arm"; }
+            for c[i] in CompareBridge.tele-colors: Rectangle {
+                width: 20px;
+                accessible-role: radio-button;
+                accessible-label: "Colour \{i + 1} for drawing in the note";
+                accessible-checked: i == CompareBridge.tele-color;
+                accessible-action-default => { CompareBridge.tele-color = i; }
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: c;
+                    border-width: i == CompareBridge.tele-color ? 2px : 1px;
+                    border-color: i == CompareBridge.tele-color ? Theme.text-strong : #00000080;
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { CompareBridge.tele-color = i; } }
+                FocusRing { pressed => { CompareBridge.tele-color = i; } }
+            }
+            if NotesBridge.drawn > 0: ToolButton { min-height: 26px; icon: "↶"; label: "Take back the last drawing of the note"; tip: "Take back the last thing drawn in this note"; clicked => { NotesBridge.undo-drawing(); } }
+            if NotesBridge.drawn > 0: ToolButton { min-height: 26px; icon: "✕"; label: "Remove all drawings of the note"; tip: "Remove everything drawn in this note"; clicked => { NotesBridge.clear-drawing(); } }
+            Rectangle { horizontal-stretch: 1; }
+            Small { text: "Text"; }
+            ComboBox {
+                accessible-label: "Size of this note's text";
+                Tooltip { text: @markdown("How large the text of this note is. The usual size of all notes is on the Coach page and in Settings"); }
+                width: 118px;
+                model: ["As usual", NotesBridge.sizes[0], NotesBridge.sizes[1], NotesBridge.sizes[2], NotesBridge.sizes[3]];
+                current-index <=> NotesBridge.text-size;
+                selected => { NotesBridge.edited(); }
+            }
+            if NotesBridge.placed: ToolButton { min-height: 26px; icon: "⤓"; label: "Put the text back at the bottom"; tip: "Put the text back at the bottom of the picture. Drag it on the video to move it"; clicked => { NotesBridge.to-bottom(); } }
+        }
+        HorizontalLayout {
             spacing: 6px;
             Small { text: "Video:"; }
             WayButton {
@@ -213,12 +265,22 @@ export component NoteField inherits Rectangle {
                 clicked => { NotesBridge.freeze = true; }
             }
             Rectangle { horizontal-stretch: 1; }
+            Small { text: "Drawing"; }
+            ComboBox {
+                accessible-label: "How fast the drawing appears";
+                Tooltip { text: @markdown("How what you drew comes up with the note: all of it at once, or drawn again slower or faster"); }
+                width: 112px;
+                model: NotesBridge.pen-paces;
+                current-index <=> NotesBridge.pen-pace;
+                selected => { NotesBridge.pen-pace-chosen(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
             Small { text: "Shows for"; }
             LineEdit {
                 width: 78px;
                 horizontal-stretch: 0;
                 accessible-label: "Seconds on screen, empty for automatic";
-                placeholder-text: "auto " + NotesBridge.time-by-itself(NotesBridge.text, NotesBridge.voice-seconds);
+                placeholder-text: "auto " + NotesBridge.time-by-itself(NotesBridge.text, NotesBridge.voice-seconds, NotesBridge.drawing-seconds);
                 text <=> NotesBridge.seconds;
                 accepted => { NotesBridge.done(); }
                 key-pressed(event) => {

@@ -89,6 +89,26 @@ pub struct ExportFrame {
     /// speed than its own.
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
     pub heard: Option<(PathBuf, f64)>,
+    /// In any other video: the lowest layer goes on as fast as it was filmed,
+    /// and so can be heard.
+    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
+    pub real: bool,
+}
+
+/// How loud the videos and the voices are, 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Volumes {
+    pub videos: f32,
+    pub voices: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self {
+            videos: 1.0,
+            voices: 1.0,
+        }
+    }
 }
 
 pub struct ExportJob {
@@ -106,9 +126,7 @@ pub struct ExportJob {
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
     pub fps: FrameRate,
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
-    /// Slow-motion factor for MP4: each frame is written this many times
-    /// (1 = real time, 2 = half speed, 4 = quarter speed).
-    pub slow: u32,
+    pub volumes: Volumes,
     /// The sound file of a voice-over, for an MP4 of one: heard from the first
     /// frame on, with what the frames say under it.
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
@@ -287,16 +305,18 @@ fn write_mp4(
     max_side: Option<u32>,
 ) -> Result<bool> {
     let total = job.count.max(1);
-    let slow = job.slow.max(1);
-    let mut spoken = job.voice.as_deref().map(spoken::Mixer::new);
-    let mut notes = (!job.said.is_empty()).then(|| spoken::Notes::new(&job.said));
-    // Slow motion keeps the sound, stretched to match at the same pitch.
-    let own = if spoken.is_some() {
+    let voice = job.voice.as_deref();
+    let mut spoken = voice.map(|v| spoken::Mixer::new(v, job.volumes));
+    let mut notes = (!job.said.is_empty() && job.volumes.voices > 0.0)
+        .then(|| spoken::Notes::new(&job.said, job.volumes.voices));
+    let audio = if spoken.is_some() || job.volumes.videos <= 0.0 {
         None
     } else {
         base_audio(job)
     };
-    let audio = own.map(|(t, t0)| (if slow > 1 { t.stretched(slow) } else { t }, t0));
+    // How loud the video's own sound was at the end of the last picture, and
+    // where it would go on.
+    let mut own = OwnSound::default();
     let fps = job.fps.as_f64().max(1.0);
     // Audio is laid out at the rate the video is actually encoded at.
     let out_fps = job.fps.standardize().as_f64().max(1.0);
@@ -305,7 +325,7 @@ fn write_mp4(
         (at(i + 1) - at(i)) as usize
     };
     let (mut left, mut right) = (Vec::new(), Vec::new());
-    let mut prev_source: Option<u64> = None;
+    let mut last: Option<(ExportFrame, u32, u32, Vec<u8>)> = None;
     let mut writer: Option<(mp4::Mp4Writer, u32, u32)> = None;
     for i in 0..job.count {
         if cancel.load(Ordering::Relaxed) {
@@ -320,7 +340,13 @@ fn write_mp4(
         };
         // The coach goes on speaking when every layer is hidden or gone.
         let empty = spoken.is_some() && !frame.spec.layers.iter().any(|l| l.visible);
-        let (w, h, pixels) = if empty {
+        let same = |(f, ..): &mut (ExportFrame, u32, u32, Vec<u8>)| {
+            f.spec == frame.spec && f.scene == frame.scene
+        };
+        // In slow motion, and while it waits, a picture comes more than once.
+        let (w, h, pixels) = if let Some((_, w, h, pixels)) = last.take_if(same) {
+            (w, h, pixels)
+        } else if empty {
             let (w, h) = size.unwrap_or_else(|| job.output.size(NO_PICTURE));
             let mut black = [0, 0, 0, 255].repeat(w as usize * h as usize);
             raster::draw_scene(&mut black, w, h, &frame.scene, least(w, h));
@@ -339,25 +365,17 @@ fn write_mp4(
             writer = Some((wr, w, h));
         }
         if let Some((wr, ..)) = writer.as_mut() {
-            for _ in 0..job.slow.max(1) {
-                wr.write(&pixels)?;
-            }
-            // Sound plays only while the base run advances in real time;
-            // simulated pauses and held frames are silent.
+            wr.write(&pixels)?;
             if spoken.is_none() && (audio.is_some() || notes.is_some()) {
-                // Audio for every copy of this frame written.
-                let first_out = i * slow as usize;
-                let n: usize = (first_out..first_out + slow as usize).map(per_frame).sum();
                 left.clear();
                 right.clear();
-                let source = frame.spec.layers.first().map(|l| l.frame);
-                let advancing = matches!((prev_source, source), (None, Some(_)))
-                    || matches!((prev_source, source), (Some(p), Some(s)) if s == p + 1);
-                match audio.as_ref().zip(source.filter(|_| advancing)) {
-                    Some(((track, t0), f)) => {
-                        let at = ((f as f64 / fps - t0) * f64::from(audio::RATE) * f64::from(slow))
-                            .round() as i64;
-                        track.slice(at, n, &mut left, &mut right);
+                let n = per_frame(i);
+                let layer = frame.spec.layers.first().filter(|_| frame.real);
+                match &audio {
+                    Some((track, t0)) => {
+                        let at = |f: u64| (f as f64 / fps - t0) * f64::from(audio::RATE);
+                        let at = layer.map(|l| at(l.frame).round() as i64);
+                        own.add(track, at, n, job.volumes.videos, &mut left, &mut right);
                     }
                     None => {
                         left.resize(n, 0.0);
@@ -368,7 +386,6 @@ fn write_mp4(
                     notes.add(&mut left, &mut right)?;
                 }
                 wr.write_audio(&left, &right)?;
-                prev_source = source;
             }
             if let Some(mixer) = &mut spoken {
                 left.clear();
@@ -381,6 +398,7 @@ fn write_mp4(
         if i % 5 == 0 {
             sink(ExportEvent::Progress(i as f32 / total as f32));
         }
+        last = Some((frame, w, h, pixels));
     }
     let (wr, ..) = writer.ok_or_else(|| anyhow!("nothing to export"))?;
     wr.finish()?;
@@ -425,13 +443,64 @@ fn fitted(
     out
 }
 
+/// The sound of the lowest layer in an exported video. Where it stops, in a
+/// slow part or while the video waits, it fades within one picture, and so it
+/// does where it begins again.
+#[cfg(feature = "ffmpeg")]
+#[derive(Default)]
+struct OwnSound {
+    /// The sample to go on with, while it is heard.
+    next: Option<i64>,
+    begun: bool,
+}
+
+#[cfg(feature = "ffmpeg")]
+impl OwnSound {
+    /// Adds the `n` samples of the next picture: those from `at` on, or none.
+    fn add(
+        &mut self,
+        track: &audio::Track,
+        at: Option<i64>,
+        n: usize,
+        volume: f32,
+        left: &mut Vec<f32>,
+        right: &mut Vec<f32>,
+    ) {
+        let (from, fade): (_, fn(f32) -> f32) = match (at, self.next) {
+            (Some(at), None) if self.begun => (Some(at), |t| t),
+            (Some(at), _) => (Some(at), |_| 1.0),
+            (None, next) => (next, |t| 1.0 - t),
+        };
+        match from {
+            Some(from) => track.slice(from, n, left, right),
+            None => {
+                left.resize(n, 0.0);
+                right.resize(n, 0.0);
+            }
+        }
+        for side in [left, right] {
+            for (k, s) in side.iter_mut().enumerate() {
+                *s *= volume * fade(k as f32 / n as f32);
+            }
+        }
+        self.next = at.map(|at| at + n as i64);
+        self.begun = true;
+    }
+}
+
 /// The base layer's audio over the exported range, with its start time.
 #[cfg(feature = "ffmpeg")]
 fn base_audio(job: &ExportJob) -> Option<(audio::Track, f64)> {
     let fps = job.fps.as_f64().max(1.0);
     let path = (job.frame)(0).spec.layers.first()?.path.clone();
-    let frames = (0..job.count).filter_map(|i| (job.frame)(i).spec.layers.first().map(|l| l.frame));
+    let frames = (0..job.count).filter_map(|i| {
+        let f = (job.frame)(i);
+        f.spec.layers.first().filter(|_| f.real).map(|l| l.frame)
+    });
     let (lo, hi) = frames.fold((u64::MAX, 0), |(lo, hi), f| (lo.min(f), hi.max(f)));
+    if lo > hi {
+        return None; // all of it is slow or stands still
+    }
     let (t0, t1) = (lo as f64 / fps, (hi + 2) as f64 / fps);
     audio::decode_range(&path, t0, t1)
         .ok()

@@ -1,0 +1,161 @@
+// Drawing on the comparison: what the tool row and theatre mode share, and the
+// strip of drawing tools at the right edge of theatre mode.
+
+import { LineEdit } from "std-widgets.slint";
+import { CompareBridge, TeleTool } from "../bridge.slint";
+import { FocusRing } from "../widgets/keys.slint";
+import { ToolButton } from "../widgets/tool_bar.slint";
+import { Accent } from "shared.slint";
+
+export struct Shape { tool: TeleTool, key: string, icon: string, name: string, tip: string }
+
+export global Shapes {
+    out property <[Shape]> all: [
+        { tool: TeleTool.line, key: "Q", icon: "/", name: "Line", tip: "Draw a straight line: drag" },
+        { tool: TeleTool.point, key: "W", icon: "•", name: "Point", tip: "Drop a dot: click" },
+        { tool: TeleTool.arrow, key: "E", icon: "↗", name: "Arrow", tip: "Draw an arrow: drag from tail to head" },
+        { tool: TeleTool.freehand, key: "R", icon: "✎", name: "Pen", tip: "Draw freehand with the pen: drag" },
+        { tool: TeleTool.circle, key: "T", icon: "○", name: "Circle", tip: "Draw a circle: drag from the centre to the edge" },
+        { tool: TeleTool.protractor, key: "Y", icon: "∠", name: "Angle", tip: "Measure an angle: click arm, vertex, then the other arm" },
+        { tool: TeleTool.text, key: "U", icon: "T", name: "Text", tip: "Write a note on the video: type it, then click where it goes" },
+        { tool: TeleTool.measure, key: "M", icon: "↔", name: "Distance", tip: "Measure a distance: drag between two points. Shows metres when the camera spot has a speed calibration" },
+    ];
+    // Takes up the pen of a key, and says whether the key was one of them.
+    public function press(key: string) -> bool {
+        if key == "q" || key == "Q" { CompareBridge.select-tele-tool(TeleTool.line); return true; }
+        if key == "w" || key == "W" { CompareBridge.select-tele-tool(TeleTool.point); return true; }
+        if key == "e" || key == "E" { CompareBridge.select-tele-tool(TeleTool.arrow); return true; }
+        if key == "r" || key == "R" { CompareBridge.select-tele-tool(TeleTool.freehand); return true; }
+        if key == "t" || key == "T" { CompareBridge.select-tele-tool(TeleTool.circle); return true; }
+        if key == "y" || key == "Y" { CompareBridge.select-tele-tool(TeleTool.protractor); return true; }
+        if key == "u" || key == "U" { CompareBridge.select-tele-tool(TeleTool.text); return true; }
+        if key == "m" || key == "M" { CompareBridge.select-tele-tool(TeleTool.measure); return true; }
+        false
+    }
+}
+
+// Highlights while its shape is the pen.
+export component TeleButton inherits ToolButton {
+    in property <Shape> shape;
+    in property <bool> named;
+    icon: shape.icon;
+    text: named ? shape.name : "";
+    label: named ? "" : shape.name;
+    tip: shape.tip;
+    accent: Accent.tele;
+    active: CompareBridge.active-tele-tool == shape.tool;
+    clicked => { CompareBridge.select-tele-tool(shape.tool); }
+}
+
+// A view / forensics toggle.
+export component InspectToggle inherits ToolButton {
+    in-out property <bool> on;
+    accent: Accent.inspect;
+    active: on;
+    clicked => {
+        on = !on;
+        CompareBridge.toggles-changed();
+    }
+}
+
+// One colour to draw with.
+export component ColourDot inherits Rectangle {
+    in property <int> index;
+    property <bool> chosen: index == CompareBridge.tele-color;
+    width: 22px;
+    accessible-role: radio-button;
+    accessible-label: "Drawing colour \{index + 1}";
+    accessible-checked: chosen;
+    accessible-action-default => { CompareBridge.tele-color = index; }
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: CompareBridge.tele-colors[index];
+        border-width: chosen ? 2px : 1px;
+        border-color: chosen ? white : #00000080;
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { CompareBridge.tele-color = index; } }
+    FocusRing { pressed => { CompareBridge.tele-color = index; } }
+}
+
+// What the next click does.
+export component TeleHint inherits Rectangle {
+    background: #000000b0;
+    border-radius: 6px;
+    width: hint.preferred-width + 16px;
+    height: hint.preferred-height + 10px;
+    hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
+}
+
+component Gap inherits Rectangle {
+    height: 7px;
+    Rectangle { height: 1px; background: #ffffff30; }
+}
+
+// Every drawing tool, one under the other, for a video that fills the window.
+export component DrawStrip inherits Rectangle {
+    // Gives keyboard focus back to the video after a click.
+    callback refocus();
+    callback closed();
+    // The words were typed: the keys belong to the video again.
+    property <bool> typing: CompareBridge.active-tele-tool == TeleTool.text;
+    changed typing => { if !typing { root.refocus(); } }
+    width: 60px;
+    height: tools.preferred-height;
+
+    // The words of the text tool, beside its button.
+    if typing: Rectangle {
+        x: -self.width - 8px;
+        y: 177px;
+        width: 236px;
+        height: 44px;
+        background: #0b0c0fe0;
+        border-radius: 7px;
+        TouchArea { }
+        LineEdit {
+            x: 6px;
+            width: parent.width - 12px;
+            height: 32px;
+            accessible-label: "Text of the note";
+            placeholder-text: "Note text";
+            text <=> CompareBridge.tele-text;
+            accepted => { root.refocus(); }
+        }
+    }
+
+    Rectangle {
+        background: #0b0c0fe0;
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: CompareBridge.active-tele-tool != TeleTool.none ? Accent.tele : #ffffff30;
+        // A click between the buttons does not draw.
+        TouchArea { }
+        tools := VerticalLayout {
+            padding: 5px;
+            spacing: 2px;
+            for shape in Shapes.all: TeleButton { shape: shape; shortcut: shape.key; }
+            Gap { }
+            for row in 2: HorizontalLayout {
+                height: 22px;
+                alignment: center;
+                ColourDot { index: row * 2; }
+                ColourDot { index: row * 2 + 1; }
+            }
+            Gap { }
+            InspectToggle { tip: "Show or hide all drawings"; icon: "◉"; label: "Show drawings"; accent: Accent.tele; on <=> CompareBridge.show-annotations; }
+            InspectToggle {
+                tip: "Side by side, top / bottom, grid and pairs: show a drawing made on one clip on every clip";
+                icon: "⧉";
+                label: "Drawings on all clips";
+                accent: Accent.tele;
+                enabled: CompareBridge.layout != 0;
+                on <=> CompareBridge.mirror-drawings;
+            }
+            ToolButton { tip: "Remove the last drawing"; icon: "↶"; label: "Undo the last drawing"; clicked => { CompareBridge.tele-undo(); root.refocus(); } }
+            ToolButton { tip: "Remove every drawing"; icon: "🗑"; label: "Clear all drawings"; clicked => { CompareBridge.tele-clear(); root.refocus(); } }
+            Gap { }
+            ToolButton { tip: "Close the drawing tools (Esc)"; icon: "✕"; label: "Close the drawing tools"; clicked => { root.closed(); root.refocus(); } }
+        }
+    }
+}

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use super::Volumes;
 use super::audio::{RATE, Track, decode_range};
 use crate::model::Said;
 use crate::voice::AS_RECORDED;
@@ -70,14 +71,16 @@ pub struct Mixer {
     voice: Reader,
     at: i64,
     under: Option<Stretch>,
+    volumes: Volumes,
 }
 
 impl Mixer {
-    pub fn new(voice: &Path) -> Self {
+    pub fn new(voice: &Path, volumes: Volumes) -> Self {
         Self {
             voice: Reader::new(voice),
             at: 0,
             under: None,
+            volumes,
         }
     }
 
@@ -97,7 +100,7 @@ impl Mixer {
             .context("reading the voice")?;
         anyhow::ensure!(any, "the recording has no sound in it");
         for s in left[first..].iter_mut().chain(&mut right[first..]) {
-            *s = (*s * AS_RECORDED).clamp(-1.0, 1.0);
+            *s = (*s * AS_RECORDED).clamp(-1.0, 1.0) * self.volumes.voices;
         }
         self.at += n as i64;
 
@@ -107,6 +110,7 @@ impl Mixer {
                 s.sound.path == path && (sample(t) - s.next).abs() < sample(OFF)
             })
         };
+        let under = UNDER * self.volumes.videos;
         let mut mix = |s: &mut Stretch, loud: fn(f32) -> f32| {
             let (mut l, mut r) = (Vec::new(), Vec::new());
             // A video without sound, or one that cannot be read, is silent.
@@ -114,7 +118,7 @@ impl Mixer {
             s.next += n as i64;
             for (out, add) in [(&mut *left, l), (&mut *right, r)] {
                 for (k, (o, a)) in out[first..].iter_mut().zip(add).enumerate() {
-                    *o = (*o + a * UNDER * loud(k as f32 / n as f32)).clamp(-1.0, 1.0);
+                    *o = (*o + a * under * loud(k as f32 / n as f32)).clamp(-1.0, 1.0);
                 }
             }
         };
@@ -144,10 +148,12 @@ pub struct Notes {
     /// The first sample, the one after the last, and the sound.
     said: Vec<(i64, i64, Reader)>,
     at: i64,
+    /// How loud it is, 0 to 1.
+    volume: f32,
 }
 
 impl Notes {
-    pub fn new(said: &[Said]) -> Self {
+    pub fn new(said: &[Said], volume: f32) -> Self {
         let sample = |t: f64| (t * f64::from(RATE)).round() as i64;
         let said = said.iter().map(|s| {
             let end = s.from + s.voice.seconds;
@@ -156,6 +162,7 @@ impl Notes {
         Self {
             said: said.collect(),
             at: 0,
+            volume,
         }
     }
 
@@ -182,7 +189,8 @@ impl Notes {
                     let away = (start - k).max(k - end).max(0) as f32;
                     *o *= UNDER + (1.0 - UNDER) * (away / FADE).min(1.0);
                     let said = usize::try_from(k - a).ok().and_then(|i| voice.get(i));
-                    *o = (*o + said.unwrap_or(&0.0) * AS_RECORDED).clamp(-1.0, 1.0);
+                    let said = (said.unwrap_or(&0.0) * AS_RECORDED).clamp(-1.0, 1.0);
+                    *o = (*o + said * self.volume).clamp(-1.0, 1.0);
                 }
             }
         }
@@ -227,13 +235,14 @@ mod tests {
             count: 25,
             fps: FrameRate::new(25, 1),
             ghost_reach: 0,
-            slow: 1,
+            volumes: Volumes::default(),
             voice: Some(voice),
             said: Vec::new(),
             frame: Box::new(|_| ExportFrame {
                 spec: Default::default(),
                 scene: Default::default(),
                 heard: None,
+                real: false,
             }),
         };
         let done = crate::export::run(&job, &AtomicBool::new(false), &|_| {});
@@ -261,7 +270,7 @@ mod tests {
             },
         };
         // The video hums from the start to 3.0 seconds, and is silent then.
-        let mut notes = Notes::new(&[said(1.0), said(3.5)]);
+        let mut notes = Notes::new(&[said(1.0), said(3.5)], 1.0);
         let (mut left, mut right) = (Vec::new(), Vec::new());
         for f in 0..125 {
             let loud = if f < 75 { 0.2 } else { 0.0 };
@@ -313,7 +322,7 @@ mod tests {
         }
         w.finish().expect("video");
 
-        let mut mixer = Mixer::new(&voice);
+        let mut mixer = Mixer::new(&voice, Volumes::default());
         let (mut left, mut right) = (Vec::new(), Vec::new());
         for f in 0..125 {
             // Held for two seconds, then from 0.52 seconds on, with a frame

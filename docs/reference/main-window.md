@@ -18,7 +18,8 @@ The toolbar along the top of the window is always visible, whichever tab you are
 | 8 | **Leaderboard / Summary** tab | Table of all runs. See [Leaderboard](leaderboard.md). |
 | 9 | **Theatre** | Theatre mode: the current tab's video fills the whole window (see below). |
 | 10 | **⚙ Settings** | Opens the Settings page in place of the tabs. See [Settings](settings.md). |
-| 11 | **?** | Opens the keyboard shortcuts sheet (also the `?` key). See [Keyboard shortcuts](keyboard-shortcuts.md). |
+| 11 | **Help ▾** | **About PaddleCompare** (version and author), **Keyboard shortcuts** (`?`), **Look for a new version** and **Report a problem…**. |
+| 12 | **?** | Opens the keyboard shortcuts sheet (also the `?` key). See [Keyboard shortcuts](keyboard-shortcuts.md). |
 
 ## Status bar
 
@@ -77,7 +78,12 @@ Paddlers' names and your notes are in the file. Your folders are not.
 
 ## Theatre mode
 
-Press **F** or click **Theatre**. The video of the tab you were on fills the window, with the HUD and all overlays. Move the pointer to the bottom edge to show the playback bar. Drawing tools keep working. **Esc** or **F** goes back.
+Press **F** or click **Theatre**. The video of the tab you were on fills the window, with the HUD and all overlays. **F11**, or **Full screen** in the bar, gives it the whole screen.
+
+- **Playback bar:** move the pointer to the bottom edge. The bar stays while the pointer or an open menu is on it, and goes about a second later.
+- **Draw** in the bar (Overlay & Compare) brings up all [drawing tools](overlay-compare.md#draw) at the right edge: shapes, colours, show or hide, on all clips, undo and clear. Their keys (`Q W E R T Y U M`) bring them up too. They stay while you draw and play. **Draw** or **Esc** puts them away.
+- **A** writes a note here too, and draws in it.
+- **Esc** or **F** goes back.
 
 ![Theatre mode showing two overlaid runs with HUD, gates and track lines](../images/theatre.jpg)
 
@@ -89,6 +95,8 @@ This works in both tabs, in theatre mode and in the pop-out viewer:
 - **Middle- or right-drag**: pan. **Left-drag** also pans when no drawing tool is selected.
 - **Double-click**, the **Fit** button (shown while zoomed), or `Ctrl+0`: back to the whole picture.
 - `+` and `−`: zoom in and out around the centre.
+
+Over the timeline the wheel [zooms the timeline](overlay-compare.md#a-closer-look-at-the-timeline) instead.
 
 Zooming only changes your view. It never changes the video, the marks or the export.
 

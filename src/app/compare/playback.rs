@@ -3,9 +3,9 @@
 use std::time::Instant;
 
 use super::*;
-use crate::app::clock::{PlayClock, Strain, advance};
+use crate::app::clock::{PlayClock, Strain, advance, passes};
 use crate::app::note_play::LOOK_AGAIN;
-use crate::app::sound_ui::Owner;
+use crate::app::speed_ui::frame_time;
 
 const SPEEDS: [f64; 4] = [0.1, 0.25, 0.5, 1.0];
 
@@ -55,7 +55,7 @@ impl Controller {
     }
 
     /// The speed chosen for playback.
-    pub(super) fn chosen_speed(&self) -> f64 {
+    pub(in crate::app) fn chosen_speed(&self) -> f64 {
         let index = self
             .ui
             .upgrade()
@@ -70,7 +70,11 @@ impl Controller {
     /// negative backwards and 0 when it is held.
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
     pub(in crate::app) fn compare_speed(&self) -> f64 {
-        f64::from(self.state.borrow().compare.shuttle) * self.chosen_speed()
+        let shuttle = f64::from(self.state.borrow().compare.shuttle);
+        if shuttle == 0.0 {
+            return 0.0;
+        }
+        shuttle * self.speed_here_of(Owner::Compare)
     }
 
     pub(in crate::app) fn seek_master(&self, frame: i64) {
@@ -124,9 +128,9 @@ impl Controller {
             let fresh = shuttle != 1 || c.played_to != Some(c.master);
             self.notes_start(Owner::Compare, c.master, fresh);
         }
-        let speed = self.chosen_speed();
-        let fps = self.state.borrow().project.master_fps().as_f64().max(1.0);
-        let interval = Duration::from_secs_f64(1.0 / (fps * speed));
+        let fps = self.state.borrow().project.master_fps().as_f64();
+        let mut speed = self.speed_here_of(Owner::Compare);
+        let mut interval = frame_time(fps, speed);
 
         let weak = Rc::downgrade(self);
         let mut clock = PlayClock::new(Instant::now(), interval);
@@ -146,7 +150,8 @@ impl Controller {
                 if due == 0 {
                     return;
                 }
-                if strain.tick(now, due, c.engine.is_behind()) {
+                // Faster than it was filmed, pictures may be left out.
+                if speed <= 1.0 && strain.tick(now, due, c.engine.is_behind()) {
                     c.ease_playback(&c.compared_videos());
                 }
                 let (range, section) = (c.compare_range(), c.loop_section());
@@ -156,6 +161,11 @@ impl Controller {
                 };
                 let (mut next, mut at_end) =
                     advance(master, due * i64::from(shuttle), range, section);
+                // Where another speed begins, none of it is skipped.
+                let turn = c.pace_of(Owner::Compare).turn(master, shuttle < 0);
+                if let Some(turn) = turn.filter(|t| passes(master, next, *t, section)) {
+                    (next, at_end) = (turn, false);
+                }
                 if shuttle == 1 {
                     let stop = c.notes_on_way(Owner::Compare, (master, fresh), next, section);
                     if let Some(at) = stop {
@@ -170,6 +180,12 @@ impl Controller {
                 }
                 if at_end {
                     c.pause_compare();
+                }
+                let here = c.speed_here_of(Owner::Compare);
+                if here != speed {
+                    (speed, interval) = (here, frame_time(fps, here));
+                    clock = PlayClock::new(now, interval);
+                    c.compare_timer.set_interval(interval);
                 }
                 c.refresh_compare_frame();
                 c.compare_sound();
@@ -194,7 +210,8 @@ impl Controller {
     #[cfg(feature = "ffmpeg")]
     fn compare_sound(&self) {
         use crate::sound::{Plan, spans};
-        let slow = (1.0 / self.chosen_speed()).round() as u32;
+        let pace = self.pace_of(Owner::Compare);
+        let real = self.compare_speed() == 1.0;
         let (timing, range, looped) = (
             self.compare_opts().timing,
             self.compare_range(),
@@ -206,7 +223,7 @@ impl Controller {
             .comparison
             .first()
             .and_then(|l| Some((l, p.clip_source(p.clip(l.clip_id)?)?)));
-        let Some((layer, video)) = base.filter(|_| st.compare.shuttle == 1) else {
+        let Some((layer, video)) = base.filter(|_| real) else {
             drop(st);
             self.sound_stop(Owner::Compare);
             return;
@@ -222,13 +239,18 @@ impl Controller {
             Owner::Compare,
             &video.file_path,
             shown(master).map(|f| f as f64 / fps),
-            || Plan {
-                path: video.file_path.clone(),
-                lead: spans((master..=looped.map_or(range.1, |l| l.1)).map(shown), fps),
-                repeat: looped
-                    .map(|(a, b)| spans((a..=b).map(shown), fps))
-                    .unwrap_or_default(),
-                slow,
+            || {
+                let end = looped.map_or(range.1, |l| l.1);
+                // Up to where the picture gets slower or faster.
+                let end = pace.turn(master, false).map_or(end, |t| end.min(t - 1));
+                Plan {
+                    path: video.file_path.clone(),
+                    lead: spans((master..=end).map(shown), fps),
+                    repeat: looped
+                        .filter(|(a, b)| pace.is_even(*a, *b))
+                        .map(|(a, b)| spans((a..=b).map(shown), fps))
+                        .unwrap_or_default(),
+                }
             },
         );
     }

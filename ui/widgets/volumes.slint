@@ -1,0 +1,47 @@
+// How loud the videos and the voices are, playing and in exports. The same two
+// sliders wherever they are shown.
+
+import { Slider } from "std-widgets.slint";
+import { SettingsBridge } from "../bridge.slint";
+import { Theme } from "../theme.slint";
+
+component VolumeRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> tip;
+    in-out property <float> volume;
+    spacing: 8px;
+    Text { text: name; width: 78px; color: Theme.text; font-size: 12px; vertical-alignment: center; }
+    Slider {
+        accessible-label: "Volume: " + name;
+        Tooltip { text: @markdown("\{tip}"); }
+        horizontal-stretch: 1;
+        min-width: 60px;
+        minimum: 0;
+        maximum: 100;
+        value: root.volume * 100;
+        changed(v) => { root.volume = v / 100; SettingsBridge.volume-moved(); }
+        released(v) => { SettingsBridge.volume-chosen(); }
+    }
+    Text {
+        text: root.volume <= 0.004 ? "mute" : "\{round(root.volume * 100)} %";
+        width: 42px;
+        color: Theme.dim;
+        font-size: 11px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+export component Volumes inherits VerticalLayout {
+    spacing: 4px;
+    VolumeRow {
+        name: "Video sound";
+        tip: "How loud the videos are, playing and in exports. All the way down is mute";
+        volume <=> SettingsBridge.video-volume;
+    }
+    VolumeRow {
+        name: "Voice";
+        tip: "How loud voice notes and voice-overs are, playing and in exports. All the way down is mute";
+        volume <=> SettingsBridge.voice-volume;
+    }
+}

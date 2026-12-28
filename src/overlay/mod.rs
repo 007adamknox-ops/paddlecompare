@@ -7,8 +7,8 @@
 
 use crate::model::kinematics::{hull_at, pitch_deg};
 use crate::model::{
-    CameraSetup, ClipCut, GateKind, NormRect, Pt, TelestratorShape, TriggerMarker,
-    WaterFeatureKind, WorldMapper,
+    CameraSetup, ClipCut, ClipId, GateKind, NormRect, NoteSize, Pt, TelestratorShape,
+    TriggerMarker, WaterFeatureKind, WorldMapper,
 };
 
 pub type Rgba = [u8; 4];
@@ -67,17 +67,25 @@ pub struct VLabel {
 }
 
 /// A note written at a moment of a run.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct VNote {
     /// Whose run it is about (empty where there is only one).
     pub who: String,
     pub text: String,
     /// That run's colour.
     pub color: Rgba,
+    pub size: NoteSize,
+    /// Where its middle is in the area, `0..=1`; `None` = with the others at
+    /// the bottom.
+    pub place: Option<Pt>,
+    /// Which note it is: that of this clip (`None`: one not saved yet) at this
+    /// frame.
+    pub clip: Option<ClipId>,
+    pub frame: u64,
 }
 
-/// Notes at the bottom of a part of the picture (normalised), the first on
-/// top. Long ones go on in the next line, so how high they are is only known
+/// Notes in a part of the picture (normalised), at its bottom unless they have
+/// a place of their own, the first on top. Long ones go on in the next line, so how high they are is only known
 /// where they are drawn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VNotes {

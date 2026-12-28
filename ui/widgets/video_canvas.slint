@@ -4,7 +4,7 @@
 // left-drag when no drawing tool is active; double-click or "Fit" resets).
 
 import { OverlayPath, OverlayLabel } from "../bridge.slint";
-import { NoteArea } from "../notes_bridge.slint";
+import { NoteArea, NoteText } from "../notes_bridge.slint";
 import { VectorOverlay } from "vector_overlay.slint";
 import { NoteCaptions } from "note_captions.slint";
 
@@ -13,6 +13,9 @@ export component VideoCanvas inherits Rectangle {
     in property <[OverlayPath]> overlay-paths;
     in property <[OverlayLabel]> overlay-labels;
     in property <[NoteArea]> notes;
+    // Their text can be dragged somewhere else.
+    in property <bool> notes-movable;
+    callback note-moved(NoteText, float, float);
     in property <length> label-size: 12px;
     in property <float> line-width-scale: 1;
     in property <bool> show-overlays: true;
@@ -110,17 +113,6 @@ export component VideoCanvas inherits Rectangle {
         width-scale: root.line-width-scale;
     }
 
-    // On the whole picture as it fits here, so they stay in view when zoomed in.
-    NoteCaptions {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        width: fit-w;
-        height: fit-h;
-        visible: has-frame && show-overlays;
-        areas: notes;
-        least: root.label-size * 1.1;
-    }
-
     // Outline of the picture when there is a border to click in.
     if margin > 0 && has-frame: Rectangle {
         x: content-x - 1px;
@@ -186,6 +178,19 @@ export component VideoCanvas inherits Rectangle {
                 root.reset-zoom();
             }
         }
+    }
+
+    // On the whole picture as it fits here, so they stay in view when zoomed in.
+    NoteCaptions {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: fit-w;
+        height: fit-h;
+        visible: has-frame && show-overlays;
+        areas: notes;
+        least: root.label-size * 1.1;
+        movable: root.notes-movable && !crosshair;
+        moved(note, x, y) => { root.note-moved(note, x, y); }
     }
 
     // Zoom readout and Fit button while zoomed in.

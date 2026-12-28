@@ -30,7 +30,7 @@ Other ways to line runs up, on the **Sync** page:
 ## 3. Play and step
 
 - **Space** plays and pauses, **← / →** step one frame, **J / K / L** shuttle.
-- The speed box next to **t = 0** slows playback to 0.5×, 0.25× or 0.1×. The sound slows down with it, at the same pitch. **🔊** mutes it.
+- The speed box next to **t = 0** slows playback to 0.5×, 0.25× or 0.1×. The videos are silent then. **🔊** mutes them at normal speed too. To slow down only one part, use [**Slow part ▾**](05-coaching-and-export.md#3-slow-down-the-part-that-matters).
 - To study one gate, move there and choose **Loop ▾ → Section between the gates around here**. The two runs play that part over and over until you press **B**.
 - Drag on the timeline to scrub.
 
@@ -62,7 +62,7 @@ Go back with **▣ Overlay**.
 
 ## 6. Watch it big
 
-- **F** (or **Theatre** on the toolbar) fills the window with the video. Move the pointer to the bottom edge for the controls; **Esc** goes back.
+- **F** (or **Theatre** on the toolbar) fills the window with the video. Move the pointer to the bottom edge for the controls. **Draw** among them brings up the drawing tools; **Esc** goes back.
 - **View ▾ → Pop-out viewer** opens the comparison in its own window for a TV or second screen, while you keep the controls on your laptop.
 
 ![Theatre mode](../images/theatre.jpg)

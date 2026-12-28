@@ -139,6 +139,18 @@ pub(super) fn advance(
     )
 }
 
+/// Whether playback from `at` to `next`, as [`advance`] gave it, goes past the
+/// frame `turn`, which lies ahead.
+pub(super) fn passes(at: i64, next: i64, turn: i64, section: Option<(i64, i64)>) -> bool {
+    let (lo, hi) = section.unwrap_or((i64::MIN, i64::MAX));
+    if turn > at {
+        // It may have started over.
+        next > turn || (next < at && turn <= hi)
+    } else {
+        next < turn || (next > at && turn >= lo)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +268,15 @@ mod tests {
         assert_eq!(advance(60, 1, all, part), (20, false));
         // A section of one frame cannot be played.
         assert_eq!(advance(20, 1, all, Some((20, 20))), (21, false));
+    }
+
+    #[test]
+    fn no_other_speed_is_skipped() {
+        let part = Some((20, 29));
+        assert!(passes(10, 14, 12, None) && passes(14, 10, 12, None));
+        assert!(!passes(10, 12, 12, None) && !passes(10, 11, 12, None));
+        // Starting over, only what is in the section was gone past.
+        assert!(passes(26, 21, 28, part) && !passes(26, 21, 40, part));
+        assert!(passes(22, 28, 20, part) && !passes(22, 28, 5, part));
     }
 }

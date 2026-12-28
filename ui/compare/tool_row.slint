@@ -5,10 +5,10 @@ import { LineEdit, SpinBox } from "std-widgets.slint";
 import { CompareBridge, TeleTool } from "../bridge.slint";
 import { NotesBridge } from "../notes_bridge.slint";
 import { ToolButton } from "../widgets/tool_bar.slint";
-import { FocusRing } from "../widgets/keys.slint";
 import { TabStrip } from "../widgets/tab_strip.slint";
 import { Theme } from "../theme.slint";
 import { Accent } from "shared.slint";
+import { ColourDot, InspectToggle, Shapes, TeleButton } from "draw_tools.slint";
 import { ShapeBridge } from "../shape_bridge.slint";
 import { ShapePicker } from "../widgets/shape_picker.slint";
 
@@ -23,25 +23,6 @@ component LayoutButton inherits ToolButton {
     active: CompareBridge.layout == index;
     clicked => {
         CompareBridge.layout = index;
-        CompareBridge.toggles-changed();
-    }
-}
-
-// A telestrator shape button: highlights while that shape is the pen.
-component TeleButton inherits ToolButton {
-    in property <TeleTool> shape;
-    accent: Accent.tele;
-    active: CompareBridge.active-tele-tool == shape;
-    clicked => { CompareBridge.select-tele-tool(shape); }
-}
-
-// A view / forensics toggle.
-component InspectToggle inherits ToolButton {
-    in-out property <bool> on;
-    accent: Accent.inspect;
-    active: on;
-    clicked => {
-        on = !on;
         CompareBridge.toggles-changed();
     }
 }
@@ -101,14 +82,7 @@ export component CompareToolRow inherits Rectangle {
 
         if CompareBridge.tool-group == 0: HorizontalLayout {
             spacing: 5px;
-            TeleButton { tip: "Draw a straight line: drag"; shape: TeleTool.line; shortcut: "Q"; icon: "/"; text: root.pen-names ? "Line" : ""; }
-            TeleButton { tip: "Drop a dot: click"; shape: TeleTool.point; shortcut: "W"; icon: "•"; text: root.pen-names ? "Point" : ""; }
-            TeleButton { tip: "Draw an arrow: drag from tail to head"; shape: TeleTool.arrow; shortcut: "E"; icon: "↗"; text: root.pen-names ? "Arrow" : ""; }
-            TeleButton { tip: "Draw freehand with the pen: drag"; shape: TeleTool.freehand; shortcut: "R"; icon: "✎"; text: root.pen-names ? "Pen" : ""; }
-            TeleButton { tip: "Draw a circle: drag from the centre to the edge"; shape: TeleTool.circle; shortcut: "T"; icon: "○"; text: root.pen-names ? "Circle" : ""; }
-            TeleButton { tip: "Measure an angle: click arm, vertex, then the other arm"; shape: TeleTool.protractor; shortcut: "Y"; icon: "∠"; text: root.pen-names ? "Angle" : ""; }
-            TeleButton { tip: "Write a note on the video: type it, then click where it goes"; shape: TeleTool.text; shortcut: "U"; icon: "T"; text: root.pen-names ? "Text" : ""; }
-            TeleButton { tip: "Measure a distance: drag between two points. Shows metres when the camera spot has a speed calibration"; shape: TeleTool.measure; shortcut: "M"; icon: "↔"; text: root.pen-names ? "Distance" : ""; }
+            for shape in Shapes.all: TeleButton { shape: shape; shortcut: shape.key; named: root.pen-names; }
             if CompareBridge.active-tele-tool == TeleTool.text: LineEdit { accessible-label: "Text of the note";
                 width: 150px;
                 placeholder-text: "Note text";
@@ -116,29 +90,7 @@ export component CompareToolRow inherits Rectangle {
                 accepted => { root.refocus(); }
             }
             Divider {}
-            for c[i] in CompareBridge.tele-colors: Rectangle {
-                width: 22px;
-                HorizontalLayout {
-                    alignment: center;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 18px;
-                            height: 18px;
-                            border-radius: 9px;
-                            background: c;
-                            border-width: i == CompareBridge.tele-color ? 2px : 1px;
-                            border-color: i == CompareBridge.tele-color ? white : #00000080;
-                        }
-                    }
-                }
-                accessible-role: radio-button;
-                accessible-label: "Drawing colour \{i + 1}";
-                accessible-checked: i == CompareBridge.tele-color;
-                accessible-action-default => { CompareBridge.tele-color = i; }
-                TouchArea { mouse-cursor: pointer; clicked => { CompareBridge.tele-color = i; } }
-                FocusRing { pressed => { CompareBridge.tele-color = i; } }
-            }
+            for c[i] in CompareBridge.tele-colors: ColourDot { index: i; }
             Divider {}
             InspectToggle { tip: "Show or hide all drawings"; icon: "◉"; text: root.action-names ? "Show" : ""; accent: Accent.tele; on <=> CompareBridge.show-annotations; }
             InspectToggle {
