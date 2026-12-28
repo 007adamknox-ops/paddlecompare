@@ -20,7 +20,7 @@ use crate::model::{HullKeyFrame, Project, Pt};
 use crate::updates::Update;
 use crate::{
     AppBridge, AppWindow, CompareBridge, EditorBridge, LeaderboardBridge, NoteArea, NoteItem,
-    NotesBridge, ResultsBridge, SettingsBridge, TeleTool, TimelineTick, VoiceBridge,
+    NotesBridge, ResultsBridge, SettingsBridge, TeleTool, VoiceBridge,
 };
 
 const DIR: &str = "RVC_TEST_DIR";

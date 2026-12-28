@@ -173,7 +173,8 @@ export component ComparisonView inherits Rectangle {
                         }
                     }
 
-                    if CompareBridge.graph-open: HorizontalLayout {
+                    // A note being written needs the room, for a picture to draw on.
+                    if CompareBridge.graph-open && NotesBridge.writing != 1: HorizontalLayout {
                         height: 130px;
                         spacing: 6px;
                         SpeedGraph {

@@ -20,7 +20,7 @@ This tab plays several clips together as **layers**. By default they are stacked
 | 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. Pink handles at the top: [notes](#notes). Blue and orange bands with a white handle at each end: [slow and fast parts](#slow-and-fast-parts). Drag a handle to move it; the video shows where it goes. After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
 | 9 | **Transport** | **◀◀ J** backwards, **◀ −1** frame back, **▶ Play** / **⏸ Pause** (`Space`), **+1 ▶** frame forward, **t = 0** jump to the sync point. **Loop ▾** plays the comparison, or one section of it, over and over, see [below](#looping-a-section). **🔊** turns the sound of layer 1 on or off. |
 | 10 | **Playback speed** · **Slow part ▾** | 0.1×, 0.25×, 0.5× or 1.0× for everything. **Slow part ▾** shows only one [part](#slow-and-fast-parts) slower or faster. The videos are heard only where they play at normal speed. |
-| 11 | **Graph ▾** | Hides or shows the graph, to give the video more room. |
+| 11 | **Graph ▾** | Hides or shows the graph, to give the video more room. It also makes room while you write a note. |
 | 12 | **Timecode** | Time relative to sync and the comparison frame number. |
 | 13 | **Graph** | Plots every layer in its colour, with a line at the playhead. |
 | 14 | **Graph mode** | **Speed** (boat speed from the track and calibration, or GoPro GPS; choose **m/s** or **km/h**), **Gap** (how far each layer is ahead of or behind layer 1, in seconds) or **Stroke rate** (strokes per minute from the strokes marked in the Clip Editor). |
