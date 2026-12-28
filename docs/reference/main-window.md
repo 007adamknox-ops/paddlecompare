@@ -78,7 +78,12 @@ Paddlers' names and your notes are in the file. Your folders are not.
 
 ## Theatre mode
 
-Press **F** or click **Theatre**. The video of the tab you were on fills the window, with the HUD and all overlays. Move the pointer to the bottom edge to show the playback bar. Drawing tools keep working. **Esc** or **F** goes back.
+Press **F** or click **Theatre**. The video of the tab you were on fills the window, with the HUD and all overlays. **F11**, or **Full screen** in the bar, gives it the whole screen.
+
+- **Playback bar:** move the pointer to the bottom edge. The bar stays while the pointer or an open menu is on it, and goes about a second later.
+- **Draw** in the bar (Overlay & Compare) brings up all [drawing tools](overlay-compare.md#draw) at the right edge: shapes, colours, show or hide, on all clips, undo and clear. Their keys (`Q W E R T Y U M`) bring them up too. They stay while you draw and play. **Draw** or **Esc** puts them away.
+- **A** writes a note here too, and draws in it.
+- **Esc** or **F** goes back.
 
 ![Theatre mode showing two overlaid runs with HUD, gates and track lines](../images/theatre.jpg)
 

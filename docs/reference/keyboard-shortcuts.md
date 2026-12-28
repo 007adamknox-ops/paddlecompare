@@ -33,7 +33,7 @@ While a control has the ring, `Space` presses it instead of playing the video. C
 | `A` | Write or speak a note at this moment, or change the one that is there |
 | `,` / `.` | Go to the previous / next note |
 | `+` / `−` / `Ctrl+0` | Zoom in / zoom out / fit the picture |
-| `Esc` | Leave theatre mode |
+| `Esc` | Put the drawing tools of theatre mode away, then leave theatre mode |
 
 The pop-out viewer has these keys too, except `B` and `A`: notes are written in the main window.
 

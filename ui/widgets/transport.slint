@@ -28,6 +28,7 @@ export component EditorLoopButton inherits ToolButton {
 // Comparison: a menu, because the section can be set in several ways.
 export component CompareLoopButton inherits Rectangle {
     in property <bool> compact;   // only the icon, for small windows
+    callback opening();           // the menu comes up now
     callback refocus();
     horizontal-stretch: 0;
     HorizontalLayout {
@@ -38,7 +39,7 @@ export component CompareLoopButton inherits Rectangle {
             min-width: root.compact ? 44px : 88px;   // the same for both texts
             tip: "Play the comparison, or one part of it, over and over (B; [ and ] mark a part)";
             active: CompareBridge.loop-enabled;
-            clicked => { menu.show({ x: 0px, y: 0px }); }
+            clicked => { root.opening(); menu.show({ x: 0px, y: 0px }); }
         }
     }
     menu := ContextMenuArea {

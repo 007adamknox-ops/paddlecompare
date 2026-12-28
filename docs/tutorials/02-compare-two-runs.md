@@ -62,7 +62,7 @@ Go back with **▣ Overlay**.
 
 ## 6. Watch it big
 
-- **F** (or **Theatre** on the toolbar) fills the window with the video. Move the pointer to the bottom edge for the controls; **Esc** goes back.
+- **F** (or **Theatre** on the toolbar) fills the window with the video. Move the pointer to the bottom edge for the controls. **Draw** among them brings up the drawing tools; **Esc** goes back.
 - **View ▾ → Pop-out viewer** opens the comparison in its own window for a TV or second screen, while you keep the controls on your laptop.
 
 ![Theatre mode](../images/theatre.jpg)

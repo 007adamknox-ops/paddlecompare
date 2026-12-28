@@ -110,7 +110,7 @@ While an export runs, the status bar at the bottom shows its progress and a **Ca
 ## 8. Show it on a TV
 
 - **View ▾ → Pop-out viewer** opens the comparison in its own window. Drag it to the TV or projector and make it full screen; keep working in the main window. Text and line size on it are in *Settings → Pop-out viewer text and lines*.
-- **Theatre mode** (`F`) fills the main window with the video.
+- **Theatre mode** (`F`) fills the main window with the video. Move the pointer to the bottom edge and click **Draw** for the drawing tools.
 - **View ▾ → Light theme** makes the panels easier to read on a projector in a bright room.
 
 ---

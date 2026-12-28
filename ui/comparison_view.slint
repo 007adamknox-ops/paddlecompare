@@ -20,6 +20,7 @@ import { SpeedGraph } from "widgets/speed_graph.slint";
 import { Accent } from "compare/shared.slint";
 import { CompareSidePanel } from "compare/side_panel.slint";
 import { CompareToolRow } from "compare/tool_row.slint";
+import { Shapes, TeleHint } from "compare/draw_tools.slint";
 
 export component ComparisonView inherits Rectangle {
     in property <bool> active;
@@ -39,14 +40,7 @@ export component ComparisonView inherits Rectangle {
         fit => { compare-canvas.reset-zoom(); }
         own-key(event) => {
             if event.text == Key.Escape { CompareBridge.select-tele-tool(TeleTool.none); return accept; }
-            if event.text == "q" || event.text == "Q" { CompareBridge.select-tele-tool(TeleTool.line); return accept; }
-            if event.text == "w" || event.text == "W" { CompareBridge.select-tele-tool(TeleTool.point); return accept; }
-            if event.text == "e" || event.text == "E" { CompareBridge.select-tele-tool(TeleTool.arrow); return accept; }
-            if event.text == "r" || event.text == "R" { CompareBridge.select-tele-tool(TeleTool.freehand); return accept; }
-            if event.text == "t" || event.text == "T" { CompareBridge.select-tele-tool(TeleTool.circle); return accept; }
-            if event.text == "y" || event.text == "Y" { CompareBridge.select-tele-tool(TeleTool.protractor); return accept; }
-            if event.text == "u" || event.text == "U" { CompareBridge.select-tele-tool(TeleTool.text); return accept; }
-            if event.text == "m" || event.text == "M" { CompareBridge.select-tele-tool(TeleTool.measure); return accept; }
+            if Shapes.press(event.text) { return accept; }
             if event.text == "b" || event.text == "B" { CompareBridge.loop-enabled = !CompareBridge.loop-enabled; CompareBridge.loop-toggled(); return accept; }
             if event.text == "[" { CompareBridge.loop-mark(true); return accept; }
             if event.text == "]" { CompareBridge.loop-mark(false); return accept; }
@@ -94,15 +88,7 @@ export component ComparisonView inherits Rectangle {
                             y: 10px;
                             lines: CompareBridge.hud-lines;
                         }
-                        if CompareBridge.tele-hint != "": Rectangle {
-                            x: parent.width - self.width - 10px;
-                            y: 10px;
-                            width: hint.preferred-width + 16px;
-                            height: hint.preferred-height + 8px;
-                            background: #000000c0;
-                            border-radius: 6px;
-                            hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
-                        }
+                        if CompareBridge.tele-hint != "": TeleHint { x: parent.width - self.width - 10px; y: 10px; }
                     }
                     // Not over the video, which is drawn on.
                     if NotesBridge.writing == 1: HorizontalLayout {

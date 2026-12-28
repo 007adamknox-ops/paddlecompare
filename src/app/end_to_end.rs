@@ -27,6 +27,7 @@ const DIR: &str = "RVC_TEST_DIR";
 
 mod any_order;
 mod shapes;
+mod theatre;
 mod together;
 
 /// A test video with a tone; `false` if there is no ffmpeg program here.

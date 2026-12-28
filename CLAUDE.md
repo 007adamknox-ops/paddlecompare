@@ -50,7 +50,7 @@ paddlecompare/
 │   ├── editor/                   # side_panel (page tabs), clip_tab (marks, strokes, run form), course_tab (gates, markers, river, ROI, saved setups),
 │   │                             #   boat_tab (tracking incl. track all, calibration, waterline), zoom_tab (zoom follow, straighten wide-angle lens), calibration_wizard, copy_dialog (copy marks and details to other clips), rows (bin/marker/gate rows, Accent, ToolHelp)
 │   ├── comparison_view.slint     # Canvas, HUD, timeline, transport and graphs (speed/gap/stroke rate)
-│   ├── compare/                  # tool_row (Draw / Layout / Inspect / Show), side_panel (page tabs), layers_page (solid boats switch, match backgrounds + clicking points, + groups), sync_page (sync 1/2/3, by sound, pauses, gate-lock),
+│   ├── compare/                  # tool_row (Draw / Layout / Inspect / Show), draw_tools (shared with theatre mode, and its strip of tools), side_panel (page tabs), layers_page (solid boats switch, match backgrounds + clicking points, + groups), sync_page (sync 1/2/3, by sound, pauses, gate-lock),
 │   │                             #   quality_page (PSNR/SSIM/VMAF, worst frames, frame-type strips), export_page (in/out range, batch, phone MP4, GIF), shared
 │   ├── theatre_view.slint        # Full-window video with auto-hiding transport (theatre mode)
 │   ├── viewer_window.slint       # Pop-out comparison viewer window (second screen / TV)

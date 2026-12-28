@@ -226,6 +226,8 @@ export global AppBridge {
     callback exit-theatre();
     callback toggle-fullscreen();
     callback pop-out-viewer();
+    // The drawing tools of theatre mode, kept as they were left.
+    in-out property <bool> theatre-tools;
 
     // Sound of the playing video (speaker button in every transport).
     in-out property <bool> sound-on: true;

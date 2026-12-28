@@ -22,6 +22,8 @@ Seven things a coach asked for after trying 0.3.0.
 - **Drag notes along the timeline** to another moment.
 - **Zoom in on the timeline** with the mouse wheel or **+** under it, to see and drag
   what lies close together. The filmstrip and the speed graph follow.
+- **All drawing tools in theatre mode and full screen.** The new **Draw** button in the
+  bar at the bottom brings them up at the right edge of the video.
 - **Two volumes**, for the sound of the videos and for your voice, while playing and in
   exports. All the way down is mute. They are on the *Coach* and *Export* pages and in
   Settings.
@@ -33,6 +35,11 @@ Seven things a coach asked for after trying 0.3.0.
 - The *Export* page comes last, after *Coach*.
 - *About* is at the top of Settings, and in the new **Help ▾** menu of the toolbar.
 - The field of a note is under the video now, so that you can draw on all of it.
+
+### Fixed
+
+- The bar at the bottom of theatre mode flickered, and went away while the mouse was on
+  its buttons or its **Loop** menu was open.
 
 Projects with slow or fast parts, or with notes that are drawn in, moved or have a size
 of their own, need this version. All others open as before.

@@ -1,6 +1,7 @@
 // Theatre mode: the current workspace's video fills the whole window. The
-// transport bar slides in when the pointer reaches the bottom edge (or while
-// paused at the start). Drawing tools keep working on the canvas.
+// transport bar comes up when the pointer reaches the bottom edge, stays while
+// the pointer or an open menu is on it, and goes a moment later. In the
+// comparison its Draw button brings up the drawing tools at the right edge.
 
 import { Button } from "std-widgets.slint";
 import { AppBridge, CompareBridge, EditorBridge, EditorTool, TeleTool } from "bridge.slint";
@@ -11,26 +12,54 @@ import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
 import { TimelineBar } from "widgets/timeline_bar.slint";
 import { CompareLoopButton, EditorLoopButton, SoundButton } from "widgets/transport.slint";
+import { ToolButton } from "widgets/tool_bar.slint";
+import { Accent } from "compare/shared.slint";
+import { DrawStrip, Shapes, TeleHint } from "compare/draw_tools.slint";
 import { PlayerKeys } from "widgets/keys.slint";
 import { HudPanel } from "widgets/hud_panel.slint";
 import { VoicePill } from "widgets/voice_pill.slint";
 
-export component TheatreView inherits Rectangle {
+// It feels the pointer wherever it is, also over what lies on it.
+export component TheatreView inherits TouchArea {
     // 0 = Clip Editor canvas, otherwise the comparison canvas.
     in property <int> source;
     property <bool> editor: source == 0;
-    property <bool> show-bar: hot.has-hover || bar-touch.has-hover || intro;
-    property <bool> intro: true;
+    // The pointer is on the bar or at the edge, or a menu of the bar is open.
+    property <bool> held: hot.has-hover || bar-touch.has-hover || menu-open;
+    // Menus do not say when they close. While one is open nothing else feels
+    // the pointer, so it is closed once the pointer moves here again.
+    property <bool> menu-open;
+    property <Point> menu-from;
+    property <Point> pointer: { x: root.mouse-x, y: root.mouse-y };
+    changed pointer => { if pointer.x != menu-from.x || pointer.y != menu-from.y { menu-open = false; } }
+    // Up for a moment on entry too, so that it is found.
+    property <bool> show-bar: true;
+    property <duration> stays: 2.5s;
+    // While a note is written, its field has the tools to draw in it.
+    property <bool> tools: !editor && AppBridge.theatre-tools && NotesBridge.writing < 0;
+    property <TeleTool> pen: CompareBridge.active-tele-tool;
     property <[int]> zooms: [2, 4, 6, 8];
 
-    background: black;
     forward-focus: keys;
+    Rectangle { background: black; }
 
-    // Show the controls briefly on entry so they're discoverable.
+    changed held => { if held { show-bar = true; stays = 1.2s; } }
     Timer {
-        interval: 2.5s;
-        running: intro;
-        triggered => { intro = false; }
+        interval: stays;
+        running: show-bar && !held;
+        triggered => { show-bar = false; }
+    }
+
+    // A pen that was in the hand already, or is taken up with its key, brings
+    // its tools along.
+    init => { bring-tools(); }
+    changed pen => { bring-tools(); }
+    function bring-tools() {
+        if !editor && pen != TeleTool.none && NotesBridge.writing < 0 { AppBridge.theatre-tools = true; }
+    }
+    function close-tools() {
+        AppBridge.theatre-tools = false;
+        CompareBridge.select-tele-tool(TeleTool.none);
     }
 
     keys := PlayerKeys {
@@ -40,9 +69,13 @@ export component TheatreView inherits Rectangle {
         zoom-by(f) => { canvas.zoom-by(f); }
         fit => { canvas.reset-zoom(); }
         own-key(event) => {
-            if event.text == Key.Escape { AppBridge.exit-theatre(); return accept; }
+            if event.text == Key.Escape {
+                if tools { close-tools(); } else { AppBridge.exit-theatre(); }
+                return accept;
+            }
             if editor && (event.text == "b" || event.text == "B") { EditorBridge.loop-enabled = !EditorBridge.loop-enabled; return accept; }
             if editor { return reject; }
+            if Shapes.press(event.text) { return accept; }
             if event.text == "b" || event.text == "B" { CompareBridge.loop-enabled = !CompareBridge.loop-enabled; CompareBridge.loop-toggled(); return accept; }
             if event.text == "[" { CompareBridge.loop-mark(true); return accept; }
             if event.text == "]" { CompareBridge.loop-mark(false); return accept; }
@@ -87,8 +120,17 @@ export component TheatreView inherits Rectangle {
 
         if NotesBridge.writing == (editor ? 0 : 1): NoteField {
             // Above the controls.
-            y: root.height - self.height - 110px;
+            y: root.height - self.height - panel.height - 8px;
             width: min(680px, root.width - 20px);
+        }
+
+        if !editor && CompareBridge.tele-hint != "": TeleHint { x: root.width - self.width - (tools ? 80px : 10px); y: 10px; }
+        if tools: DrawStrip {
+            x: root.width - self.width - 10px;
+            // Clear of the controls where there is room.
+            y: max(10px, (root.height - panel.height - self.height) / 2);
+            refocus => { keys.focus(); }
+            closed => { close-tools(); }
         }
 
         // Thin hot zone along the bottom edge that reveals the controls.
@@ -99,72 +141,86 @@ export component TheatreView inherits Rectangle {
             height: 28px;
         }
 
-        Rectangle {
+        panel := Rectangle {
             visible: show-bar;
             x: 0;
             y: root.height - self.height;
             width: root.width;
             height: bar.preferred-height;
             background: #0b0c0fe0;
-            bar-touch := TouchArea { }
-            bar := VerticalLayout {
-                padding: 10px;
-                spacing: 6px;
-                TimelineBar {
-                    position: editor ? EditorBridge.position : CompareBridge.position;
-                    frames: editor ? EditorBridge.frames : CompareBridge.frames;
-                    about: editor ? EditorBridge.active-source : -1 - CompareBridge.layers.length;
-                    ticks: editor ? EditorBridge.ticks : CompareBridge.ticks;
-                    range-start: editor ? EditorBridge.range-start : CompareBridge.loop-start;
-                    range-end: editor ? EditorBridge.range-end : CompareBridge.loop-end;
-                    bands: !SpeedBridge.on ? [] : editor ? SpeedBridge.clip-bands : SpeedBridge.compared-bands;
-                    grips: editor ? SpeedBridge.clip-grips : SpeedBridge.compared-grips;
-                    grip-dropped(g, p) => { SpeedBridge.drop-grip(g, p); }
-                    scrub(p) => {
-                        if editor { EditorBridge.scrub(p); } else { CompareBridge.scrub(p); }
-                        keys.focus();
-                    }
-                }
-                HorizontalLayout {
+            // Around the controls, so that the pointer is on it over them too.
+            bar-touch := TouchArea {
+                bar := VerticalLayout {
+                    padding: 10px;
                     spacing: 6px;
-                    Button {
-                        text: "◀ −1";
-                        accessible-label: "Back one frame";
-                        clicked => { if editor { EditorBridge.step(-1); } else { CompareBridge.step(-1); } keys.focus(); }
+                    TimelineBar {
+                        position: editor ? EditorBridge.position : CompareBridge.position;
+                        frames: editor ? EditorBridge.frames : CompareBridge.frames;
+                        about: editor ? EditorBridge.active-source : -1 - CompareBridge.layers.length;
+                        ticks: editor ? EditorBridge.ticks : CompareBridge.ticks;
+                        range-start: editor ? EditorBridge.range-start : CompareBridge.loop-start;
+                        range-end: editor ? EditorBridge.range-end : CompareBridge.loop-end;
+                        bands: !SpeedBridge.on ? [] : editor ? SpeedBridge.clip-bands : SpeedBridge.compared-bands;
+                        grips: editor ? SpeedBridge.clip-grips : SpeedBridge.compared-grips;
+                        grip-dropped(g, p) => { SpeedBridge.drop-grip(g, p); }
+                        scrub(p) => {
+                            if editor { EditorBridge.scrub(p); } else { CompareBridge.scrub(p); }
+                            keys.focus();
+                        }
                     }
-                    Button {
-                        min-width: 92px;   // the same for both texts
-                        text: (editor ? EditorBridge.playing : CompareBridge.playing) ? "⏸ Pause" : "▶ Play";
-                        accessible-label: (editor ? EditorBridge.playing : CompareBridge.playing) ? "Pause" : "Play";
-                        primary: true;
-                        clicked => { if editor { EditorBridge.toggle-play(); } else { CompareBridge.toggle-play(); } keys.focus(); }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: "◀ −1";
+                            accessible-label: "Back one frame";
+                            clicked => { if editor { EditorBridge.step(-1); } else { CompareBridge.step(-1); } keys.focus(); }
+                        }
+                        Button {
+                            min-width: 92px;   // the same for both texts
+                            text: (editor ? EditorBridge.playing : CompareBridge.playing) ? "⏸ Pause" : "▶ Play";
+                            accessible-label: (editor ? EditorBridge.playing : CompareBridge.playing) ? "Pause" : "Play";
+                            primary: true;
+                            clicked => { if editor { EditorBridge.toggle-play(); } else { CompareBridge.toggle-play(); } keys.focus(); }
+                        }
+                        Button {
+                            text: "+1 ▶";
+                            accessible-label: "Forward one frame";
+                            clicked => { if editor { EditorBridge.step(1); } else { CompareBridge.step(1); } keys.focus(); }
+                        }
+                        if editor: EditorLoopButton { refocus => { keys.focus(); } }
+                        if !editor: CompareLoopButton { opening => { menu-from = pointer; menu-open = true; } refocus => { keys.focus(); } }
+                        if !editor: ToolButton {
+                            icon: "✎";
+                            text: "Draw";
+                            tip: "Show or hide the drawing tools at the right edge";
+                            accent: Accent.tele;
+                            active: tools;
+                            enabled: NotesBridge.writing < 0;
+                            clicked => {
+                                if AppBridge.theatre-tools { close-tools(); } else { AppBridge.theatre-tools = true; }
+                                keys.focus();
+                            }
+                        }
+                        if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
+                        Text {
+                            text: editor ? EditorBridge.timecode : CompareBridge.timecode;
+                            color: #e6e6e6;
+                            font-family: "monospace";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if root.width >= 1300px: Text {
+                            text: "F theatre · F11 full screen · Esc exit · wheel zoom · right-drag pan";
+                            color: #8a8f99;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            text: AppBridge.fullscreen ? "Leave full screen" : "Full screen";
+                            clicked => { AppBridge.toggle-fullscreen(); keys.focus(); }
+                        }
+                        Button { text: "Exit theatre"; clicked => { AppBridge.exit-theatre(); } }
                     }
-                    Button {
-                        text: "+1 ▶";
-                        accessible-label: "Forward one frame";
-                        clicked => { if editor { EditorBridge.step(1); } else { CompareBridge.step(1); } keys.focus(); }
-                    }
-                    if editor: EditorLoopButton { refocus => { keys.focus(); } }
-                    if !editor: CompareLoopButton { refocus => { keys.focus(); } }
-                    if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
-                    Text {
-                        text: editor ? EditorBridge.timecode : CompareBridge.timecode;
-                        color: #e6e6e6;
-                        font-family: "monospace";
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-                    Text {
-                        text: "F theatre · F11 full screen · Esc exit · wheel zoom · right-drag pan";
-                        color: #8a8f99;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                    }
-                    Button {
-                        text: AppBridge.fullscreen ? "Leave full screen" : "Full screen";
-                        clicked => { AppBridge.toggle-fullscreen(); keys.focus(); }
-                    }
-                    Button { text: "Exit theatre"; clicked => { AppBridge.exit-theatre(); } }
                 }
             }
         }
