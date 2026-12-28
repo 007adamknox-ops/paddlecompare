@@ -10,7 +10,6 @@ pub(super) mod view;
 use clips::new_draft;
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use slint::{ComponentHandle, Image, Model, TimerMode};
 

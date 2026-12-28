@@ -3,8 +3,10 @@
 // boat and zoom on the right.
 
 import { Button, CheckBox, GroupBox, ListView } from "std-widgets.slint";
-import { AppBridge, EditorBridge, EditorTool, SettingsBridge } from "bridge.slint";
+import { AppBridge, EditorBridge, EditorTool, SettingsBridge, TeleTool } from "bridge.slint";
 import { NotesBridge } from "notes_bridge.slint";
+import { SpeedBridge } from "speed_bridge.slint";
+import { SpeedPartButton } from "widgets/speed_parts.slint";
 import { PlayerKeys } from "widgets/keys.slint";
 import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
@@ -137,8 +139,10 @@ export component ClipEditor inherits Rectangle {
                         overlay-paths: EditorBridge.overlay-paths;
                         overlay-labels: EditorBridge.overlay-labels;
                         notes: NotesBridge.clip-shown;
+                        notes-movable: !EditorBridge.playing;
+                        note-moved(note, x, y) => { NotesBridge.text-moved(note, x, y); }
                         show-overlays: EditorBridge.show-overlays;
-                        crosshair: tool != EditorTool.none;
+                        crosshair: tool != EditorTool.none || NotesBridge.pen != TeleTool.none;
                         // Room to place a bow or stern that has left the picture.
                         margin: tool == EditorTool.hull-key-frame ? SettingsBridge.key-border : 0;
                         placeholder: EditorBridge.active-source >= 0 ? "Loading the picture…" : "Import a video and select it in the Source Videos bin";
@@ -190,10 +194,12 @@ export component ClipEditor inherits Rectangle {
                         y: 10px;
                         refocus => { keys.focus(); }
                     }
-                    if NotesBridge.writing == 0: NoteField {
-                        y: parent.height - self.height - 10px;
-                        width: min(620px, parent.width - 20px);
-                    }
+                }
+                // Not over the video, which is drawn on.
+                if NotesBridge.writing == 0: HorizontalLayout {
+                    Rectangle { horizontal-stretch: 1; }
+                    NoteField { max-width: 680px; horizontal-stretch: 1000; }
+                    Rectangle { horizontal-stretch: 1; }
                 }
 
                 if EditorBridge.filmstrip.length > 1: HorizontalLayout {
@@ -213,6 +219,9 @@ export component ClipEditor inherits Rectangle {
                     ticks: EditorBridge.ticks;
                     range-start: EditorBridge.range-start;
                     range-end: EditorBridge.range-end;
+                    bands: SpeedBridge.on ? SpeedBridge.clip-bands : [];
+                    grips: SpeedBridge.clip-grips;
+                    grip-dropped(g, p) => { SpeedBridge.drop-grip(g, p); }
                     scrub(p) => { EditorBridge.scrub(p); keys.focus(); }
                 }
 
@@ -231,6 +240,7 @@ export component ClipEditor inherits Rectangle {
                     Button { accessible-label: "Forward one frame"; Tooltip { text: @markdown("Step forward one frame (→)"); } text: "+1 ▶"; clicked => { EditorBridge.step(1); keys.focus(); } }
                     Button { accessible-label: "Play forwards"; Tooltip { text: @markdown("Play forwards; press again to go faster (L)"); } text: "L ▶▶"; clicked => { EditorBridge.shuttle(1); keys.focus(); } }
                     EditorLoopButton { compact: !root.roomy; refocus => { keys.focus(); } }
+                    SpeedPartButton { compact: !root.roomy; enabled: EditorBridge.active-source >= 0; refocus => { keys.focus(); } }
                     if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
                     CheckBox {
                         text: "Overlays";

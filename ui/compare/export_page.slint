@@ -7,6 +7,9 @@ import { Theme } from "../theme.slint";
 import { Accent, ComparePage } from "shared.slint";
 import { ShapeBridge } from "../shape_bridge.slint";
 import { ShapePicker } from "../widgets/shape_picker.slint";
+import { SpeedBridge } from "../speed_bridge.slint";
+import { Volumes } from "../widgets/volumes.slint";
+import { AppBridge } from "../bridge.slint";
 
 export component ExportPage inherits ComparePage {
     GroupBox {
@@ -86,12 +89,22 @@ export component ExportPage inherits ComparePage {
                 text: "Batch: comparison + each layer…";
                 clicked => { CompareBridge.export-batch(); }
             }
+            if SpeedBridge.on && SpeedBridge.compared-parts.length > 0: Text {
+                text: "With the slow and fast parts of the clips. On the Coach page they can be switched off.";
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
             if CompareBridge.export-slow > 1: Text {
-                text: "Slow-motion video keeps the sound, slowed to match at the same pitch.";
+                text: "In slow motion the video has no sound of its own. Voice notes are still heard.";
                 color: Theme.muted;
                 font-size: 11px;
                 wrap: word-wrap;
             }
         }
+    }
+    if AppBridge.sound-available: GroupBox {
+        title: "Sound";
+        Volumes { }
     }
 }

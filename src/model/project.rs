@@ -16,9 +16,11 @@ use super::{
 /// gate distances, line/point telestrator shapes (older builds can't read them).
 /// v4: notes at a moment, voice-overs, official times. v5: notes that are
 /// spoken, for which the video waits, or that say how long they stay. v6:
-/// backgrounds that are matched, straightened videos, picture shapes.
-pub const PROJECT_FORMAT_VERSION: u32 = 6;
-/// The newest ones that versions before 0.3.0, 0.2.1 and 0.2.0 open.
+/// backgrounds that are matched, straightened videos, picture shapes. v7:
+/// slow and fast parts, notes with drawings, a size or a place of their own.
+pub const PROJECT_FORMAT_VERSION: u32 = 7;
+/// The newest ones that versions before 0.4.0, 0.3.0, 0.2.1 and 0.2.0 open.
+const BEFORE_SPEEDS: u32 = 6;
 const BEFORE_BANKS: u32 = 5;
 const BEFORE_NOTE_TIMES: u32 = 4;
 const BEFORE_COACHING: u32 = 3;
@@ -393,9 +395,14 @@ impl Project {
                     n.text = both.collect::<Vec<_>>().join("; ");
                     n.freeze |= next.freeze;
                     n.voice = n.voice.take().or_else(|| next.voice.take());
+                    n.drawings.append(&mut next.drawings);
                 }
                 same
             });
+            for p in &mut clip.speed_parts {
+                (p.from, p.to) = (remap(p.from), remap(p.to));
+            }
+            super::speed::repair(&mut clip.speed_parts);
             for k in &mut clip.hull_keys {
                 k.frame = remap(k.frame);
             }
@@ -521,6 +528,8 @@ impl Project {
             for k in &mut clip.hull_keys {
                 (k.bow, k.stern) = (by.of(k.bow), by.of(k.stern));
             }
+            let drawn = clip.moment_notes.iter_mut().flat_map(|n| &mut n.drawings);
+            drawn.for_each(|d| d.move_with(by));
             if let Some(f) = &mut clip.framing {
                 let at = by.of(f.at);
                 f.at = Pt::new(at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0));
@@ -697,8 +706,13 @@ impl Project {
     /// The oldest version of the file format that knows everything in the
     /// project: an older one would open the file and lose the rest.
     pub fn version_needed(&self) -> u32 {
-        if self.has_banks() || self.has_shapes() || self.sources.iter().any(|s| s.lens.is_some()) {
+        if self.has_speeds() {
             PROJECT_FORMAT_VERSION
+        } else if self.has_banks()
+            || self.has_shapes()
+            || self.sources.iter().any(|s| s.lens.is_some())
+        {
+            BEFORE_SPEEDS
         } else if self.has_note_times() {
             BEFORE_BANKS
         } else if self.has_coaching() {
@@ -711,11 +725,19 @@ impl Project {
     /// The version of the app that opens it, or any after that.
     pub fn app_needed(&self) -> &'static str {
         match self.version_needed() {
-            PROJECT_FORMAT_VERSION => "0.3.0",
+            PROJECT_FORMAT_VERSION => "0.4.0",
+            BEFORE_SPEEDS => "0.3.0",
             BEFORE_BANKS => "0.2.1",
             BEFORE_NOTE_TIMES => "0.2.0",
             _ => "0.1.2",
         }
+    }
+
+    /// Whether there is anything in it that came with 0.4.0.
+    fn has_speeds(&self) -> bool {
+        let own =
+            |n: &super::MomentNote| !n.drawings.is_empty() || n.size.is_some() || n.place.is_some();
+        (self.clips.iter()).any(|c| !c.speed_parts.is_empty() || c.moment_notes.iter().any(own))
     }
 
     /// Whether there is anything of *Match backgrounds* in it, which came with
@@ -1548,7 +1570,7 @@ mod tests {
             ..Framing::new(Shape::parse("3:4").expect("a shape"))
         };
         p.clip_mut(id).expect("clip").framing = Some(own);
-        assert_eq!(p.version_needed(), PROJECT_FORMAT_VERSION);
+        assert_eq!(p.version_needed(), BEFORE_SPEEDS);
         let text = serde_json::to_string(&p).expect("json");
         let mut back: Project = serde_json::from_str(&text).expect("project");
         assert_eq!(back.clips[0].framing, Some(own));

@@ -18,7 +18,8 @@ The toolbar along the top of the window is always visible, whichever tab you are
 | 8 | **Leaderboard / Summary** tab | Table of all runs. See [Leaderboard](leaderboard.md). |
 | 9 | **Theatre** | Theatre mode: the current tab's video fills the whole window (see below). |
 | 10 | **⚙ Settings** | Opens the Settings page in place of the tabs. See [Settings](settings.md). |
-| 11 | **?** | Opens the keyboard shortcuts sheet (also the `?` key). See [Keyboard shortcuts](keyboard-shortcuts.md). |
+| 11 | **Help ▾** | **About PaddleCompare** (version and author), **Keyboard shortcuts** (`?`), **Look for a new version** and **Report a problem…**. |
+| 12 | **?** | Opens the keyboard shortcuts sheet (also the `?` key). See [Keyboard shortcuts](keyboard-shortcuts.md). |
 
 ## Status bar
 

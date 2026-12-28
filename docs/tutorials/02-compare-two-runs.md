@@ -30,7 +30,7 @@ Other ways to line runs up, on the **Sync** page:
 ## 3. Play and step
 
 - **Space** plays and pauses, **← / →** step one frame, **J / K / L** shuttle.
-- The speed box next to **t = 0** slows playback to 0.5×, 0.25× or 0.1×. The sound slows down with it, at the same pitch. **🔊** mutes it.
+- The speed box next to **t = 0** slows playback to 0.5×, 0.25× or 0.1×. The videos are silent then. **🔊** mutes them at normal speed too. To slow down only one part, use [**Slow part ▾**](05-coaching-and-export.md#3-slow-down-the-part-that-matters).
 - To study one gate, move there and choose **Loop ▾ → Section between the gates around here**. The two runs play that part over and over until you press **B**.
 - Drag on the timeline to scrub.
 

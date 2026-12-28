@@ -92,9 +92,66 @@ impl TelestratorShape {
         }
     }
 
+    /// Goes on with it to `to`, where the pointer was dragged. `false` if it is
+    /// not drawn that way.
+    pub fn drag_to(&mut self, to: Pt) -> bool {
+        match self {
+            Self::Freehand { points, .. } => {
+                // Decimate: skip points closer than ~0.3 % of the frame.
+                let last = points.last();
+                if last.is_none_or(|l| (l.x - to.x).abs() + (l.y - to.y).abs() > 0.003) {
+                    points.push(to);
+                }
+            }
+            Self::Line { to: end, .. }
+            | Self::Arrow { to: end, .. }
+            | Self::Measure { to: end, .. }
+            | Self::Circle { edge: end, .. } => *end = to,
+            Self::Point { .. } | Self::AngleProtractor { .. } | Self::Text { .. } => return false,
+        }
+        true
+    }
+
+    /// Whether there is nothing to see of it: the pointer was not dragged.
+    pub fn is_trivial(&self) -> bool {
+        match self {
+            Self::Freehand { points, .. } => points.len() < 2,
+            Self::Line { from, to, .. }
+            | Self::Arrow { from, to, .. }
+            | Self::Measure { from, to, .. } => from == to,
+            Self::Circle { center, edge, .. } => center == edge,
+            Self::Text { text, .. } => text.is_empty(),
+            Self::Point { .. } | Self::AngleProtractor { .. } => false,
+        }
+    }
+
+    /// How long a hand takes to draw it, in seconds.
+    pub fn pen_seconds(&self) -> f64 {
+        match self {
+            Self::Point { .. } | Self::Text { .. } => 0.3,
+            Self::AngleProtractor { .. } => 1.0,
+            Self::Freehand { points, .. } => {
+                let steps = points.windows(2);
+                let far = steps.map(|p| f64::from((p[1].x - p[0].x).hypot(p[1].y - p[0].y)));
+                (far.sum::<f64>() * 2.0).clamp(0.5, 2.5)
+            }
+            _ => 0.7,
+        }
+    }
+
+    /// Every point of it goes where `to` says; `None` if one has no place.
+    pub fn mapped(&self, to: impl Fn(Pt) -> Option<Pt>) -> Option<Self> {
+        let mut moved = self.clone();
+        let mut lost = false;
+        moved.each_point(|p| match to(*p) {
+            Some(q) => *p = q,
+            None => lost = true,
+        });
+        (!lost).then_some(moved)
+    }
+
     /// The drawing while it is being drawn: `done` of the way from its first
     /// point (0) to all of it (1).
-    #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
     pub fn part(&self, done: f64) -> Self {
         if done >= 1.0 {
             return self.clone();
@@ -139,24 +196,27 @@ impl TelestratorShape {
 
     /// Moves the drawing with the picture it is on.
     pub fn move_with(&mut self, by: Moved) {
-        let shift = |p: &mut Pt| *p = by.of(*p);
+        self.each_point(|p| *p = by.of(*p));
+    }
+
+    fn each_point(&mut self, mut change: impl FnMut(&mut Pt)) {
         match self {
             Self::Line { from, to, .. }
             | Self::Arrow { from, to, .. }
             | Self::Measure { from, to, .. } => {
-                shift(from);
-                shift(to);
+                change(from);
+                change(to);
             }
-            Self::Point { at, .. } | Self::Text { at, .. } => shift(at),
-            Self::Freehand { points, .. } => points.iter_mut().for_each(shift),
+            Self::Point { at, .. } | Self::Text { at, .. } => change(at),
+            Self::Freehand { points, .. } => points.iter_mut().for_each(change),
             Self::Circle { center, edge, .. } => {
-                shift(center);
-                shift(edge);
+                change(center);
+                change(edge);
             }
             Self::AngleProtractor { a, vertex, b, .. } => {
-                shift(a);
-                shift(vertex);
-                shift(b);
+                change(a);
+                change(vertex);
+                change(b);
             }
         }
     }

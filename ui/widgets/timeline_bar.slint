@@ -1,7 +1,9 @@
-// Scrubbable timeline with mark/pause/gate ticks, an optional clip-range band
+// Scrubbable timeline with mark/pause/gate ticks, slow and fast parts, notes and
+// parts that can be dragged along it, an optional clip-range band
 // and an optional quality sparkline (1000 × 1000 viewbox path from Rust).
 
 import { TimelineTick } from "../bridge.slint";
+import { TimelineBand, TimelineGrip } from "../speed_bridge.slint";
 import { Theme } from "../theme.slint";
 
 export component TimelineBar inherits Rectangle {
@@ -12,6 +14,10 @@ export component TimelineBar inherits Rectangle {
     in property <string> sparkline;
     in property <bool> enabled: true;
     callback scrub(float);
+    // Slow and fast parts, and what can be dragged to another moment.
+    in property <[TimelineBand]> bands;
+    in property <[TimelineGrip]> grips;
+    callback grip-dropped(TimelineGrip, float);
 
     accessible-role: slider;
     accessible-label: "Position in the video, in percent";
@@ -68,6 +74,26 @@ export component TimelineBar inherits Rectangle {
             : #ff3b3b90;
     }
 
+    for b in bands: Rectangle {
+        x: max(0, b.from) * root.width;
+        width: max(2px, (min(1, b.to) - max(0, b.from)) * root.width);
+        height: 12px;
+        y: root.height - self.height;
+        background: b.slow ? #2f8fffb0 : #ff8a2fb0;
+        border-radius: 2px;
+        clip: true;
+        // Not between two ends that are close together.
+        Text {
+            visible: parent.width > self.preferred-width + 24px;
+            text: b.label;
+            color: white;
+            font-size: 10px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
     // Playhead
     Rectangle {
         x: max(0, min(1, position)) * root.width - 1px;
@@ -87,5 +113,44 @@ export component TimelineBar inherits Rectangle {
                 root.scrub(max(0, min(1, self.mouse-x / self.width)));
             }
         }
+    }
+
+    for g in grips: grip := Rectangle {
+        property <length> drag;
+        property <float> at: max(0, min(1, g.pos + drag / root.width));
+        property <bool> note: g.kind == 0;
+        x: at * root.width - self.width / 2 + (g.kind == 1 ? 3px : g.kind == 2 ? -3px : 0px);
+        y: note ? 0px : root.height - self.height;
+        width: note ? 14px : 12px;
+        height: note ? 15px : 16px;
+        Rectangle {
+            width: note ? 10px : 6px;
+            height: note ? 12px : 16px;
+            y: note ? 0px : (parent.height - self.height) / 2;
+            border-radius: note ? 3px : 2px;
+            background: note ? #e36bff : white;
+            border-width: hold.has-hover || hold.pressed ? 2px : 1px;
+            border-color: hold.has-hover || hold.pressed ? (note ? white : #4a8cff) : #00000090;
+        }
+        hold := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: ew-resize;
+            moved => {
+                grip.drag += self.mouse-x - self.pressed-x;
+                // The video shows where it goes.
+                root.scrub(grip.at);
+            }
+            pointer-event(event) => {
+                if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                    if grip.drag != 0 {
+                        root.grip-dropped(g, grip.at);
+                        grip.drag = 0;
+                    } else {
+                        root.scrub(g.pos);
+                    }
+                }
+            }
+        }
+        if !hold.pressed: Tooltip { text: @markdown("\{g.label}"); }
     }
 }

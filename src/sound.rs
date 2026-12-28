@@ -1,7 +1,7 @@
 //! Sound during playback: decodes the soundtrack ahead on one thread and
 //! feeds it to the system's sound output from another, which keeps it in step
-//! with the picture's clock. Slow playback stretches the sound at the same
-//! pitch, like slow-motion exports.
+//! with the picture's clock. Only a video at its own speed is heard, as in
+//! exports: slowed down it would just buzz.
 
 // `pw-cat` (PipeWire's own player) on Linux, the sound device elsewhere.
 #[cfg_attr(target_os = "linux", path = "sound/pipewire.rs")]
@@ -12,14 +12,14 @@ pub mod spoken;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, bounded};
 
 use self::output::{Output, Stopper};
-use crate::export::audio::{GRAIN, HOP_OUT, RATE, decode_range, stretch};
+use crate::export::audio::{RATE, decode_range};
 
 /// Output samples decoded at a time (2 s).
 const CHUNK: u64 = 2 * RATE as u64;
@@ -38,6 +38,28 @@ const LOST: f64 = 10.0;
 /// Most sound written ahead of the clock, in seconds.
 const MAX_AHEAD: f64 = 0.5;
 
+/// How loud something is, 0 to 1: changed while it is heard.
+pub struct Volume(AtomicU32);
+
+/// The sound of the videos, and what is spoken.
+pub static VIDEOS: Volume = Volume::full();
+pub static VOICES: Volume = Volume::full();
+
+impl Volume {
+    const fn full() -> Self {
+        Self(AtomicU32::new(1.0f32.to_bits()))
+    }
+
+    pub fn set(&self, volume: f32) {
+        let volume = volume.clamp(0.0, 1.0);
+        self.0.store(volume.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
 /// A stretch of playback: sound from `from` seconds into the video, or
 /// silence, for `seconds` of the picture's own time.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,8 +74,6 @@ pub struct Plan {
     pub path: PathBuf,
     pub lead: Vec<Span>,
     pub repeat: Vec<Span>,
-    /// 1 = normal speed, 2 = half speed, …
-    pub slow: u32,
 }
 
 /// Joins the video frame shown at each step (`None` = held or paused) into spans.
@@ -91,8 +111,7 @@ impl Plan {
             }
             Err(t)
         };
-        let t = elapsed.max(0.0) / f64::from(self.slow.max(1));
-        match find(&self.lead, t) {
+        match find(&self.lead, elapsed.max(0.0)) {
             Ok(at) => Some(at),
             Err(rest) => {
                 let len: f64 = self.repeat.iter().map(|s| s.seconds).sum();
@@ -104,7 +123,6 @@ impl Plan {
     /// Calls `emit` with the sound, piece by piece (interleaved stereo),
     /// until the plan is over or `emit` returns `false`.
     fn decode(&self, mut emit: impl FnMut(Vec<f32>) -> bool) {
-        let slow = self.slow.max(1);
         // Where the sound should be, so rounded lengths never add up.
         let (mut ideal, mut sent) = (0.0f64, 0u64);
         let mut repeats = 0u64;
@@ -115,7 +133,7 @@ impl Plan {
                 &self.repeat
             };
             for s in spans {
-                ideal += s.seconds * f64::from(slow) * f64::from(RATE);
+                ideal += s.seconds * f64::from(RATE);
                 let total = (ideal.round() as u64).saturating_sub(sent);
                 let mut done = 0;
                 while done < total {
@@ -138,35 +156,16 @@ impl Plan {
         }
     }
 
-    /// `n` output samples starting `at` samples into the sound that begins
+    /// `n` samples starting `at` samples into the sound that begins
     /// `from` seconds into the video. `None` if the video has no sound.
     fn piece(&self, from: f64, at: u64, n: u64) -> Option<Vec<f32>> {
         let rate = f64::from(RATE);
-        let slow = self.slow.max(1);
-        let (left, right, skip) = if slow == 1 {
-            let t0 = from + at as f64 / rate;
-            let track = decode_range(&self.path, t0, t0 + (n + 1) as f64 / rate).ok()??;
-            (track.left, track.right, 0)
-        } else {
-            // Start a few grains early, on the grid the stretch works in, so
-            // pieces join without a seam.
-            let hop = HOP_OUT as u64;
-            let hop_in = hop / u64::from(slow);
-            let first = (at / hop).saturating_sub(4);
-            let skip = at - first * hop;
-            let t0 = from + (first * hop_in) as f64 / rate;
-            let input = (skip + n).div_ceil(hop) * hop_in + GRAIN as u64;
-            let track = decode_range(&self.path, t0, t0 + input as f64 / rate).ok()??;
-            (
-                stretch(&track.left, slow),
-                stretch(&track.right, slow),
-                skip as usize,
-            )
-        };
-        let get = |v: &[f32], i: usize| v.get(skip + i).copied().unwrap_or(0.0);
+        let t0 = from + at as f64 / rate;
+        let track = decode_range(&self.path, t0, t0 + (n + 1) as f64 / rate).ok()??;
+        let get = |v: &[f32], i: usize| v.get(i).copied().unwrap_or(0.0);
         Some(
             (0..n as usize)
-                .flat_map(|i| [get(&left, i), get(&right, i)])
+                .flat_map(|i| [get(&track.left, i), get(&track.right, i)])
                 .collect(),
         )
     }
@@ -235,7 +234,11 @@ fn pump(
             SLICE.min(queue.len() / 2)
         };
         let slice = if early { &silence[..] } else { &queue[..n * 2] };
-        let bytes: Vec<u8> = slice.iter().flat_map(|s| s.to_ne_bytes()).collect();
+        let loud = VIDEOS.get();
+        let bytes: Vec<u8> = slice
+            .iter()
+            .flat_map(|s| (s * loud).to_ne_bytes())
+            .collect();
         if out.write_all(&bytes).is_err() {
             return !stop.load(Ordering::Relaxed);
         }
@@ -381,22 +384,19 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         crate::video::init_backend().expect("init");
         for path in flashes(&dir) {
-            for slow in [1, 2] {
-                // From half a second before the flash on.
-                let mut heard = Vec::new();
-                let plan = Plan {
-                    path: path.clone(),
-                    lead: spans((38..75).map(Some), FPS),
-                    repeat: Vec::new(),
-                    slow,
-                };
-                plan.decode(|piece| {
-                    heard.extend(piece.iter().step_by(2));
-                    true
-                });
-                let at = loud_at(&heard).expect("the tone") / f64::from(slow);
-                assert!((at - 0.48).abs() < 0.03, "{}: {at} s", path.display());
-            }
+            // From half a second before the flash on.
+            let mut heard = Vec::new();
+            let plan = Plan {
+                path: path.clone(),
+                lead: spans((38..75).map(Some), FPS),
+                repeat: Vec::new(),
+            };
+            plan.decode(|piece| {
+                heard.extend(piece.iter().step_by(2));
+                true
+            });
+            let at = loud_at(&heard).expect("the tone");
+            assert!((at - 0.48).abs() < 0.03, "{}: {at} s", path.display());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn sound_follows_pauses_loops_and_slow_motion() {
+    fn sound_follows_pauses_and_loops() {
         let dir = std::env::temp_dir().join(format!("rvc-sound-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         crate::video::init_backend().expect("init");
@@ -437,47 +437,42 @@ mod tests {
             FPS,
         );
         let repeat = spans((75..100).map(Some), FPS);
-        for slow in [1, 2, 4, 10] {
-            let plan = Plan {
-                path: path.clone(),
-                lead: lead.clone(),
-                repeat: repeat.clone(),
-                slow,
-            };
-            // The lead takes 3.8 s of picture time; look at one and a half loops more.
-            let want = (5.3 * f64::from(slow) * f64::from(RATE)) as usize;
-            let mut heard = Vec::new();
-            plan.decode(|p| {
-                heard.extend(p.as_chunks::<2>().0.iter().map(|s| s[0]));
-                heard.len() < want
-            });
-            let mut checked = 0;
-            // The very first grain of stretched sound fades in.
-            for k in (0..want).step_by(4801).skip(1) {
-                let t = k as f64 / f64::from(RATE);
-                let at = |d: f64| plan.at(t + d);
-                // Not within 50 ms of a jump, where a stretched grain mixes both sides.
-                let steady = matches!((at(-0.05), at(0.05)), (Some(Some(a)), Some(Some(b))) if b > a && b - a < 0.11)
-                    || (at(-0.05), at(0.05)) == (Some(None), Some(None));
-                if !steady {
-                    continue;
-                }
-                let expected = at(0.0).flatten().map_or(0.0, |s| s / 10.0);
-                assert!(
-                    (f64::from(heard[k]) - expected).abs() < 0.0045,
-                    "slow {slow}, {t:.2} s: {} not {expected}",
-                    heard[k]
-                );
-                checked += 1;
+        let plan = Plan {
+            path: path.clone(),
+            lead,
+            repeat,
+        };
+        // The lead takes 3.8 s of picture time; look at one and a half loops more.
+        let want = (5.3 * f64::from(RATE)) as usize;
+        let mut heard = Vec::new();
+        plan.decode(|p| {
+            heard.extend(p.as_chunks::<2>().0.iter().map(|s| s[0]));
+            heard.len() < want
+        });
+        let mut checked = 0;
+        for k in (0..want).step_by(4801) {
+            let t = k as f64 / f64::from(RATE);
+            let at = |d: f64| plan.at(t + d);
+            // Not within 5 ms of a jump.
+            let steady = matches!((at(-0.005), at(0.005)), (Some(Some(a)), Some(Some(b))) if b >= a && b - a < 0.011)
+                || (at(-0.005), at(0.005)) == (Some(None), Some(None));
+            if !steady {
+                continue;
             }
-            assert!(checked > 40, "slow {slow}: {checked}");
+            let expected = at(0.0).flatten().map_or(0.0, |s| s / 10.0);
+            assert!(
+                (f64::from(heard[k]) - expected).abs() < 0.0045,
+                "{t:.2} s: {} not {expected}",
+                heard[k]
+            );
+            checked += 1;
         }
+        assert!(checked > 40, "{checked}");
         // A video without sound is silent, and a plan without a loop ends.
         let mute = Plan {
             path: dir.join("missing.mkv"),
             lead: spans((0..25).map(Some), FPS),
             repeat: Vec::new(),
-            slow: 1,
         };
         let mut n = 0;
         mute.decode(|p| {

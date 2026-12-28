@@ -1,10 +1,20 @@
-// Coach page: notes at moments of the runs, and spoken comments.
+// Coach page: notes at moments of the runs, slow and fast parts, and spoken
+// comments.
 
+import { GroupBox } from "std-widgets.slint";
+import { AppBridge, CompareBridge } from "../bridge.slint";
 import { ComparePage } from "shared.slint";
+import { SpeedPartsBox } from "../widgets/speed_parts.slint";
+import { Volumes } from "../widgets/volumes.slint";
 import { NotesSection } from "notes_section.slint";
 import { VoiceSection } from "voice_section.slint";
 
 export component CoachPage inherits ComparePage {
     NotesSection { refocus => { root.refocus(); } }
+    SpeedPartsBox { compared: true; usable: CompareBridge.layers.length > 0; refocus => { root.refocus(); } }
     VoiceSection { refocus => { root.refocus(); } }
+    if AppBridge.sound-available: GroupBox {
+        title: "Sound";
+        Volumes { }
+    }
 }

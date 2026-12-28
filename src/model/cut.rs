@@ -175,6 +175,10 @@ impl ClipCut {
         }
         self.moment_notes.retain(|n| n.frame >= by);
         self.moment_notes.iter_mut().for_each(|n| n.frame -= by);
+        self.speed_parts.retain(|p| p.to > by);
+        for p in &mut self.speed_parts {
+            (p.from, p.to) = (p.from.saturating_sub(by), p.to - by);
+        }
         self.hull_keys.retain(|k| k.frame >= by);
         self.hull_keys.iter_mut().for_each(|k| k.frame -= by);
         self.gate_frames.retain(|_, f| *f >= by);

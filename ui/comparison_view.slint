@@ -5,6 +5,8 @@
 import { Button, ComboBox } from "std-widgets.slint";
 import { AppBridge, CompareBridge, TeleTool } from "bridge.slint";
 import { NotesBridge } from "notes_bridge.slint";
+import { SpeedBridge } from "speed_bridge.slint";
+import { SpeedPartButton } from "widgets/speed_parts.slint";
 import { VoiceBridge } from "voice_bridge.slint";
 import { EvenTool, ToolButton } from "widgets/tool_bar.slint";
 import { PlayerKeys } from "widgets/keys.slint";
@@ -72,6 +74,8 @@ export component ComparisonView inherits Rectangle {
                             overlay-paths: CompareBridge.overlay-paths;
                             overlay-labels: CompareBridge.overlay-labels;
                             notes: NotesBridge.compared-shown;
+                            notes-movable: !CompareBridge.playing && !CompareBridge.marking && VoiceBridge.playing < 0;
+                            note-moved(note, x, y) => { NotesBridge.text-moved(note, x, y); }
                             crosshair: CompareBridge.marking || CompareBridge.active-tele-tool != TeleTool.none;
                             placeholder: CompareBridge.layers.length > 0 ? "Loading the picture…" : "Add two or more extracted clips as layers";
                             loupe-enabled: CompareBridge.loupe-enabled;
@@ -99,10 +103,12 @@ export component ComparisonView inherits Rectangle {
                             border-radius: 6px;
                             hint := Text { text: CompareBridge.tele-hint; color: #ffde3a; font-size: 12px; }
                         }
-                        if NotesBridge.writing == 1: NoteField {
-                            y: parent.height - self.height - 10px;
-                            width: min(620px, parent.width - 20px);
-                        }
+                    }
+                    // Not over the video, which is drawn on.
+                    if NotesBridge.writing == 1: HorizontalLayout {
+                        Rectangle { horizontal-stretch: 1; }
+                        NoteField { max-width: 680px; horizontal-stretch: 1000; }
+                        Rectangle { horizontal-stretch: 1; }
                     }
 
                     // Not over the video: the times are at its top and notes at
@@ -111,13 +117,16 @@ export component ComparisonView inherits Rectangle {
                         alignment: center;
                         VoicePill { refocus => { keys.focus(); } }
                     }
-                    TimelineBar {
+                    timeline := TimelineBar {
                         position: CompareBridge.position;
                         ticks: CompareBridge.ticks;
                         sparkline: CompareBridge.sparkline;
                         range-start: CompareBridge.loop-start;
                         range-end: CompareBridge.loop-end;
                         enabled: CompareBridge.layers.length > 0;
+                        bands: SpeedBridge.on ? SpeedBridge.compared-bands : [];
+                        grips: SpeedBridge.compared-grips;
+                        grip-dropped(g, p) => { SpeedBridge.drop-grip(g, p); }
                         scrub(p) => { CompareBridge.scrub(p); keys.focus(); }
                     }
 
@@ -145,6 +154,7 @@ export component ComparisonView inherits Rectangle {
                             selected => { CompareBridge.set-speed(self.current-index); }
                         }
                         CompareLoopButton { compact: !root.roomy; refocus => { keys.focus(); } }
+                        SpeedPartButton { compared: true; compact: !root.roomy; enabled: CompareBridge.layers.length > 0; refocus => { keys.focus(); } }
                         if AppBridge.sound-available: SoundButton { refocus => { keys.focus(); } }
                         Button {
                             Tooltip { text: @markdown("Show or hide the speed, gap and stroke-rate graph to give the video more room"); }

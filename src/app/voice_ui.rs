@@ -791,7 +791,7 @@ mod ffmpeg {
                 .map(|(count, spacing)| u64::from(count) * u64::from(spacing))
                 .max()
                 .unwrap_or(0),
-            slow: 1,
+            volumes: Default::default(),
             voice: Some(talk.sound.clone()),
             said: Vec::new(),
             // Only ever asked by the one export thread.

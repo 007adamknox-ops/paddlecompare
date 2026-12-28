@@ -528,6 +528,49 @@ fn click(app: &App, label: &str) {
     }
 }
 
+/// Drags with the mouse from one place of the window to another.
+async fn drag(app: &App, from: (f32, f32), to: (f32, f32)) {
+    let button = PointerEventButton::Left;
+    let at = |part: f32| {
+        let along = |a: f32, b: f32| a + (b - a) * part;
+        LogicalPosition::new(along(from.0, to.0), along(from.1, to.1))
+    };
+    let send = |event| app.ui.window().dispatch_event(event);
+    send(WindowEvent::PointerMoved { position: at(0.0) });
+    send(WindowEvent::PointerPressed {
+        position: at(0.0),
+        button,
+    });
+    for part in [0.3, 0.6, 1.0] {
+        wait(10).await;
+        send(WindowEvent::PointerMoved { position: at(part) });
+    }
+    wait(10).await;
+    send(WindowEvent::PointerReleased {
+        position: at(1.0),
+        button,
+    });
+    wait(20).await;
+}
+
+/// Places of the elements a component calls `id`, for example `Card::title`.
+fn places_of(app: &App, id: &str) -> Vec<[f32; 4]> {
+    let all = ElementQuery::from_root(&app.ui).match_descendants();
+    let mut all: Vec<_> = all.match_id(id).find_all().iter().map(place).collect();
+    // The search finds what is repeated more than once.
+    let mut seen = Vec::new();
+    all.retain(|p| {
+        let new = !seen.contains(p);
+        seen.push(*p);
+        new
+    });
+    all
+}
+
+fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
+    (x + w / 2.0, y + h / 2.0)
+}
+
 #[test]
 #[ignore = "started by the_app_from_import_to_reopening"]
 fn session() {
@@ -846,7 +889,8 @@ async fn notes_script(dir: &Path) {
             })
             .collect()
     };
-    let ticks = |m: slint::ModelRc<TimelineTick>| m.iter().filter(|t| t.kind == 11).count();
+    let ticks = |m: slint::ModelRc<crate::TimelineGrip>| m.iter().filter(|g| g.kind == 0).count();
+    let s = app.ui.global::<crate::SpeedBridge>();
     let frame = || app.c.state.borrow().editor.frame;
     let master = || app.c.state.borrow().compare.master;
 
@@ -885,7 +929,7 @@ async fn notes_script(dir: &Path) {
         list(n.get_clip_notes()),
         ["+00:00.200  Early", "+00:02.000  Late, as before."]
     );
-    assert_eq!(ticks(e.get_ticks()), 2);
+    assert_eq!(ticks(s.get_clip_grips()), 2);
     let shown = || over(n.get_clip_shown());
     assert_eq!(shown(), [(0.0, "Late, as before.".into())]);
     app.key(Key::RightArrow);
@@ -962,7 +1006,7 @@ async fn notes_script(dir: &Path) {
     app.show_tab(1);
     k.invoke_add_layer(0);
     k.invoke_add_layer(1);
-    k.set_side_tab(4);
+    k.set_side_tab(3);
     wait(20).await;
     assert_eq!(
         list(n.get_compared_notes()),
@@ -986,7 +1030,7 @@ async fn notes_script(dir: &Path) {
         list(n.get_compared_notes())[1],
         "+00:01.000 Two Too far left"
     );
-    assert_eq!(ticks(k.get_ticks()), 3);
+    assert_eq!(ticks(s.get_compared_grips()), 3);
     app.key(".");
     assert_eq!(master(), 50);
     app.key(",");
@@ -1278,7 +1322,7 @@ async fn typing_script(dir: &Path) {
         .collect();
     let [left, top, ..] = places[0];
     for (i, [x, y, w, h]) in places.iter().enumerate() {
-        assert!(*w >= 130.0 && *x >= left && x + w <= left + 600.0 && *y >= top);
+        assert!(*w >= 130.0 && *x >= left && x + w <= left + 660.0 && *y >= top);
         assert!(y + h <= bottom, "{places:?} and {bottom}");
         let covered = |[x2, y2, w2, h2]: &[f32; 4]| {
             x < &(x2 + w2) && x2 < &(x + w) && y < &(y2 + h2) && y2 < &(y + h)
@@ -1642,7 +1686,7 @@ async fn freezing_script(dir: &Path) {
     app.cut(0, "Ann", [0, 10, 140]);
     app.cut(1, "Bea", [0, 10, 140]);
     app.show_tab(1);
-    k.set_side_tab(4);
+    k.set_side_tab(3);
     k.invoke_add_layer(0);
     k.invoke_add_layer(1);
     until("the picture", || k.get_frame().size().width > 0).await;
@@ -1667,7 +1711,7 @@ async fn freezing_script(dir: &Path) {
     field().await;
     assert_eq!(app.unnamed_controls(), [""; 0]);
     app.type_text("Low");
-    assert_eq!(n.invoke_time_by_itself(n.get_text(), 0.0), "3");
+    assert_eq!(n.invoke_time_by_itself(n.get_text(), 0.0, 0.0), "3");
     click(&app, "The video freezes");
     n.set_seconds("1".into());
     click(&app, "Save note");
@@ -1883,6 +1927,291 @@ async fn freezing_script(dir: &Path) {
     app.ui.hide().expect("hide");
 }
 
+#[test]
+fn slow_parts_and_notes_that_are_drawn_and_dragged() {
+    run_apart("coaching", |dir| {
+        let at = dir.display();
+        program(
+            &dir.join("bin/pw-cat"),
+            &format!("exec cat > '{at}'/sound-$$.raw"),
+        );
+        program(&dir.join("bin/zenity"), &format!("cat '{at}/answer'"));
+        video(&dir.join("a.mp4"), "320x180", 25, 8, 880)
+            && video(&dir.join("b.mp4"), "320x180", 25, 8, 660)
+    });
+}
+
+#[test]
+#[ignore = "run by slow_parts_and_notes_that_are_drawn_and_dragged"]
+fn coaching() {
+    play(|dir| async move { coaching_script(&dir).await });
+}
+
+async fn coaching_script(dir: &Path) {
+    use slint::platform::Key;
+    let app = start();
+    let a = app.ui.global::<AppBridge>();
+    let k = app.ui.global::<CompareBridge>();
+    let n = app.ui.global::<NotesBridge>();
+    let s = app.ui.global::<crate::SpeedBridge>();
+    app.ui.global::<SettingsBridge>().set_auto_proxies(false);
+    app.ui
+        .window()
+        .set_size(slint::LogicalSize::new(1400.0, 900.0));
+    let videos = vec![dir.join("a.mp4"), dir.join("b.mp4")];
+    app.c.spawn(move |c| c.import_paths(videos));
+    until("import", || app.project().sources.len() == 2).await;
+    app.cut(0, "Ann", [0, 0, 199]);
+    app.cut(1, "Bea", [0, 0, 199]);
+    app.show_tab(1);
+    k.set_side_tab(3);
+    k.invoke_add_layer(0);
+    k.invoke_add_layer(1);
+    until("the picture", || k.get_frame().size().width > 0).await;
+    let master = || app.c.state.borrow().compare.master;
+    let parts = |clip: usize| -> Vec<(u64, u64, f64)> {
+        let parts = app.project().clips[clip].speed_parts.clone();
+        parts.iter().map(|p| (p.from, p.to, p.speed)).collect()
+    };
+    let grips = || places_of(&app, "TimelineBar::grip");
+    // Where a frame is on the timeline.
+    let along = |frame: i64| {
+        let [x, y, w, h] = places_of(&app, "ComparisonView::timeline")[0];
+        (x + w * frame as f32 / 199.0, y + h / 2.0)
+    };
+
+    // A slow part of two seconds from here on. Its end is dragged.
+    app.c.seek_master(50);
+    wait(20).await;
+    press(&app, "Part at ½× from here on");
+    assert_eq!(parts(0), [(50, 100, 0.5)]);
+    assert!(parts(1).is_empty() && s.get_compared_here() == 2);
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    wait(20).await;
+    assert_eq!(grips().len(), 2);
+    drag(&app, middle(grips()[1]), (along(75).0, along(75).1)).await;
+    let [(50, end, 0.5)] = parts(0)[..] else {
+        panic!("{:?}", parts(0));
+    };
+    assert!((73..=77).contains(&end), "{end}");
+    assert!((master() - end as i64).abs() <= 1, "it shows where that is");
+    wait(1100).await;
+    a.invoke_undo();
+    assert_eq!(parts(0), [(50, 100, 0.5)]);
+    a.invoke_redo();
+    app.c.state.borrow_mut().project.clips[0].speed_parts[0].to = 75;
+
+    // Both runs go through it at half the speed, and without a sound.
+    let sounds = || {
+        let all = fs::read_dir(dir).expect("dir").flatten();
+        all.filter(|f| f.file_name().to_string_lossy().starts_with("sound-"))
+            .count()
+    };
+    app.c.seek_master(51);
+    k.invoke_toggle_play();
+    let began = Instant::now();
+    until("the end of the part", || master() >= 74).await;
+    let slow = began.elapsed().as_secs_f64();
+    assert!((1.7..3.0).contains(&slow), "{slow} s for 23 frames");
+    assert_eq!(sounds(), 0);
+    until("going on", || master() >= 90).await;
+    let all = began.elapsed().as_secs_f64();
+    assert!((0.4..1.2).contains(&(all - slow)), "{all} and {slow}");
+    until("the sound", || sounds() == 1).await;
+    k.invoke_toggle_play();
+    // Switched off, everything goes on as it was filmed.
+    s.set_on(false);
+    s.invoke_toggled();
+    app.c.seek_master(51);
+    k.invoke_toggle_play();
+    let began = Instant::now();
+    until("going by", || master() >= 74).await;
+    assert!(began.elapsed().as_secs_f64() < 1.5);
+    k.invoke_toggle_play();
+    s.set_on(true);
+    s.invoke_toggled();
+
+    // A note is drawn in: the pen goes on the run the note is about.
+    let field = async || {
+        app.key("a");
+        wait(20).await;
+        assert_eq!(n.get_writing(), 1);
+    };
+    let note = |i: usize| app.project().clips[0].moment_notes[i].clone();
+    app.c.seek_master(20);
+    field().await;
+    let canvas = || {
+        let [x, y, w, h] = places_of(&app, "ComparisonView::compare-canvas")[0];
+        // The picture is 16:9 in the middle of it.
+        let (pw, ph) = (w.min(h * 16.0 / 9.0), h.min(w * 9.0 / 16.0));
+        move |px: f32, py: f32| (x + (w - pw) / 2.0 + px * pw, y + (h - ph) / 2.0 + py * ph)
+    };
+    app.type_text("Lo");
+    click(&app, "Draw an arrow in the note");
+    assert_eq!(k.get_active_tele_tool(), TeleTool::Arrow);
+    wait(20).await;
+    let spot = canvas();
+    drag(&app, spot(0.2, 0.2), spot(0.6, 0.4)).await;
+    assert_eq!(n.get_drawn(), 1);
+    // The next letter is for the text again.
+    app.type_text("w");
+    assert_eq!(n.get_text(), "Low");
+    drag(&app, spot(0.2, 0.6), spot(0.4, 0.7)).await;
+    assert_eq!(n.get_drawn(), 2);
+    a.invoke_undo();
+    assert_eq!((n.get_drawn(), parts(0).len()), (1, 1));
+    wait(20).await;
+    click(&app, "Take back the last drawing of the note");
+    assert_eq!(n.get_drawn(), 0);
+    drag(&app, spot(0.2, 0.2), spot(0.6, 0.4)).await;
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    // Its text is moved up, and larger than that of the others.
+    k.invoke_select_tele_tool(TeleTool::Arrow);
+    assert_eq!(k.get_active_tele_tool(), TeleTool::None);
+    wait(20).await;
+    let boxes = || places_of(&app, "NoteBox::touch");
+    let low = boxes()[0];
+    drag(&app, middle(low), spot(0.5, 0.2)).await;
+    assert!(n.get_placed());
+    n.set_text_size(4);
+    n.invoke_edited();
+    wait(20).await;
+    let high = boxes()[0];
+    assert!(high[3] > 1.8 * low[3], "{high:?} and {low:?}");
+    let (at, want) = (middle(high), spot(0.5, 0.2));
+    assert!((at.0 - want.0).abs() < 6.0 && (at.1 - want.1).abs() < 6.0);
+    click(&app, "The video freezes");
+    n.set_seconds("2".into());
+    click(&app, "Save note");
+    assert_eq!(k.get_active_tele_tool(), TeleTool::None);
+    let written = note(0);
+    assert_eq!((written.frame, written.text.as_str()), (20, "Low"));
+    assert_eq!(written.size, Some(crate::model::NoteSize::VeryLarge));
+    let place = written.place.expect("a place");
+    assert!((place.x - 0.5).abs() < 0.03 && (place.y - 0.2).abs() < 0.04);
+    let [crate::model::TelestratorShape::Arrow { from, to, .. }] = written.drawings[..] else {
+        panic!("{:?}", written.drawings);
+    };
+    assert!((from.x - 0.2).abs() < 0.02 && (from.y - 0.2).abs() < 0.02);
+    assert!((to.x - 0.6).abs() < 0.02 && (to.y - 0.4).abs() < 0.02);
+    assert!(app.project().annotations.is_empty(), "it is the note's");
+    // Playing waits there while the arrow is drawn.
+    let drawn = || {
+        let rows = &app.c.compare_overlay.paths;
+        rows.iter().map(|p| p.commands.len()).sum::<usize>()
+    };
+    app.c.seek_master(10);
+    let without = drawn();
+    k.invoke_toggle_play();
+    until("the note", || master() == 20).await;
+    let first = drawn();
+    let commands = || {
+        let rows = &app.c.compare_overlay.paths;
+        rows.iter()
+            .map(|p| p.commands.to_string())
+            .collect::<Vec<_>>()
+    };
+    let early = commands();
+    wait(1200).await;
+    assert_eq!(master(), 20);
+    assert!(
+        commands() != early && drawn() > without,
+        "{first} {without}"
+    );
+    until("going on", || master() > 21).await;
+    k.invoke_toggle_play();
+    assert_eq!(drawn(), without);
+
+    // The note is dragged to another moment, and so is its text again.
+    app.c.seek_master(20);
+    wait(20).await;
+    let spot = canvas();
+    drag(&app, middle(boxes()[0]), spot(0.3, 0.8)).await;
+    assert!((note(0).place.expect("a place").y - 0.8).abs() < 0.04);
+    let grip = *grips().last().expect("the note");
+    drag(&app, middle(grip), (along(120).0, middle(grip).1)).await;
+    let there = note(0).frame;
+    assert!((118..=122).contains(&there), "{there}");
+    assert_eq!((note(0).text.as_str(), note(0).drawings.len()), ("Low", 1));
+    assert_eq!(app.project().clips[0].moment_notes.len(), 1);
+    // Clicked, it is gone to and stays where it is.
+    app.c.seek_master(5);
+    let at = middle(*grips().last().expect("the note"));
+    drag(&app, at, at).await;
+    assert_eq!((master(), note(0).frame), (there as i64, there));
+
+    // The video has all of it: the part takes twice as long.
+    app.ui.global::<SettingsBridge>().set_video_volume(0.0);
+    app.ui.global::<SettingsBridge>().invoke_volume_chosen();
+    assert_eq!(crate::sound::VIDEOS.get(), 0.0);
+    assert_eq!(super::settings::load().video_volume, 0.0);
+    fs::write(
+        dir.join("answer"),
+        dir.join("out.mp4").display().to_string(),
+    )
+    .expect("answer");
+    k.set_export_slow(1);
+    k.invoke_export_mp4();
+    let out = dir.join("out.mp4");
+    until("the video", || out.exists()).await;
+    until("the end of the job", || a.get_jobs().row_count() == 0).await;
+    assert_eq!(a.get_error(), "");
+    let info = crate::video::probe(&out).expect("probe");
+    assert_eq!(info.total_frames, 200 + 25 + 50);
+    let sound = crate::export::audio::decode_range(&out, 0.0, 1.0).expect("read");
+    let loudest = sound.map_or(0.0, |s| s.left.iter().fold(0.0f32, |a, b| a.max(b.abs())));
+    assert!(loudest < 0.01, "muted: {loudest}");
+
+    // The Clip Editor has the same.
+    app.show_tab(0);
+    let e = app.ui.global::<EditorBridge>();
+    e.invoke_select_clip(0);
+    app.c.seek_editor(130);
+    wait(20).await;
+    assert_eq!(grips().len(), 3);
+    press(&app, "Part at 4× from here on");
+    assert_eq!(parts(0)[1], (130, 180, 4.0));
+    app.c.seek_editor(170);
+    s.invoke_edge(false);
+    assert_eq!(parts(0)[1], (130, 170, 4.0));
+    app.c.seek_editor(128);
+    e.invoke_toggle_play();
+    let frame = || app.c.state.borrow().editor.frame;
+    until("the fast part", || frame() >= 130).await;
+    let began = Instant::now();
+    until("its end", || frame() >= 169).await;
+    assert!(began.elapsed().as_secs_f64() < 0.9);
+    e.invoke_toggle_play();
+    s.invoke_remove(s.get_clip_parts().row_data(1).expect("a part"));
+    assert_eq!(parts(0).len(), 1);
+    app.c.seek_editor(150);
+    app.key("a");
+    wait(20).await;
+    assert_eq!(n.get_writing(), 0);
+    click(&app, "Draw a circle in the note");
+    assert_eq!(n.get_pen(), TeleTool::Circle);
+    wait(20).await;
+    let [x, y, w, h] = places_of(&app, "ClipEditor::editor-canvas")[0];
+    let centre = (x + w / 2.0, y + h / 2.0);
+    drag(&app, centre, (centre.0 + 40.0, centre.1)).await;
+    assert_eq!(n.get_drawn(), 1);
+    assert_eq!(app.unnamed_controls(), [""; 0]);
+    // Somewhere else, the first press goes back to the note.
+    app.c.seek_editor(100);
+    drag(&app, centre, (centre.0 + 40.0, centre.1)).await;
+    assert_eq!((frame(), n.get_drawn()), (150, 1));
+    app.key(Key::Return);
+    wait(20).await;
+    assert_eq!((n.get_writing(), n.get_pen()), (-1, TeleTool::None));
+    let [_, circle] = &app.project().clips[0].moment_notes[..] else {
+        panic!("two notes");
+    };
+    assert!(circle.text.is_empty() && circle.drawings.len() == 1);
+    app.c.state.borrow_mut().dirty = false;
+    app.c.shutdown();
+    app.ui.hide().expect("hide");
+}
+
 async fn speaking_script(dir: &Path) {
     let app = start();
     let a = app.ui.global::<AppBridge>();
@@ -1903,7 +2232,7 @@ async fn speaking_script(dir: &Path) {
             > 0
     };
     app.show_tab(1);
-    k.set_side_tab(4);
+    k.set_side_tab(3);
     k.invoke_add_layer(0);
     k.invoke_add_layer(1);
     until("the picture", || k.get_frame().size().width > 0).await;
@@ -2223,7 +2552,7 @@ async fn speaking_script(dir: &Path) {
     let talk = &p.voice_overs[2];
     assert!(talk.seconds > kept + 0.5, "{} of {kept}", talk.seconds);
     app.show_tab(1);
-    app.ui.global::<CompareBridge>().set_side_tab(4);
+    app.ui.global::<CompareBridge>().set_side_tab(3);
     wait(20).await;
     press(&app, &format!("Play {}", talk.name));
     assert!(v.get_playing() >= 0);
@@ -2954,7 +3283,7 @@ async fn matching_script(dir: &Path) {
         let [x, _, w, _] = app.place(label);
         x + w
     };
-    let panel = end("Coach");
+    let panel = end("Export");
     for label in ["Click points…", "Forget points", "Even opacity", "Rename"] {
         assert!(end(label) <= panel, "{label}: {} of {panel}", end(label));
     }
@@ -3199,13 +3528,14 @@ async fn jobs_script(dir: &Path) {
         count: 1,
         fps: crate::model::FrameRate::new(25, 1),
         ghost_reach: 0,
-        slow: 1,
+        volumes: Default::default(),
         frame: Box::new(move |_| {
             std::thread::sleep(Duration::from_millis(700));
             ExportFrame {
                 spec: spec.clone(),
                 scene: crate::overlay::Scene::default(),
                 heard: None,
+                real: false,
             }
         }),
         voice: None,

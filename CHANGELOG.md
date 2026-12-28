@@ -2,6 +2,38 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.4.0 (29 December 2026)
+
+Seven things a coach asked for after trying 0.3.0.
+
+### New
+
+- **Slow and fast parts.** Show a part of a clip at 1/10, ¼, ½, 2 or 4 times the speed:
+  **Slow part ▾** under the video, in the Clip Editor and in Overlay & Compare. Drag its
+  ends on the timeline. In a comparison all runs slow down together, split times stay
+  those of the race, and exported videos have the parts in them.
+- **Draw in a note.** The field of a note has an arrow, line, pen, circle, point and
+  angle. What you draw shows only with that note, while the video waits or plays on, and
+  is drawn again shape by shape. Other drawings stay on the picture as before.
+- **Move the text of a note.** Drag it anywhere on the video. Exports have it there too.
+- **Text size of notes.** Small, medium, large or very large: one size for all notes on
+  the *Coach* page, and another for a single note if you like.
+- **Drag notes along the timeline** to another moment.
+- **Two volumes**, for the sound of the videos and for your voice, while playing and in
+  exports. All the way down is mute. They are on the *Coach* and *Export* pages and in
+  Settings.
+
+### Changed
+
+- A video that is slowed down is silent now, while playing and in exports: it only
+  buzzed. Voice notes are still heard.
+- The *Export* page comes last, after *Coach*.
+- *About* is at the top of Settings, and in the new **Help ▾** menu of the toolbar.
+- The field of a note is under the video now, so that you can draw on all of it.
+
+Projects with slow or fast parts, or with notes that are drawn in, moved or have a size
+of their own, need this version. All others open as before.
+
 ## 0.3.0 (27 December 2026)
 
 ### New

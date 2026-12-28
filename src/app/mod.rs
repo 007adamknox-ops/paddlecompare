@@ -52,6 +52,7 @@ mod share_ui;
 mod solid_ui;
 mod sound_ui;
 mod soundsync_ui;
+mod speed_ui;
 mod telemetry_ui;
 mod thumbs;
 mod tools;
@@ -226,6 +227,8 @@ struct CompareSession {
     /// What each layer shows on the frame last drawn (as drawn: no crops in
     /// picture-in-picture mode).
     samples: Vec<Option<crate::model::LayerSample>>,
+    /// From the view each layer is brought to there, to its own picture.
+    warps: Vec<Option<crate::model::Warp>>,
     /// Layer offsets before the last sync by sound.
     sound_undo: Option<Vec<(ClipId, i64)>>,
     /// How far "next worst frame" has stepped through the worst list.
@@ -493,6 +496,7 @@ impl Controller {
         lens_ui::bind(&this, ui);
         updates_ui::bind(&this, ui);
         notes_ui::bind(&this, ui);
+        speed_ui::bind(&this, ui);
         voice_ui::bind(&this, ui);
         results_ui::bind(&this, ui);
         this.refresh_all();

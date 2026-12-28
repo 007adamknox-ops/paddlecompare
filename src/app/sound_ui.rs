@@ -49,7 +49,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
             c.sound.borrow_mut().take();
         }
         c.set_status(if on {
-            "Sound on: played at normal and slow speeds"
+            "Sound on: heard where the video plays at normal speed"
         } else {
             "Sound off"
         });

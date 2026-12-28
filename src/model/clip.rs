@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CameraSetup, FrameRate, Framing, MomentNote, Pt, RunMetadata, SourceId, ZoomPath};
+use super::{
+    CameraSetup, FrameRate, Framing, MomentNote, Pt, RunMetadata, SourceId, SpeedPart, ZoomPath,
+};
 
 pub(super) fn no_extra_syncs(syncs: &[Option<u64>; 2]) -> bool {
     syncs.iter().all(Option::is_none)
@@ -97,6 +99,9 @@ pub struct ClipCut {
     /// Remarks at moments of the run, sorted by frame, one per frame.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moment_notes: Vec<MomentNote>,
+    /// Parts shown slower or faster: in order, not over each other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speed_parts: Vec<SpeedPart>,
 }
 
 /// What to copy from one clip to others.
@@ -200,6 +205,7 @@ impl ClipCut {
             framing: None,
             strokes: Vec::new(),
             moment_notes: Vec::new(),
+            speed_parts: Vec::new(),
         }
     }
 
@@ -271,6 +277,10 @@ impl ClipCut {
             // The video may wait this long.
             v.seconds = v.seconds.clamp(0.0, super::NoteVoice::LONGEST);
         }
+        for n in &mut self.moment_notes {
+            n.place = n.place.filter(|p| p.x.is_finite() && p.y.is_finite());
+        }
+        super::speed::repair(&mut self.speed_parts);
         *self != before
     }
 
@@ -290,6 +300,7 @@ impl ClipCut {
         self.pause_frames.retain(|f| *f <= last);
         self.strokes.retain(|f| *f <= last);
         self.moment_notes.retain(|n| n.frame <= last);
+        self.speed_parts.retain(|p| p.from <= last);
         self.hull_keys.retain(|k| k.frame <= last);
         self.gate_frames.retain(|_, f| *f <= last);
         self.gate_exact
@@ -349,6 +360,18 @@ impl ClipCut {
             (Err(_), true) => {}
             (Err(i), false) => self.moment_notes.insert(i, note),
         }
+    }
+
+    /// Where a note that is moved from frame `from` to `to` goes: inside the
+    /// clip, and not on another note. `None` if there is no room.
+    pub fn free_note_frame(&self, from: u64, to: u64) -> Option<u64> {
+        let (lo, hi) = (self.in_frame, self.out_frame.max(self.in_frame));
+        let to = to.clamp(lo, hi);
+        let free = |f: &u64| {
+            let there = self.moment_notes.iter().any(|n| n.frame == *f);
+            *f == from || !there
+        };
+        (to..=hi).find(free).or_else(|| (lo..to).rev().find(free))
     }
 
     /// Leaves only what is written of its notes.

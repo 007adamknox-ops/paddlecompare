@@ -5,6 +5,7 @@
 import { Button } from "std-widgets.slint";
 import { AppBridge, CompareBridge, EditorBridge, EditorTool, TeleTool } from "bridge.slint";
 import { NotesBridge } from "notes_bridge.slint";
+import { SpeedBridge } from "speed_bridge.slint";
 import { VoiceBridge } from "voice_bridge.slint";
 import { NoteField } from "widgets/note_field.slint";
 import { VideoCanvas } from "widgets/video_canvas.slint";
@@ -53,8 +54,10 @@ export component TheatreView inherits Rectangle {
             overlay-paths: editor ? EditorBridge.overlay-paths : CompareBridge.overlay-paths;
             overlay-labels: editor ? EditorBridge.overlay-labels : CompareBridge.overlay-labels;
             notes: editor ? NotesBridge.clip-shown : NotesBridge.compared-shown;
+            notes-movable: editor ? !EditorBridge.playing : !CompareBridge.playing && VoiceBridge.playing < 0;
+            note-moved(note, x, y) => { NotesBridge.text-moved(note, x, y); }
             show-overlays: editor ? EditorBridge.show-overlays : true;
-            crosshair: editor ? EditorBridge.active-tool != EditorTool.none : CompareBridge.active-tele-tool != TeleTool.none;
+            crosshair: editor ? EditorBridge.active-tool != EditorTool.none || NotesBridge.pen != TeleTool.none : CompareBridge.active-tele-tool != TeleTool.none;
             placeholder: "Nothing to show yet";
             loupe-enabled: !editor && CompareBridge.loupe-enabled;
             loupe-zoom: zooms[CompareBridge.loupe-zoom-index];
@@ -85,7 +88,7 @@ export component TheatreView inherits Rectangle {
         if NotesBridge.writing == (editor ? 0 : 1): NoteField {
             // Above the controls.
             y: root.height - self.height - 110px;
-            width: min(620px, root.width - 20px);
+            width: min(680px, root.width - 20px);
         }
 
         // Thin hot zone along the bottom edge that reveals the controls.
@@ -112,6 +115,9 @@ export component TheatreView inherits Rectangle {
                     ticks: editor ? EditorBridge.ticks : CompareBridge.ticks;
                     range-start: editor ? EditorBridge.range-start : CompareBridge.loop-start;
                     range-end: editor ? EditorBridge.range-end : CompareBridge.loop-end;
+                    bands: !SpeedBridge.on ? [] : editor ? SpeedBridge.clip-bands : SpeedBridge.compared-bands;
+                    grips: editor ? SpeedBridge.clip-grips : SpeedBridge.compared-grips;
+                    grip-dropped(g, p) => { SpeedBridge.drop-grip(g, p); }
                     scrub(p) => {
                         if editor { EditorBridge.scrub(p); } else { CompareBridge.scrub(p); }
                         keys.focus();

@@ -16,6 +16,7 @@ mod run;
 mod setup;
 mod shape;
 mod source;
+mod speed;
 mod stops;
 pub mod strokes;
 mod telestrator;
@@ -27,8 +28,8 @@ pub use banks::ClickedBanks;
 pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
 pub use coaching::{
-    MomentNote, NoteVoice, NotesPlaying, OfficialResult, OfficialStatus, TalkView, VoiceOver,
-    notes_playing,
+    MomentNote, NoteSize, NoteVoice, NotesPlaying, OfficialResult, OfficialStatus, SeenNote,
+    TalkView, VoiceOver, notes_playing,
 };
 #[cfg(feature = "ffmpeg")]
 pub use cut::VideoPart;
@@ -44,7 +45,8 @@ pub use setup::{
 };
 pub use shape::{Framed, Framing, Part, Shape, Shapes, fit_in, largest, part_shown, same_shape};
 pub use source::{FrameRate, SourceId, SourceVideo};
-pub use stops::{NotePlan, NoteStop, Said, note_stops, stops_on_way};
+pub use speed::{Pace, SPEEDS, SpeedPart};
+pub use stops::{NoteStop, Reel, Said, note_stops, stops_on_way};
 pub use telestrator::{Annotation, TelestratorShape};
 pub use warp::Warp;
 pub use zoom::{MAX_ZOOM, ZoomMode, ZoomPath};

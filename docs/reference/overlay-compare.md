@@ -11,15 +11,15 @@ This tab plays several clips together as **layers**. By default they are stacked
 | # | Area | What it does |
 |---|---|---|
 | 1 | **Draw · Layout · Inspect · Show** | The tool row. Pick a group on the left and its tools appear beside it. A dot marks a group with something switched on. Pressing a drawing key opens **Draw** by itself. See [The tool row](#the-tool-row). |
-| 2 | **Layers · Sync · Quality · Export · Coach** | The pages of the left-hand panel. Detailed below. |
+| 2 | **Layers · Sync · Quality · Coach · Export** | The pages of the left-hand panel. Detailed below. |
 | 3 | **Layers** | The clips being compared, top of the list = base (backdrop). Detailed below. |
 | 4 | **Groups** | Save sets of clips (for example *K1 Men*, *Morning session*) and load them as layers in one click. Detailed below. |
 | 5 | **Comparison video** | The combined picture. Draw on it with a drawing tool. Wheel to zoom, right-drag to pan, double-click to fit. |
 | 6 | **Split-time HUD** | A live race clock (overlay layout). First line: `t` relative to sync. Then one line per layer, in its colour: time since the start gate (or *ready* before it), the last split (**S1 11.03**) and, for other layers, the difference to layer 1 in brackets, the live **gap** to layer 1 in seconds and metres, stroke rate (**150/min**) and **PAUSE +1.7s** while a simulated pause holds. |
 | 7 | **Track lines and pitch meters** | Each tracked boat's path in its layer colour, its bow-to-stern arrow and the hull pitch angle. |
-| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. Thick pink at the top: [notes](#notes). After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
+| 8 | **Timeline** | The whole comparison. Click or drag to scrub. Yellow ticks: gate crossings. Amber: simulated pauses. Pink handles at the top: [notes](#notes). Blue and orange bands with a white handle at each end: [slow and fast parts](#slow-and-fast-parts). Drag a handle to move it; the video shows where it goes. After **Compute** a green quality sparkline is drawn here with red ticks at quality drops. |
 | 9 | **Transport** | **◀◀ J** backwards, **◀ −1** frame back, **▶ Play** / **⏸ Pause** (`Space`), **+1 ▶** frame forward, **t = 0** jump to the sync point. **Loop ▾** plays the comparison, or one section of it, over and over, see [below](#looping-a-section). **🔊** turns the sound of layer 1 on or off. |
-| 10 | **Playback speed** | 0.1×, 0.25×, 0.5× or 1.0×. Slow playback slows the sound too, at the same pitch. |
+| 10 | **Playback speed** · **Slow part ▾** | 0.1×, 0.25×, 0.5× or 1.0× for everything. **Slow part ▾** shows only one [part](#slow-and-fast-parts) slower or faster. The videos are heard only where they play at normal speed. |
 | 11 | **Graph ▾** | Hides or shows the graph, to give the video more room. |
 | 12 | **Timecode** | Time relative to sync and the comparison frame number. |
 | 13 | **Graph** | Plots every layer in its colour, with a line at the playhead. |
@@ -37,6 +37,21 @@ This tab plays several clips together as **layers**. By default they are stacked
 | **Whole comparison** | Forget the section. |
 
 The section is only for playback. Exports have their own range on the [Export page](#export-page).
+
+### Slow and fast parts
+
+Show the part that matters slowly, and hurry through the rest. A part has a start, an end and a speed: 1/10, ¼, ½, 1, 2 or 4 times.
+
+1. Go to where the part begins and pick a speed in **Slow part ▾** beside the playback speed, or under **Slow and Fast Parts** on the [Coach page](#coach-page). The new part is two seconds long.
+2. Drag its ends on the timeline, or go somewhere and click **Starts here** or **Ends here**.
+3. Pick another speed while the playhead is in the part to change it. **✕** or **Remove this part** shows it at normal speed again.
+
+- A part belongs to its clip. It is the same one in the [Clip Editor](clip-editor.md), and it comes along to every comparison with that clip.
+- When runs are compared, all of them slow down together and stay in step. If parts of several runs lie over each other, the slowest counts. A new part belongs to the first visible run that is on the river at that moment.
+- The clock, split times and graphs keep the real time of the race.
+- A slow or fast part has no sound of its own. Voice notes are still heard.
+- The playback speed counts on top: at 0.5×, a ½× part runs at a quarter.
+- Videos and GIFs you export have the parts in them. Switch **Use them here and in exports** off to see everything as it was filmed.
 
 ## Left-hand panel
 
@@ -142,13 +157,15 @@ After a scan, frame-size strips appear for A and B (red I frames, blue P frames,
 | # | Control | What it does |
 |---|---|---|
 | 15 | **Still (PNG)…** · **Report (PDF)…** | Save the current frame as a picture, with overlays and drawings. Or save a PDF report with a still, split times, speed graphs and the notes of each run. The report has no emojis and writes some letters without their accents (*ř* as *r*, *ł* as *l*). |
-| 16 | **Video (MP4)…** · speed **1× ½× ¼×** | Export the comparison as an H.264 video with sound. ½× and ¼× make slow-motion video; the sound is slowed to match at the same pitch. |
+| 16 | **Video (MP4)…** · speed **1× ½× ¼×** | Export the comparison as an H.264 video with sound. ½× and ¼× make a slow-motion video. Where the video is slower or faster than it was filmed, its own sound is silent; voice notes are still heard. |
 | 17 | **For phones (MP4)…** · **GIF…** | A small 720p video for WhatsApp, Instagram or email, or a short animated GIF (needs the `ffmpeg` program; keep the range short). Both use the In / Out range. |
 | 18 | **Shape** · **Size** | The shape and size of the whole picture in exports. See [below](#shape-and-size-of-exports). |
 | 19 | **[ In** · **Out ]** · **✕** | Limit video exports to part of the comparison: move the playhead and click **[ In**, then **Out ]**. The label shows the range (*Whole comparison* when none is set). **✕** clears it. |
 | 20 | **Batch: comparison + each layer…** | Pick a folder; the comparison and each layer on its own are exported as separate videos, one after another. |
 
 Exports run in the background, with progress and **Cancel** in the status bar at the bottom of the window. They always use full-resolution video, whatever the preview quality.
+
+**Sound** has the two volumes: **Video sound** and **Voice** (notes and voice-overs). All the way to the left is *mute*. They are the same as on the Coach page and in [Settings](settings.md#sound), and count while playing too.
 
 #### Shape and size of exports
 
@@ -158,18 +175,21 @@ Exports run in the background, with progress and **Cancel** in the status bar at
 
 ### Coach page
 
-What you want to tell the paddlers: notes at moments of their runs, and your own voice.
+What you want to tell the paddlers: notes at moments of their runs, [slow and fast parts](#slow-and-fast-parts), and your own voice. At the bottom are the volumes of the videos and of the voices.
 
 ![Coach page with notes and voice-overs](../images/panel-coach.png)
 
 #### Notes
 
-Remarks that belong to one moment of a run, such as *late on the left stroke*: written, spoken, or both. They are the same notes as in the [Clip Editor](clip-editor.md#clip-page).
+Remarks that belong to one moment of a run, such as *late on the left stroke*: written, spoken, drawn, or all of it. They are the same notes as in the [Clip Editor](clip-editor.md#clip-page).
 
 | Control | What it does |
 |---|---|
-| **Write note here… [A]** | Opens a small field over the video for a note at this moment. With more than one layer, first choose which run it is about; a run that has not started yet or is already over cannot be chosen. Hold the pointer over a name to see all of it. `Enter` saves it, `Esc` leaves it, and it is also saved if you change the tab, play a voice-over or close the project. If the run has a note here already, that one opens; saving it empty removes it. |
-| The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Below a note stands how long its voice is, and whether it freezes the video. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
+| **Write note here… [A]** | Opens a small field under the video for a note at this moment. With more than one layer, first choose which run it is about; a run that has not started yet or is already over cannot be chosen. Hold the pointer over a name to see all of it. `Enter` saves it, `Esc` leaves it, and it is also saved if you change the tab, play a voice-over or close the project. If the run has a note here already, that one opens; saving it empty removes it. |
+| The list | The notes of all compared clips in the order in which they come, with the time in the comparison and the paddler in the layer's colour. Below a note stands how long its voice is, whether something is drawn in it, and whether it freezes the video. Click one to go there. **✎** changes it, **✕** removes it. `,` and `.` go to the previous and next note. |
+| **Text size of notes** | Small, medium, large or very large, for all notes that have no size of their own. |
+
+To move a note to another moment, drag its pink handle on the timeline.
 
 ##### The note field
 
@@ -178,16 +198,21 @@ Remarks that belong to one moment of a run, such as *late on the left stroke*: w
 | Control | What it does |
 |---|---|
 | **● Record voice** | Records you with the microphone. **■ Stop** ends it. After that you can hear it with **▶ Listen**, or take it away with **✕ Remove voice** and record it again. A voice note can be five minutes long. Not shown in builds without FFmpeg. |
+| **Draw:** arrow, line, pen, circle, point, angle | Pick one and draw on the video, on the run the note is about. Whatever you draw while the field is open belongs to the note: it shows only with it, and is drawn again before the viewer's eyes, one shape after the other. The dots pick the colour. **↶** takes the last shape back, **✕** all of them. |
+| **Text** size | *As usual* is the size of all notes. Or choose one for this note. |
+| **⤓** | Shown when the text was moved: puts it back at the bottom. |
 | **Video: Keeps playing** or **Freezes** | **Keeps playing**: the video goes on while the note shows or is heard. **Freezes**: the video waits at this frame, all runs together, and goes on by itself when the time is over and you have finished speaking. |
-| **Shows for … s** | How long the note stays, in seconds. Empty is automatic: as long as it takes to read, 3 seconds at least, or as long as your voice speaks. *auto 4.5* tells how long that is. Type a number from 0.5 to 60 for a time of your own. A voice is never cut short. |
+| **Shows for … s** | How long the note stays, in seconds. Empty is automatic: as long as it takes to read, 3 seconds at least, as long as your voice speaks, or long enough to draw everything and look at it. *auto 4.5* tells how long that is. Type a number from 0.5 to 60 for a time of your own. A voice is never cut short. |
 
-You can change all of this later with **✎**.
+**Move the text:** drag it on the video to where it does not cover the boat, while the video is paused. That works while you write and later, and exports have it in the same place.
+
+You can change all of this later with **✎**. Drawings made with the tools in the **Draw** row while no note is open stay on the picture all the time, as before.
 
 Pausing while the video is frozen and then playing goes on with the run, or first with the words that are left. To leave a voice out, step or click past it. The video's own sound is silent while a voice note speaks. Playing backwards or fast, and recording a voice-over, takes no notice of voices and freezes. **Show → Notes** switches them off with the notes.
 
 ##### Where notes show
 
-While the comparison plays, a note shows at the bottom of the picture, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.
+While the comparison plays, a note shows at the bottom of the picture, or where you dragged it, starting at its moment, with the paddler's name in the layer's colour. In side by side, top/bottom, grid and pairs it shows on that run's own picture. While it is paused, a note shows at its own moment. **Show → Notes** turns them off, here, in theatre mode, in the pop-out viewer and in exports.
 
 Videos you export freeze at the same notes and have the voices in them, with the sound of the video quietly below. A GIF has no sound: it shows only what is written.
 

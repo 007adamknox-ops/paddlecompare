@@ -2,8 +2,10 @@
 //! panels and the overlay drawn over the frame.
 
 use super::*;
-use crate::app::notes_ui::{editor_notes, note_tick};
+use crate::app::notes_ui::{editor_note_texts, editor_notes, note_drawings};
+use crate::app::sound_ui::Owner;
 use crate::model::{NormRect, Part, SourceVideo};
+use crate::overlay::annotation_scene;
 
 /// The part of the picture that is shown of the clip being cut, unless that is
 /// all of it.
@@ -187,8 +189,6 @@ impl Controller {
                 .filter_map(|&f| tick(norm(f), 3)),
         );
         ticks.extend(ed.draft.strokes.iter().filter_map(|&f| tick(norm(f), 10)));
-        let notes = ed.draft.moment_notes.iter();
-        ticks.extend(notes.filter_map(|n| note_tick(norm(n.frame))));
         ticks.extend(
             ed.draft
                 .gate_frames
@@ -397,10 +397,14 @@ impl Controller {
         self.show_lens();
         self.show_clip_shape();
         self.refresh_clip_notes();
+        self.refresh_clip_parts();
         self.refresh_editor_overlay();
     }
 
     pub(in crate::app) fn refresh_editor_overlay(&self) {
+        let open = self.open_note_shown();
+        let (paces, waited) = (self.uses_paces(), self.notes_waited(Owner::Editor));
+        let usual = self.usual_note_size();
         let scene = {
             let st = self.state.borrow();
             let ed = &st.editor;
@@ -477,14 +481,16 @@ impl Controller {
             }
             drop(st);
             scene.extend(self.tool_draft_scene(w, h));
-            scene.scale_widths(crate::app::settings::current(self).line_scale);
             let st = self.state.borrow();
+            let notes = editor_notes(&st.editor, &st.project, paces, waited, open.as_ref());
+            scene.extend(annotation_scene(note_drawings(&notes).iter(), w, h));
+            scene.scale_widths(crate::app::settings::current(self).line_scale);
             let whole = NormRect {
                 w: 1.0,
                 h: 1.0,
                 ..NormRect::default()
             };
-            scene.add_notes(whole, editor_notes(&st.editor, &st.project));
+            scene.add_notes(whole, editor_note_texts(&st.editor, &notes, usual));
             scene
         };
         self.editor_overlay.show(&scene);

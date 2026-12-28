@@ -36,52 +36,6 @@ impl Track {
     }
 }
 
-impl Track {
-    /// The same sound `factor` times longer at the same pitch (overlap-add
-    /// of Hann-windowed 40 ms grains), for slow-motion exports.
-    pub fn stretched(&self, factor: u32) -> Track {
-        Track {
-            left: stretch(&self.left, factor),
-            right: stretch(&self.right, factor),
-        }
-    }
-}
-
-/// Length of the grains sound is stretched with (40 ms), and how far apart
-/// they are laid down.
-pub const GRAIN: usize = 1920;
-pub const HOP_OUT: usize = GRAIN / 4;
-
-/// Time-stretch by an integer factor keeping pitch.
-pub fn stretch(input: &[f32], factor: u32) -> Vec<f32> {
-    let factor = factor.max(1) as usize;
-    if factor == 1 || input.is_empty() {
-        return input.to_vec();
-    }
-    let hop_in = (HOP_OUT / factor).max(1);
-    let window: Vec<f32> = (0..GRAIN)
-        .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / GRAIN as f32).cos())
-        .collect();
-    let out_len = input.len() * factor;
-    let mut out = vec![0.0f32; out_len + GRAIN];
-    let mut norm = vec![0.0f32; out_len + GRAIN];
-    let (mut a, mut s) = (0usize, 0usize);
-    while s < out_len {
-        for k in 0..GRAIN {
-            let x = input.get(a + k).copied().unwrap_or(0.0);
-            out[s + k] += x * window[k];
-            norm[s + k] += window[k];
-        }
-        a += hop_in;
-        s += HOP_OUT;
-    }
-    out.truncate(out_len);
-    out.iter()
-        .zip(&norm)
-        .map(|(v, n)| if *n > 1e-3 { v / n } else { 0.0 })
-        .collect()
-}
-
 fn f32s(bytes: &[u8], n: usize) -> impl Iterator<Item = f32> + '_ {
     bytes
         .as_chunks::<4>()
@@ -305,21 +259,5 @@ pub(crate) mod tests {
             }
         }
         let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn stretch_keeps_pitch_and_scales_length() {
-        // 440 Hz tone, 0.5 s.
-        let tone: Vec<f32> = (0..24_000)
-            .map(|i| (std::f32::consts::TAU * 440.0 * i as f32 / RATE as f32).sin())
-            .collect();
-        let out = stretch(&tone, 2);
-        assert_eq!(out.len(), 48_000);
-        // Count upward zero crossings in the middle second-half: still ~440 Hz.
-        let mid = &out[12_000..36_000];
-        let ups = mid.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
-        let hz = ups as f32 / (mid.len() as f32 / RATE as f32);
-        assert!((hz - 440.0).abs() < 25.0, "{hz}");
-        assert_eq!(stretch(&tone, 1), tone);
     }
 }

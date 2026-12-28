@@ -8,7 +8,7 @@ export component SoundButton inherits ToolButton {
     callback refocus();
     icon: AppBridge.sound-on ? "🔊" : "🔇";
     label: AppBridge.sound-on ? "Sound on" : "Sound off";
-    tip: AppBridge.sound-on ? "Sound is on during normal and slow playback: click to mute" : "Sound is off: click to hear the video while it plays";
+    tip: AppBridge.sound-on ? "Sound is on, wherever the video plays at normal speed: click to mute" : "Sound is off: click to hear the video while it plays";
     visible: AppBridge.sound-available;
     clicked => { AppBridge.sound-on = !AppBridge.sound-on; AppBridge.sound-toggled(); root.refocus(); }
 }

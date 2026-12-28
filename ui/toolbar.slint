@@ -1,4 +1,4 @@
-// The row along the top of the window: File, View and Preview menus, undo,
+// The row along the top of the window: File, View, Preview and Help menus, undo,
 // the three workspaces, and settings and help.
 
 import { Button } from "std-widgets.slint";
@@ -105,6 +105,26 @@ export component Toolbar inherits Rectangle {
                         title: tick(AppBridge.hw-decode) + "GPU decode";
                         activated => { AppBridge.hw-decode = !AppBridge.hw-decode; AppBridge.set-hw-decode(AppBridge.hw-decode); }
                     }
+                }
+            }
+        }
+        Rectangle {
+            HorizontalLayout {
+                Button {
+                    Tooltip { text: @markdown("About this app, keyboard shortcuts, new versions and reporting a problem"); }
+                    text: "Help ▾";
+                    clicked => { help-menu.show({ x: 0px, y: 34px }); }
+                }
+            }
+            help-menu := ContextMenuArea {
+                width: 0px;
+                height: 0px;
+                Menu {
+                    MenuItem { title: "About PaddleCompare"; activated => { SettingsBridge.about(); } }
+                    MenuItem { title: "Keyboard shortcuts    ?"; activated => { AppBridge.show-shortcuts = true; } }
+                    MenuSeparator { }
+                    MenuItem { title: "Look for a new version"; activated => { SettingsBridge.about(); SettingsBridge.look-for-updates(); } }
+                    MenuItem { title: "Report a problem…"; activated => { AppBridge.report-problem(); } }
                 }
             }
         }

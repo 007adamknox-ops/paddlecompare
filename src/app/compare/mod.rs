@@ -10,12 +10,12 @@ use std::cell::RefCell;
 use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use slint::{ComponentHandle, TimerMode};
 
 use super::convert::{model, path_commands, rgb, strings, sync_model, tick};
-use super::notes_ui::{NotesShown, drawn_notes, note_tick};
+use super::notes_ui::NotesShown;
+use super::sound_ui::Owner;
 use super::{Controller, format_seconds, next_shuttle, row, to_i32};
 use crate::metrics::{MetricsEvent, MetricsJob, MetricsSide};
 use crate::model::{
@@ -177,7 +177,14 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, bridge, on_remove_from_group, |c, i: i32| c
         .remove_from_group(i));
     on!(ctrl, bridge, on_tele_undo, |c| {
-        if c.end_replay() || c.voice_wipe(false) {
+        if c.end_replay() {
+            return;
+        }
+        if c.draws_in_note() {
+            c.take_back_in_note(false);
+            return;
+        }
+        if c.voice_wipe(false) {
             return;
         }
         c.state.borrow_mut().project.annotations.pop();
@@ -185,7 +192,14 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         c.refresh_compare_frame();
     });
     on!(ctrl, bridge, on_tele_clear, |c| {
-        if c.end_replay() || c.voice_wipe(true) {
+        if c.end_replay() {
+            return;
+        }
+        if c.draws_in_note() {
+            c.take_back_in_note(true);
+            return;
+        }
+        if c.voice_wipe(true) {
             return;
         }
         c.state.borrow_mut().project.annotations.clear();
@@ -254,6 +268,8 @@ impl Controller {
             let playing = c.shuttle != 0 || c.played_to == Some(c.master);
             playing.then(|| NotesPlaying {
                 speed: self.chosen_speed() * f64::from(c.shuttle.abs().max(1)),
+                paces: self.uses_paces(),
+                waited: self.notes_waited(Owner::Compare),
                 // Backwards or fast it goes past them.
                 freezes: (0..=1).contains(&c.shuttle) && !self.microphone_on(),
             })
@@ -295,6 +311,8 @@ impl Controller {
                 (true, Some(how)) => NotesShown::Playing(how),
                 (true, None) => NotesShown::Here,
             },
+            note_size: self.usual_note_size(),
+            paces: self.uses_paces(),
             annotations: b.get_show_annotations(),
             mirror_drawings: b.get_mirror_drawings(),
             stabilize: b.get_stabilize(),
@@ -415,8 +433,8 @@ impl Controller {
                 );
             }
         }
-        let notes = self.refresh_compared_notes(&opts).into_iter();
-        ticks.extend(notes.filter_map(|m| note_tick(norm(m))));
+        self.refresh_compared_notes(&opts);
+        self.refresh_compared_grips(&opts);
         let metric_kind = b.get_metric_kind();
         let (sparkline, drops) = sparkline(&st.compare.metrics, metric_kind, lo, span);
         ticks.extend(drops.into_iter().filter_map(|x| tick(x, 6)));
@@ -482,18 +500,21 @@ impl Controller {
         if self.is_marking() {
             opts = opts.for_marking();
         }
+        let open = self.open_note_shown();
+        let in_note = self.draws_in_note();
         let (mut bundle, range, master, fps, playing, moving, items) = {
             let mut st = self.state.borrow_mut();
             let range = st.shown().comparison_range(opts.timing);
             st.compare.master = st.compare.master.clamp(range.0, range.1);
             let st = &*st;
             let (master, project) = (st.compare.master, st.shown());
-            let draft = st.compare.tele_draft.clone().map(|shape| Annotation {
+            let draft = st.compare.tele_draft.clone().filter(|_| !in_note);
+            let draft = draft.map(|shape| Annotation {
                 shape,
                 clip: st.compare.tele_target.clip,
             });
             let drawings = st.drawings().iter().chain(&draft).collect();
-            let bundle = build_compare_frame_with(project, master, &opts, drawings);
+            let bundle = build_compare_frame_with(project, master, &opts, drawings, open.as_ref());
             // The lowest visible layer is the backdrop and always drawn at 100 %.
             let base = project.comparison.iter().position(|l| l.visible);
             let leader = project.zoom_leader();
@@ -566,7 +587,12 @@ impl Controller {
             wipe_line(&mut bundle.scene, &opts);
         }
         // Kept for pointer handling (which tile, which crop) without recomputing.
-        self.state.borrow_mut().compare.samples = bundle.samples.clone();
+        {
+            let compare = &mut self.state.borrow_mut().compare;
+            compare.samples.clone_from(&bundle.samples);
+            compare.warps = std::mem::take(&mut bundle.warps);
+        }
+        self.show_part_here();
         self.check_marking();
         self.show_marks(&mut bundle, &opts);
         self.show_export_size(bundle.canvas, bundle.enlarged);

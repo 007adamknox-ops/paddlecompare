@@ -25,7 +25,7 @@ Each page has a screenshot with numbered markers and a table saying what each nu
 
 1. [Main window and toolbar](reference/main-window.md): toolbar and menus, status bar, banners, theatre mode, pop-out viewer
 2. [Clip Editor](reference/clip-editor.md): bins, video, timeline, and the Clip, Course, Boat and Zoom pages
-3. [Overlay & Compare](reference/overlay-compare.md): the Layers, Sync, Quality, Export and Coach pages, the tool row and graphs
+3. [Overlay & Compare](reference/overlay-compare.md): the Layers, Sync, Quality, Coach and Export pages, the tool row and graphs
 4. [Leaderboard / Summary](reference/leaderboard.md)
 5. [Settings](reference/settings.md)
 6. [Keyboard shortcuts](reference/keyboard-shortcuts.md)

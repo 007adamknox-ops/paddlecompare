@@ -7,6 +7,7 @@ import { MarkField } from "../widgets/mark_field.slint";
 import { Theme } from "../theme.slint";
 import { FieldRow, EditorTab } from "rows.slint";
 import { NotesBox } from "notes_box.slint";
+import { SpeedPartsBox } from "../widgets/speed_parts.slint";
 import { ShapeBridge } from "../shape_bridge.slint";
 import { ShapePicker } from "../widgets/shape_picker.slint";
 
@@ -154,6 +155,7 @@ export component ClipTab inherits EditorTab {
     }
 
     NotesBox { refocus => { root.refocus(); } }
+    SpeedPartsBox { usable: EditorBridge.active-source >= 0; refocus => { root.refocus(); } }
 
     GroupBox {
         title: "Run Metadata";

@@ -1,5 +1,5 @@
 // Comparison left-hand panel: a page each for the layers, lining them up,
-// picture quality and exports.
+// picture quality, notes and exports.
 
 import { ScrollView } from "std-widgets.slint";
 import { CompareBridge } from "../bridge.slint";
@@ -20,15 +20,15 @@ export component CompareSidePanel inherits VerticalLayout {
 
     TabStrip {
         even: true;
-        tabs: ["Layers", "Sync", "Quality", "Export", "Coach"];
+        tabs: ["Layers", "Sync", "Quality", "Coach", "Export"];
         tips: [
             "Clips to compare, their order, opacity and blend, and clip groups",
             "Line runs up on a sync point, a sound or every gate; 2 s pauses",
             "PSNR, SSIM and VMAF, worst frames and frame types",
-            "Still, PDF report, videos and GIF",
             "Notes at moments of the runs, and spoken comments with drawings",
+            "Still, PDF report, videos and GIF",
         ];
-        marks: [false, CompareBridge.gate-lock || CompareBridge.pauses-enabled, false, CompareBridge.export-range-set, false];
+        marks: [false, CompareBridge.gate-lock || CompareBridge.pauses-enabled, false, false, CompareBridge.export-range-set];
         current: CompareBridge.side-tab;
         selected(i) => { CompareBridge.side-tab = i; root.refocus(); }
     }
@@ -41,8 +41,8 @@ export component CompareSidePanel inherits VerticalLayout {
             if CompareBridge.side-tab == 0: LayersPage { refocus => { root.refocus(); } }
             if CompareBridge.side-tab == 1: SyncPage { refocus => { root.refocus(); } }
             if CompareBridge.side-tab == 2: QualityPage { refocus => { root.refocus(); } }
-            if CompareBridge.side-tab == 3: ExportPage { refocus => { root.refocus(); } }
-            if CompareBridge.side-tab == 4: CoachPage { refocus => { root.refocus(); } }
+            if CompareBridge.side-tab == 3: CoachPage { refocus => { root.refocus(); } }
+            if CompareBridge.side-tab == 4: ExportPage { refocus => { root.refocus(); } }
         }
     }
 }

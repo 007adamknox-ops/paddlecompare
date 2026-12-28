@@ -1,7 +1,7 @@
 //! What notes do while the video plays: where it waits for them, and when
 //! which voice is heard. The same on screen and in an exported video.
 
-use super::{ClipCut, MomentNote, NoteVoice, Project, Timing};
+use super::{ClipCut, MomentNote, NoteVoice, Pace, Project, Timing};
 
 /// What happens when playback comes to a frame with notes.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -72,41 +72,65 @@ pub struct Said {
     pub voice: NoteVoice,
 }
 
-/// How an exported video goes on with the notes in it.
+/// One picture of an exported video.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Picture {
+    /// The frame of the comparison it shows.
+    pub frame: i64,
+    /// While the video waits there: for how many seconds it has.
+    pub waited: Option<f64>,
+    /// It goes on as fast as it was filmed, and so can be heard.
+    pub real: bool,
+}
+
+/// Pictures of an exported video that go on at one speed, or stand still.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shot {
+    /// The first of them in the video, and how many there are.
+    at: usize,
+    count: usize,
+    frame: i64,
+    /// `None` = it stands still.
+    speed: Option<f64>,
+}
+
+/// An exported video: which picture comes when, with the slow and fast parts
+/// and the notes in it.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct NotePlan {
-    /// Where the video waits: the picture there, counted without any waiting,
-    /// and for how many pictures more.
-    waits: Vec<(usize, usize)>,
+pub struct Reel {
+    shots: Vec<Shot>,
+    /// Pictures a second.
+    rate: f64,
     pub said: Vec<Said>,
 }
 
-impl NotePlan {
-    /// For the frames from `lo` to `hi`, of which the video shows `rate` a
-    /// second.
-    pub fn new(stops: &[NoteStop], (lo, hi): (i64, i64), rate: f64) -> Self {
-        let mut plan = Self::default();
-        let mut added = 0;
+impl Reel {
+    /// Of the frames from `lo` to `hi`, of which the video would show `rate` a
+    /// second, played at `chosen` speed.
+    pub fn new(
+        stops: &[NoteStop],
+        pace: &Pace,
+        (lo, hi): (i64, i64),
+        rate: f64,
+        chosen: f64,
+    ) -> Self {
+        let mut reel = Self {
+            rate,
+            ..Self::default()
+        };
+        let mut from = lo;
         // When the last voice is over.
         let mut quiet = 0.0f64;
-        let mut wait = |plan: &mut Self, picture: usize, until: f64| {
-            let now = (picture + added) as f64 / rate;
-            let n = ((until - now) * rate - 1e-6).ceil().max(0.0) as usize;
-            if n > 0 {
-                plan.waits.push((picture, n));
-                added += n;
-            }
-            now
-        };
         for stop in stops.iter().filter(|s| (lo..=hi).contains(&s.at)) {
-            let picture = (stop.at - lo) as usize;
-            let now = wait(&mut plan, picture, 0.0);
+            reel.play(pace, from, stop.at, chosen);
+            from = stop.at;
+            let now = reel.seconds();
             let mut until = now + stop.wait;
             for (voice, waits) in &stop.voices {
                 // Two at once could not be understood.
                 let from = now.max(quiet);
                 quiet = from + voice.seconds;
-                plan.said.push(Said {
+                reel.said.push(Said {
                     from,
                     voice: voice.clone(),
                 });
@@ -114,33 +138,76 @@ impl NotePlan {
                     until = until.max(quiet);
                 }
             }
-            wait(&mut plan, picture, until);
+            reel.wait(stop.at, until);
         }
-        // Nobody is cut short at the end.
-        if hi >= lo && !plan.said.is_empty() {
-            wait(&mut plan, (hi - lo) as usize, quiet);
+        if hi >= lo {
+            reel.play(pace, from, hi + 1, chosen);
+            // Nobody is cut short at the end.
+            reel.wait(hi, quiet);
         }
-        plan
+        reel
     }
 
-    /// How many pictures more the video has.
-    pub fn added(&self) -> usize {
-        self.waits.iter().map(|w| w.1).sum()
+    /// How many pictures it has.
+    pub fn len(&self) -> usize {
+        self.shots.last().map_or(0, |s| s.at + s.count)
     }
 
-    /// Which picture, counted without any waiting, is the `i`th of the video.
-    pub fn picture(&self, i: usize) -> usize {
-        let mut added = 0;
-        for (at, n) in &self.waits {
-            if i <= at + added {
-                break;
-            }
-            if i <= at + added + n {
-                return *at;
-            }
-            added += n;
+    fn seconds(&self) -> f64 {
+        self.len() as f64 / self.rate
+    }
+
+    fn add(&mut self, count: usize, frame: i64, speed: Option<f64>) {
+        if count > 0 {
+            let at = self.len();
+            self.shots.push(Shot {
+                at,
+                count,
+                frame,
+                speed,
+            });
         }
-        i - added
+    }
+
+    /// Goes on from frame `a` up to, and without, `b`.
+    fn play(&mut self, pace: &Pace, a: i64, b: i64, chosen: f64) {
+        for (a, b, speed) in pace.stretches(a, b, chosen) {
+            let count = ((b - a) as f64 / speed - 1e-6).ceil() as usize;
+            self.add(count, a, Some(speed));
+        }
+    }
+
+    /// Stands still at `frame` until so many seconds into the video.
+    fn wait(&mut self, frame: i64, until: f64) {
+        let count = ((until - self.seconds()) * self.rate - 1e-6)
+            .ceil()
+            .max(0.0);
+        self.add(count as usize, frame, None);
+    }
+
+    /// The `i`th picture.
+    pub fn picture(&self, i: usize) -> Picture {
+        let next = self.shots.partition_point(|s| s.at <= i);
+        let Some(shot) = next.checked_sub(1).and_then(|k| self.shots.get(k)) else {
+            return Picture {
+                frame: 0,
+                waited: None,
+                real: false,
+            };
+        };
+        let k = (i - shot.at).min(shot.count - 1) as f64;
+        match shot.speed {
+            Some(speed) => Picture {
+                frame: shot.frame + (k * speed + 1e-6) as i64,
+                waited: None,
+                real: speed == 1.0,
+            },
+            None => Picture {
+                frame: shot.frame,
+                waited: Some(k / self.rate),
+                real: false,
+            },
+        }
     }
 }
 
@@ -210,17 +277,23 @@ mod tests {
         assert_eq!(way(20, 9, Some((8, 25))), [0; 0]);
     }
 
-    /// Each picture of a video, as pairs of a picture and how often it comes.
-    fn pictures(plan: &NotePlan, count: usize) -> Vec<(usize, usize)> {
-        let mut out: Vec<(usize, usize)> = Vec::new();
-        for i in 0..count + plan.added() {
-            let p = plan.picture(i);
+    /// The frames of a video, as pairs of a frame and how often it comes.
+    fn frames(reel: &Reel) -> Vec<(i64, usize)> {
+        let mut out: Vec<(i64, usize)> = Vec::new();
+        for i in 0..reel.len() {
+            let p = reel.picture(i).frame;
             match out.last_mut() {
                 Some((last, n)) if *last == p => *n += 1,
                 _ => out.push((p, 1)),
             }
         }
-        assert!(out.iter().map(|o| o.0).eq(0..count), "all, in order");
+        out
+    }
+
+    /// The frames that come more than once.
+    fn repeated(reel: &Reel, all: std::ops::RangeInclusive<i64>) -> Vec<(i64, usize)> {
+        let mut out = frames(reel);
+        assert!(out.iter().map(|o| o.0).eq(all), "all, in order");
         out.retain(|o| o.1 > 1);
         out
     }
@@ -228,31 +301,78 @@ mod tests {
     #[test]
     fn a_video_waits_for_what_is_written_and_said() {
         // Ten pictures a second, from frame 100 to 149.
-        let plan = |notes: &[(i64, MomentNote)]| NotePlan::new(&stops(notes), (100, 149), 10.0);
-        let from = |p: &NotePlan| p.said.iter().map(|s| s.from).collect::<Vec<_>>();
+        let reel = |notes: &[(i64, MomentNote)]| {
+            Reel::new(&stops(notes), &Pace::default(), (100, 149), 10.0, 1.0)
+        };
+        let repeated = |r: &Reel| repeated(r, 100..=149);
+        let from = |r: &Reel| r.said.iter().map(|s| s.from).collect::<Vec<_>>();
 
-        let p = plan(&[(110, note("late", true, None))]);
-        assert_eq!(pictures(&p, 50), [(10, 31)]);
-        assert!(p.said.is_empty());
+        let r = reel(&[(110, note("late", true, None))]);
+        assert_eq!(repeated(&r), [(110, 31)]);
+        assert!(r.said.is_empty());
+        // It tells for how long, and then goes on.
+        let waited = |i| r.picture(i).waited;
+        assert_eq!([waited(9), waited(10)], [None, Some(0.0)]);
+        assert_eq!([waited(39), waited(40)], [Some(2.9), None]);
+        assert!(!r.picture(20).real && r.picture(40).real);
 
         // One voice while the video goes on, which the next one waits for.
-        let p = plan(&[
+        let r = reel(&[
             (100, note("", false, Some(2.0))),
             (110, note("", true, Some(1.5))),
             (140, note("", false, Some(0.5))),
         ]);
-        assert_eq!(from(&p), [0.0, 2.0, 6.5]);
-        assert_eq!(pictures(&p, 50), [(10, 26)]);
+        assert_eq!(from(&r), [0.0, 2.0, 6.5]);
+        assert_eq!(repeated(&r), [(110, 26)]);
 
         // The last word is heard to its end.
-        let p = plan(&[(145, note("", false, Some(2.0)))]);
-        assert_eq!(pictures(&p, 50), [(49, 17)]);
+        let r = reel(&[(145, note("", false, Some(2.0)))]);
+        assert_eq!(repeated(&r), [(149, 16)]);
 
         // Outside of what is exported there is nothing.
-        let p = plan(&[(99, note("a", true, None)), (150, note("b", true, None))]);
-        assert_eq!(p, NotePlan::default());
+        let r = reel(&[(99, note("a", true, None)), (150, note("b", true, None))]);
+        assert_eq!((repeated(&r), r.said.len()), (vec![], 0));
         // No picture at all.
-        assert_eq!(NotePlan::new(&[], (0, -1), 25.0).added(), 0);
+        assert_eq!(
+            Reel::new(&[], &Pace::default(), (0, -1), 25.0, 1.0).len(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_video_goes_slowly_and_quickly_where_it_says_so() {
+        let mut c = ClipCut::new(crate::model::ClipId(1), crate::model::SourceId(1));
+        c.out_frame = 100;
+        c.add_speed_part(10, 5, 0.25);
+        c.add_speed_part(20, 40, 4.0);
+        let pace = c.pace();
+        let reel = |stops: &[NoteStop], chosen| Reel::new(stops, &pace, (8, 62), 10.0, chosen);
+        let r = reel(&[], 1.0);
+        let slow = (10..15).map(|f| (f, 4));
+        let fast = (20..60).step_by(4).map(|f| (f, 1));
+        let want: Vec<_> = [(8, 1), (9, 1)]
+            .into_iter()
+            .chain(slow)
+            .chain((15..20).map(|f| (f, 1)))
+            .chain(fast)
+            .chain((60..=62).map(|f| (f, 1)))
+            .collect();
+        assert_eq!(frames(&r), want);
+        // Only what goes on as it was filmed is heard.
+        let real: Vec<_> = (0..r.len()).map(|i| r.picture(i)).collect();
+        assert!(
+            real.iter()
+                .all(|p| p.real == (pace.speed(p.frame, 1.0) == 1.0))
+        );
+
+        // All of it in slow motion.
+        let r = reel(&[], 0.5);
+        assert_eq!(frames(&r)[..3], [(8, 2), (9, 2), (10, 8)]);
+        assert!((0..r.len()).all(|i| !r.picture(i).real || r.picture(i).frame >= 20));
+
+        // A note in the slow part is there for as long as anywhere.
+        let r = reel(&stops(&[(12, note("late", true, None))]), 1.0);
+        assert_eq!(frames(&r)[4], (12, 34));
     }
 
     #[test]

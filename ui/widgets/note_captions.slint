@@ -1,51 +1,127 @@
-// Notes over the video, in boxes at the bottom of the part of the picture they
-// belong to. Exports draw them with the same measures: src/export/raster.rs.
+// Notes over the video, in boxes: at the bottom of the part of the picture they
+// belong to, or where they were dragged. Exports draw them with the same
+// measures: src/export/raster.rs.
 
-import { NoteArea } from "../notes_bridge.slint";
+import { NoteArea, NoteText } from "../notes_bridge.slint";
+
+component NoteBox inherits Rectangle {
+    in property <NoteText> note;
+    in property <length> usual;     // letters of a medium note
+    in property <bool> movable;
+    // How far it was dragged, until it is let go.
+    out property <length> dx;
+    out property <length> dy;
+    callback dropped();
+    property <length> size: usual * note.factor;
+
+    background: #000000cd;
+    border-width: movable && touch.has-hover ? 1px : 0px;
+    border-color: white;
+    HorizontalLayout {
+        padding-right: 0.45 * size;
+        spacing: 0.45 * size;
+        Rectangle { width: 0.25 * size; background: note.color; }
+        if note.who != "": VerticalLayout {
+            padding-top: 0.2 * size;
+            Text {
+                text: note.who;
+                color: note.color;
+                font-size: size;
+                font-weight: 700;
+            }
+        }
+        VerticalLayout {
+            padding-top: 0.2 * size;
+            padding-bottom: 0.25 * size;
+            Text {
+                text: note.text;
+                color: white;
+                font-size: size;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+        }
+    }
+    touch := TouchArea {
+        enabled: root.movable;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        moved => {
+            root.dx += self.mouse-x - self.pressed-x;
+            root.dy += self.mouse-y - self.pressed-y;
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && (root.dx != 0 || root.dy != 0) {
+                root.dropped();
+                root.dx = 0;
+                root.dy = 0;
+            }
+        }
+    }
+}
 
 export component NoteCaptions inherits Rectangle {
     in property <[NoteArea]> areas;
     // Bigger text (the pop-out viewer on a TV).
     in property <length> least: 13px;
+    // They can be dragged somewhere else.
+    in property <bool> movable;
+    // Where the middle of a note is now, in its area (0..1).
+    callback moved(NoteText, float, float);
 
-    for area in areas: VerticalLayout {
+    for area in areas: Rectangle {
         property <length> size: max(root.least, min(self.height, 0.75 * self.width) * 0.034);
         x: area.x * root.width;
         y: area.y * root.height;
         width: area.w * root.width;
         height: area.h * root.height;
-        alignment: end;
-        spacing: 0.3 * size;
-        padding-bottom: 0.6 * size;
-        for note in area.notes: HorizontalLayout {
-            alignment: center;
-            padding-left: 0.03 * area.w * root.width;
-            padding-right: self.padding-left;
-            Rectangle {
-                background: #000000cd;
-                HorizontalLayout {
-                    padding-right: 0.45 * size;
-                    spacing: 0.45 * size;
-                    Rectangle { width: 0.25 * size; background: note.color; }
-                    if note.who != "": VerticalLayout {
-                        padding-top: 0.2 * size;
-                        Text {
-                            text: note.who;
-                            color: note.color;
-                            font-size: size;
-                            font-weight: 700;
+
+        VerticalLayout {
+            alignment: end;
+            spacing: 0.3 * size;
+            padding-bottom: 0.6 * size;
+            for note in area.notes: line := HorizontalLayout {
+                alignment: center;
+                padding-left: 0.03 * area.w * root.width;
+                padding-right: self.padding-left;
+                Rectangle {
+                    // The box moves inside its place, so nothing else does.
+                    HorizontalLayout {
+                        padding-left: low.dx;
+                        padding-right: -low.dx;
+                        padding-top: low.dy;
+                        padding-bottom: -low.dy;
+                        low := NoteBox {
+                            note: note;
+                            usual: size;
+                            movable: root.movable;
+                            dropped => {
+                                root.moved(note,
+                                    (low.absolute-position.x - root.absolute-position.x + low.width / 2 - area.x * root.width) / (area.w * root.width),
+                                    (low.absolute-position.y - root.absolute-position.y + low.height / 2 - area.y * root.height) / (area.h * root.height));
+                            }
                         }
                     }
-                    VerticalLayout {
-                        padding-top: 0.2 * size;
-                        padding-bottom: 0.25 * size;
-                        Text {
-                            text: note.text;
-                            color: white;
-                            font-size: size;
-                            font-weight: 700;
-                            wrap: word-wrap;
-                        }
+                }
+            }
+        }
+        for note in area.placed: spot := Rectangle {
+            property <length> left: note.x * parent.width - high.width / 2;
+            property <length> top: note.y * parent.height - high.height / 2;
+            // All of it stays in the picture.
+            x: max(0px, min(parent.width - high.width, left)) - (self.width - high.width) / 2 + high.dx;
+            y: max(0px, min(parent.height - high.height, top)) + high.dy;
+            width: 0.6 * parent.width;
+            height: lay.preferred-height;
+            lay := HorizontalLayout {
+                alignment: center;
+                high := NoteBox {
+                    note: note;
+                    usual: size;
+                    movable: root.movable;
+                    dropped => {
+                        root.moved(note,
+                            (spot.x + spot.width / 2) / (area.w * root.width),
+                            (spot.y + spot.height / 2) / (area.h * root.height));
                     }
                 }
             }

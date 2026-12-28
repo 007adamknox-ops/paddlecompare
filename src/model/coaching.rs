@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Annotation, ClipCut, ClipId, ComparisonLayer, FrameRate, LayerSample, Project, Shapes,
-    SourceId, Timing,
+    Annotation, ClipCut, ClipId, ComparisonLayer, FrameRate, LayerSample, Pace, Project, Pt,
+    Shapes, SourceId, TelestratorShape, Timing,
 };
 
 /// A remark at one frame of a clip's own video, so that it stays with the
@@ -27,6 +27,51 @@ pub struct MomentNote {
     /// Spoken as well, or instead of written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<NoteVoice>,
+    /// Drawn on the clip's own picture, in the order in which it was drawn.
+    /// It draws itself again while the note shows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawings: Vec<TelestratorShape>,
+    /// How large its text is; `None` = as the user has all notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<NoteSize>,
+    /// Where the middle of its text is in the picture that is shown, `0..=1`;
+    /// `None` = at the bottom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Pt>,
+}
+
+/// How large the text of a note is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    VeryLarge,
+}
+
+impl NoteSize {
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::VeryLarge];
+
+    /// By its position in the lists of the window.
+    pub fn from_index(i: i32) -> Option<Self> {
+        Self::ALL.get(usize::try_from(i).ok()?).copied()
+    }
+
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+
+    /// How many times as large as a medium one.
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Small => 0.75,
+            Self::Medium => 1.0,
+            Self::Large => 1.5,
+            Self::VeryLarge => 2.1,
+        }
+    }
 }
 
 /// The spoken part of a note.
@@ -61,10 +106,23 @@ const NOTES_AT_ONCE: usize = 3;
 /// How the video goes on while notes are to be seen in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NotesPlaying {
-    /// Seconds of the run per second.
+    /// Seconds of the run per second, apart from slow and fast parts.
     pub speed: f64,
+    /// Whether there are slow and fast parts.
+    pub paces: bool,
     /// Whether it waits at the notes that say so.
     pub freezes: bool,
+    /// For how many seconds it has been waiting where it is.
+    pub waited: f64,
+}
+
+/// A note that is to be seen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeenNote<'a> {
+    pub note: &'a MomentNote,
+    /// For how long it has shown, in seconds; infinite where the video stands
+    /// still, and everything of the note is there.
+    pub since: f64,
 }
 
 impl MomentNote {
@@ -78,19 +136,61 @@ impl MomentNote {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.voice.is_none()
+        self.text.trim().is_empty() && self.voice.is_none() && self.drawings.is_empty()
+    }
+
+    /// How long drawing all of it takes by hand, in seconds.
+    pub fn pen_seconds(&self) -> f64 {
+        self.drawings
+            .iter()
+            .map(TelestratorShape::pen_seconds)
+            .sum()
+    }
+
+    /// What is drawn of it `since` seconds after it came up. All of it is there
+    /// well before the note goes.
+    pub fn drawn(&self, since: f64) -> Vec<TelestratorShape> {
+        const SHARE: f64 = 0.7;
+        let all = self.pen_seconds();
+        let quicker = (all / (SHARE * self.shown_for()).max(0.1)).max(1.0);
+        let mut left = since * quicker;
+        let mut out = Vec::new();
+        for shape in &self.drawings {
+            if left <= 0.0 {
+                break;
+            }
+            let takes = shape.pen_seconds();
+            out.push(shape.part(left / takes));
+            left -= takes;
+        }
+        out
+    }
+
+    /// Whether the picture of the note still changes `since` seconds after it
+    /// came up.
+    pub fn is_drawing(&self, since: f64) -> bool {
+        !self.drawings.is_empty() && since < self.shown_for()
     }
 
     /// How long it stays on screen if nothing else was chosen: as long as the
-    /// voice speaks, else long enough to notice and read it.
-    pub fn time_by_itself(text: &str, voice: Option<f64>) -> f64 {
+    /// voice speaks, else long enough to notice and read it. With something
+    /// drawn, which takes `pen` seconds, there is time to look at that.
+    pub fn time_by_itself(text: &str, voice: Option<f64>, pen: f64) -> f64 {
         /// Letters read in a second, slowly.
         const READ: f64 = 14.0;
-        voice.unwrap_or_else(|| {
-            let read = 1.5 + text.trim().chars().count() as f64 / READ;
-            // In halves, as it can be chosen.
-            ((read * 2.0).ceil() / 2.0).clamp(3.0, 15.0)
-        })
+        /// For the finished drawing, in seconds.
+        const LOOK: f64 = 2.0;
+        // In halves, as it can be chosen.
+        let halves = |s: f64| (s * 2.0).ceil() / 2.0;
+        let looked = if pen > 0.0 {
+            halves(pen + LOOK).min(30.0)
+        } else {
+            0.0
+        };
+        let read = 1.5 + text.trim().chars().count() as f64 / READ;
+        voice
+            .unwrap_or_else(|| halves(read).clamp(3.0, 15.0))
+            .max(looked)
     }
 
     /// How long it stays on screen, in seconds. Never less than it is spoken.
@@ -100,7 +200,7 @@ impl MomentNote {
             Some(s) => s
                 .clamp(NOTE_TIMES.0, NOTE_TIMES.1)
                 .max(voice.unwrap_or(0.0)),
-            None => Self::time_by_itself(&self.text, voice),
+            None => Self::time_by_itself(&self.text, voice, self.pen_seconds()),
         }
     }
 }
@@ -151,23 +251,25 @@ impl Project {
     }
 }
 
-/// Those of `notes` to be seen while playing at `frame`, which may be between
-/// two frames or past the ends of the clip. `waits` says whether the video is
-/// at a note for which it waits.
+/// Those of `notes`, each with the frame at which it comes, to be seen while
+/// playing at `here`. `pace` and `fps` are those of the same frames.
 pub fn notes_playing<'a>(
-    notes: impl Iterator<Item = &'a MomentNote>,
-    frame: f64,
+    notes: impl Iterator<Item = (i64, &'a MomentNote)>,
+    here: i64,
     fps: FrameRate,
+    pace: &Pace,
     how: NotesPlaying,
-    waits: impl Fn(&MomentNote) -> bool,
-) -> Vec<&'a MomentNote> {
+) -> Vec<SeenNote<'a>> {
     let mut shown: Vec<_> = notes
-        .filter(|n| {
-            if n.freeze && how.freezes {
-                return waits(n);
+        .filter_map(|(at, note)| {
+            if note.freeze && how.freezes {
+                let since = how.waited;
+                return (at == here).then_some(SeenNote { note, since });
             }
-            let last = n.shown_for() * how.speed * fps.as_f64();
-            (-0.5..last).contains(&(frame - n.frame as f64))
+            let since = pace.seconds(at, here, fps, how.speed);
+            (0.0..note.shown_for())
+                .contains(&since)
+                .then_some(SeenNote { note, since })
         })
         .collect();
     shown.drain(..shown.len().saturating_sub(NOTES_AT_ONCE));
@@ -213,27 +315,25 @@ impl Project {
         master: i64,
         timing: Timing,
         playing: Option<NotesPlaying>,
-    ) -> Vec<&MomentNote> {
+    ) -> Vec<SeenNote<'_>> {
         let Some(clip) = self.clip(layer.clip_id) else {
             return Vec::new();
         };
-        let Some(fps) = self.clip_source(clip).map(|s| s.fps) else {
-            return Vec::new();
-        };
+        let at = |n: &MomentNote| self.note_master(layer, n, timing);
         if let Some(how) = playing {
-            // The clip's time goes on while its first or last frame is held.
-            let frame = clip.sync_frame as f64 + sample.clip_seconds * fps.as_f64();
-            return notes_playing(clip.kept_notes(), frame, fps, how, |n| {
-                self.note_master(layer, n, timing) == Some(master)
-            });
+            let pace = match clip.kept_notes().next() {
+                Some(_) if how.paces => self.pace(timing),
+                _ => Pace::default(),
+            };
+            let notes = clip.kept_notes().filter_map(|n| Some((at(n)?, n)));
+            return notes_playing(notes, master, self.master_fps(), &pace, how);
         }
         // Between clips of different frame rates, a note's own frame may
         // never be shown: it is then at the comparison frame nearest to it.
+        let since = f64::INFINITY;
         clip.kept_notes()
-            .filter(|n| {
-                (n.frame == sample.frame && !sample.held)
-                    || self.note_master(layer, n, timing) == Some(master)
-            })
+            .filter(|n| (n.frame == sample.frame && !sample.held) || at(n) == Some(master))
+            .map(|note| SeenNote { note, since })
             .collect()
     }
 }
@@ -779,7 +879,9 @@ pub mod tests {
     fn a_note_shows_at_its_moment_and_a_little_longer_while_playing() {
         const REAL: NotesPlaying = NotesPlaying {
             speed: 1.0,
+            paces: true,
             freezes: true,
+            waited: 0.0,
         };
         let mut p = two_runs();
         p.clips[0].set_note(200, "at the last frame");
@@ -803,9 +905,71 @@ pub mod tests {
         let many: Vec<MomentNote> = (0..10)
             .map(|frame| MomentNote::written(frame, "x"))
             .collect();
-        let shown = notes_playing(many.iter(), 8.0, FrameRate::new(25, 1), REAL, |_| false);
-        let frames: Vec<u64> = shown.iter().map(|n| n.frame).collect();
+        let all = || many.iter().map(|n| (n.frame as i64, n));
+        let (fps, even) = (FrameRate::new(25, 1), Pace::default());
+        let shown = notes_playing(all(), 8, fps, &even, REAL);
+        let frames: Vec<u64> = shown.iter().map(|n| n.note.frame).collect();
         assert_eq!(frames, [6, 7, 8]);
+        assert_eq!([shown[0].since, shown[2].since], [2.0 / 25.0, 0.0]);
+
+        // In a slow part it is gone after as long, but fewer frames.
+        p.clips[0].set_note(60, "late");
+        p.clips[0].add_speed_part(60, 100, 0.25);
+        let seen = |master, playing| {
+            let layer = &p.comparison[0];
+            let sample = p.layer_sample(layer, master, timing).expect("sample");
+            p.layer_notes(layer, &sample, master, timing, playing).len()
+        };
+        let plain = NotesPlaying {
+            paces: false,
+            ..REAL
+        };
+        assert_eq!([50, 68, 69].map(|m| seen(m, Some(REAL))), [1, 1, 0]);
+        assert_eq!(
+            [50, 69, 124, 125].map(|m| seen(m, Some(plain))),
+            [1, 1, 1, 0]
+        );
+    }
+
+    #[test]
+    fn what_is_drawn_in_a_note_draws_itself() {
+        let color = [255, 0, 0];
+        let (from, to) = (Pt::new(0.1, 0.1), Pt::new(0.5, 0.1));
+        let mut n = MomentNote::written(5, "");
+        assert!(n.is_empty());
+        n.drawings = vec![
+            TelestratorShape::Line { from, to, color },
+            TelestratorShape::Point { at: to, color },
+            TelestratorShape::Arrow { from, to, color },
+        ];
+        assert!(!n.is_empty());
+        // 0.7 s, 0.3 s and 0.7 s, and then time to look at it.
+        assert_eq!(n.shown_for(), 4.0);
+        assert!(n.drawn(0.0).is_empty());
+        let end = |shapes: &[TelestratorShape]| match shapes.last() {
+            Some(TelestratorShape::Line { to, .. } | TelestratorShape::Arrow { to, .. }) => to.x,
+            _ => 0.0,
+        };
+        let half = n.drawn(0.35);
+        assert!(
+            half.len() == 1 && (end(&half) - 0.3).abs() < 1e-3,
+            "{half:?}"
+        );
+        let last = n.drawn(1.35);
+        assert!(
+            last.len() == 3 && (end(&last) - 0.3).abs() < 1e-3,
+            "{last:?}"
+        );
+        for since in [1.71, 4.0, f64::INFINITY] {
+            assert_eq!(n.drawn(since), n.drawings);
+        }
+        assert!(n.is_drawing(0.5) && !n.is_drawing(f64::INFINITY));
+        // Shown for a moment only, it is quicker: all is there in time.
+        n.seconds = Some(1.0);
+        assert!(n.drawn(0.5).len() == 3 && n.drawn(0.71) == n.drawings);
+        // It is seen as long as somebody speaks, and the other way round.
+        assert_eq!(MomentNote::time_by_itself("", Some(9.0), 1.7), 9.0);
+        assert_eq!(MomentNote::time_by_itself("", Some(1.0), 1.7), 4.0);
     }
 
     #[test]
@@ -846,6 +1010,30 @@ pub mod tests {
             assert_eq!(there.clips[0].moment_notes.len(), 1);
             p.clips[0].moment_notes[0] = plain;
         }
+        // And what came with 0.4.0 in 0.3.0.
+        for change in [
+            |n: &mut MomentNote| n.size = Some(NoteSize::Large),
+            |n: &mut MomentNote| n.place = Some(Pt::new(0.2, 0.3)),
+            |n: &mut MomentNote| {
+                n.drawings.push(TelestratorShape::Point {
+                    at: Pt::new(0.2, 0.3),
+                    color: [1, 2, 3],
+                });
+            },
+        ] {
+            let plain = p.clips[0].moment_notes[0].clone();
+            change(&mut p.clips[0].moment_notes[0]);
+            assert_eq!((version(&p), p.app_needed()), (7.into(), "0.4.0"));
+            let there = Project::load(&file).expect("opens");
+            assert_eq!(there.clips[0].moment_notes, p.clips[0].moment_notes);
+            p.clips[0].moment_notes[0] = plain;
+        }
+        p.clips[0].out_frame = 90;
+        p.clips[0].add_speed_part(3, 40, 0.25);
+        assert_eq!(version(&p), 7);
+        let there = Project::load(&file).expect("opens");
+        assert_eq!(there.clips[0].speed_parts, p.clips[0].speed_parts);
+        p.clips[0].speed_parts.clear();
         p.clips[0].moment_notes.clear();
         p.clips[1].run.official = Some(OfficialResult {
             seconds: Some(52.87),

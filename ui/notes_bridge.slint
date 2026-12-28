@@ -1,5 +1,7 @@
 // Between the window and src/app/notes_ui.rs: remarks at moments of a run.
 
+import { TeleTool } from "bridge.slint";
+
 export struct NoteItem {
     // Clip it belongs to, and the frame of that clip's video.
     clip: int,
@@ -26,11 +28,20 @@ export struct NoteRun {
     can: bool,
 }
 
-// Notes over the video: at the bottom of a part of the picture (0..1).
+// Notes over the video, in a part of the picture (0..1): at its bottom, or
+// where they were dragged.
 export struct NoteText {
     who: string,
     text: string,
     color: color,
+    // How many times as large as a medium one.
+    factor: float,
+    // Where its middle is (0..1 of the part), if it has a place of its own.
+    x: float,
+    y: float,
+    // Which note it is: its clip (0 = the one being cut) and frame there.
+    clip: int,
+    frame: int,
 }
 export struct NoteArea {
     x: float,
@@ -38,6 +49,7 @@ export struct NoteArea {
     w: float,
     h: float,
     notes: [NoteText],
+    placed: [NoteText],
 }
 
 export global NotesBridge {
@@ -63,7 +75,7 @@ export global NotesBridge {
     in-out property <bool> freeze;
     // How long it shows; empty for as long as it takes to read or hear.
     in-out property <string> seconds;
-    pure callback time-by-itself(string, float) -> string;
+    pure callback time-by-itself(string, float, float) -> string;
     // Its voice: how long that is (0 = none), and one being recorded.
     in property <float> voice-seconds;
     in property <string> voice-length;
@@ -77,6 +89,26 @@ export global NotesBridge {
     callback stop-recording();
     callback listen();
     callback remove-voice();
+    // How large its text is: 0 as all notes, then small to very large. All
+    // notes without a size of their own have the usual one (0 = small).
+    in-out property <int> text-size;
+    in-out property <int> usual-size: 1;
+    in property <[string]> sizes: ["Small", "Medium", "Large", "Very large"];
+    callback usual-size-chosen();
+    // Its text was dragged away from the bottom, and back there.
+    in property <bool> placed;
+    callback text-moved(NoteText, float, float);
+    callback to-bottom();
+    // What is typed or chosen changed: the video shows it at once.
+    callback edited();
+    // Drawing in it: how many shapes, and how long drawing them takes. The pen
+    // is the Clip Editor's; the comparison has its own.
+    in property <int> drawn;
+    in property <float> drawing-seconds;
+    in property <TeleTool> pen;
+    callback choose-pen(TeleTool);
+    callback undo-drawing();
+    callback clear-drawing();
     in property <[NoteRun]> runs;
     in property <int> run;
     // Raised to give the open field the keyboard.

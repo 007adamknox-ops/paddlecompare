@@ -37,7 +37,8 @@ comparison.
 
 **Playback**
 - Frame by frame, forwards and backwards
-- Slow motion in the comparison: 0.1×, 0.25× and 0.5×, with the sound at its normal pitch
+- Slow motion in the comparison: 0.1×, 0.25× and 0.5×
+- Slow or fast parts, from 1/10 to 4 times the speed: slow down for the gate, hurry through the rest
 - Loop a whole run, or just one section or gate
 - Zoom and pan, full-window theatre mode, and a second window for a TV or projector
 
@@ -74,11 +75,13 @@ comparison.
 
 **Coaching**
 - Draw lines, arrows, circles, angles, distances and text on the video
-- Written or spoken notes at any moment, which can freeze the video
+- Notes at any moment, written, spoken or drawn, which can freeze the video
+- Notes in the size you like: drag the text on the video, and the note along the timeline
 - Voice-over: talk and draw while the video plays, then send it as a video
 
 **Export and share**
 - Video (MP4) with sound, also in slow motion or as a small file for phones
+- Separate volumes for the videos and your voice
 - Pictures, GIFs, PDF reports and spreadsheets (CSV)
 - Share a project and its videos as one file
 
