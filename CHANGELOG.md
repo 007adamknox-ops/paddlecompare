@@ -2,7 +2,7 @@
 
 What changed for people who use PaddleCompare, newest first.
 
-## 0.4.0 (29 December 2026)
+## 0.4.0 (28 December 2026)
 
 Seven things a coach asked for after trying 0.3.0.
 
