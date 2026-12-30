@@ -21,6 +21,7 @@ The drawing tools are in the **Draw** group of the tool row, above the video in 
    - **Circle** (`T`): drag from the centre outwards, for example round a wave or a rock.
    - **Angle** (`Y`): click one arm, then the vertex, then the other arm. The angle is written at the vertex; use it for paddle shaft, trunk lean or boat angle.
    - **Text** (`U`): type your text in the box that appears beside the tools, then click on the video where it should go.
+   - **Arc** (`I`): click where it starts, click where it ends, then move the pointer to bend it and click again. It has an arrow at its end, for example for the line round a gate.
    - **Distance** (`M`): drag between two points. Shows metres when the spot is calibrated.
 3. Press `Esc` to put the pen down.
 
@@ -40,7 +41,9 @@ A drawing stays on the picture. A **note** belongs to one moment of one run and 
 
 1. Go to the moment, for example a late stroke before gate 3, and press `A`.
 2. With more than one run on screen, click the paddler the note is about.
-3. Type what you see, such as *late on the left stroke*, and press `Enter`.
+3. Type what you see, such as *late on the left stroke*, and click **Save note** or press `Ctrl+Enter`. `Enter` begins a new line.
+
+To write in more than one place, click **+ Text**. Every text has a size and a place of its own.
 
 To say it instead, click **● Record voice** in the same field, speak, and click **■ Stop**.
 
@@ -50,7 +53,7 @@ Does the text cover the boat? Drag it somewhere else on the video. **Text** in t
 
 **Video: Freezes** makes the video wait at that picture while the note shows or your voice is heard, and then go on by itself. With **Keeps playing** the run goes on meanwhile. The app works out how long a note needs; type your own seconds in **Shows for** if you want more time to talk about it.
 
-All notes are listed on the **Coach** page. Click one to go there, or step through them with `,` and `.`. To move one to another moment, drag its pink handle on the timeline. They also show in videos you export, in the PDF report, and in a project you share.
+All notes are listed on the **Coach** page. Click one to go there, or step through them with `,` and `.`. To move one to another moment, drag its dot on the timeline. The dot has the colour of its note in the list. While you drag the playhead, each note shows for as long as it lasts. They also show in videos you export, in the PDF report, and in a project you share.
 
 ## 3. Slow down the part that matters
 
@@ -60,7 +63,7 @@ All notes are listed on the **Coach** page. Click one to go there, or step throu
 
 Is it hard to grab? Turn the mouse wheel over the timeline, or click **+** under it, to zoom in. **All** shows the whole timeline again.
 
-All runs slow down together there, while the clock keeps the real race time. With *2×* or *4×* you hurry through a part instead. Exports have the parts in them too. More about it: [Slow and fast parts](../reference/overlay-compare.md#slow-and-fast-parts).
+All runs slow down together there, while the clock keeps the real race time. With *2×* or *4×* you hurry through a part instead. Exports have the parts in them too. For a whole video in slow motion, pick the speed under **Slow part ▾ → All of the runs**. More about it: [Slow and fast parts](../reference/overlay-compare.md#slow-and-fast-parts).
 
 ## 4. Talk a paddler through it
 
@@ -97,13 +100,13 @@ All export buttons are on the **Export** page of the left-hand panel. Each asks 
 | Button | What you get |
 |---|---|
 | **Still (PNG)…** | The current frame as a picture. |
-| **Video (MP4)…** | The comparison as a full-quality H.264 video with sound. Choose **1×**, **½×** or **¼×** first for normal speed or slow motion. In slow motion the video itself is silent; voice notes are still heard. |
+| **Video (MP4)…** | The comparison as a full-quality H.264 video with sound. Slow parts are in it; there the video itself is silent, and voice notes are still heard. |
 | **For phones (MP4)…** | A small 720p video for WhatsApp, Instagram or email. |
 | **GIF…** | A short animated GIF. Keep the In / Out range short. Needs the `ffmpeg` program. |
 | **Report (PDF)…** | A report with a still, split times and speed graphs, and the notes of each run. |
 | **Batch: comparison + each layer…** | Pick a folder. The comparison and each layer on its own are exported as separate videos, one after another. |
 
-**Sound** on the same page sets how loud the videos and the voices are. Drag **Video sound** all the way to the left to hear only yourself.
+**Sound in exported videos** on the same page follows the sound button **🔊** under the video. Switch it off and your videos have no sound at all. Below it you set how loud the videos and the voices are: drag **Video sound** all the way to the left to hear only yourself.
 
 While an export runs, the status bar at the bottom shows its progress and a **Cancel** button, and you can keep working. Exports always use the original full-quality video, whatever the preview quality is set to.
 
