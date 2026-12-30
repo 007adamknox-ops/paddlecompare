@@ -7,9 +7,10 @@ use std::time::Duration;
 use slint::ComponentHandle;
 
 use super::compare::CompareOpts;
-use super::convert::{model, rgb, same_rows};
+use super::convert::{color, model, rgb, same_rows};
 use super::sound_ui::Owner;
 use super::{Controller, format_seconds, row, to_i32};
+use crate::export::Volumes;
 use crate::model::{ClipCut, ClipId, NoteSize, Pace, SPEEDS};
 use crate::{
     AppWindow, NotesBridge, SettingsBridge, SpeedBridge, SpeedPartItem, TimelineBand, TimelineGrip,
@@ -26,6 +27,7 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     let b = ui.global::<SpeedBridge>();
     on!(ctrl, b, on_toggled, |c| c.speeds_changed());
     on!(ctrl, b, on_add, |c, speed| c.speed_here(speed));
+    on!(ctrl, b, on_whole, |c, speed| c.whole_speed(speed));
     on!(ctrl, b, on_edge, |c, start| c.end_part_here(start));
     on!(ctrl, b, on_remove_here, |c| {
         if let Some((clip, i)) = c.part_here() {
@@ -74,6 +76,24 @@ fn band(from: f64, to: f64, speed: f64, names: &[slint::SharedString]) -> Timeli
     }
 }
 
+/// Parts of several runs that lie over each other say their speed once, on the
+/// longest.
+fn say_once(bands: &mut [TimelineBand]) {
+    let Some((new, before)) = bands.split_last_mut() else {
+        return;
+    };
+    for b in before {
+        if b.label == new.label && b.from < new.to && new.from < b.to {
+            let shorter = if new.to - new.from > b.to - b.from {
+                b
+            } else {
+                &mut *new
+            };
+            shorter.label = slint::SharedString::default();
+        }
+    }
+}
+
 /// The part of `clip` at `frame`.
 fn part_at(clip: &ClipCut, frame: u64) -> Option<usize> {
     let parts = clip.speed_parts.iter();
@@ -101,10 +121,13 @@ impl Controller {
     }
 
     #[cfg_attr(not(feature = "ffmpeg"), allow(dead_code))]
-    pub(super) fn volumes(&self) -> (f32, f32) {
-        self.ui.upgrade().map_or((1.0, 1.0), |ui| {
+    pub(super) fn volumes(&self) -> Volumes {
+        self.ui.upgrade().map_or_else(Volumes::default, |ui| {
             let s = ui.global::<SettingsBridge>();
-            (s.get_video_volume(), s.get_voice_volume())
+            Volumes {
+                videos: s.get_video_volume(),
+                voices: s.get_voice_volume(),
+            }
         })
     }
 
@@ -143,7 +166,12 @@ impl Controller {
 
     /// Changes the clip (`None`: the one being cut) wherever it is held.
     fn change_parts(&self, clip: Option<ClipId>, change: impl Fn(&mut ClipCut)) {
-        {
+        self.change_all_parts(&[clip], change);
+    }
+
+    /// The same for several, in one step that can be undone.
+    fn change_all_parts(&self, clips: &[Option<ClipId>], change: impl Fn(&mut ClipCut)) {
+        for &clip in clips {
             let mut st = self.state.borrow_mut();
             let st = &mut *st;
             if st.editor.editing == clip {
@@ -162,7 +190,7 @@ impl Controller {
                 change(c);
             }
         }
-        if clip.is_some() {
+        if clips.iter().any(Option::is_some) {
             self.mark_dirty();
         }
         self.speeds_changed();
@@ -242,6 +270,48 @@ impl Controller {
         self.set_status(match added {
             Some(()) => "New part of 2 seconds: drag its ends on the timeline",
             None => "There is no run here to slow down: go to a moment inside it",
+        });
+    }
+
+    /// All of the clip in the Clip Editor, or of the compared runs, has this
+    /// speed, instead of the parts that were there.
+    fn whole_speed(&self, speed: i32) {
+        if self.end_replay() {
+            return;
+        }
+        let Some(speed) = row(speed).and_then(|i| SPEEDS.get(i)).copied() else {
+            return;
+        };
+        let editor = self.current_tab() == 0;
+        let mut clips: Vec<Option<ClipId>> = {
+            let st = self.state.borrow();
+            if editor {
+                st.editor.active.iter().map(|_| st.editor.editing).collect()
+            } else {
+                let shown = st.project.comparison.iter().filter(|l| l.visible);
+                shown.map(|l| Some(l.clip_id)).collect()
+            }
+        };
+        clips.sort_unstable();
+        clips.dedup();
+        if clips.is_empty() {
+            self.set_status("There is no run here to slow down");
+            return;
+        }
+        let parts = |c: &ClipCut| c.speed_parts.len();
+        let before = clips.iter().filter_map(|c| self.with_clip(*c, parts));
+        let replaced = before.sum::<usize>() > 0;
+        self.change_all_parts(&clips, |c| c.set_whole_speed(speed));
+        let what = match (editor, clips.len()) {
+            (true, _) => "The whole clip has",
+            (false, 1) => "The whole run has",
+            (false, _) => "All of the runs have",
+        };
+        let undo = crate::sys::ctrl!("Z");
+        self.set_status(if replaced {
+            format!("{what} this speed now, instead of the parts before ({undo} brings them back)")
+        } else {
+            format!("{what} this speed now")
         });
     }
 
@@ -338,6 +408,7 @@ impl Controller {
     /// frame of the video.
     pub(super) fn refresh_clip_parts(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let pace = self.pace_of(Owner::Editor);
         let b = ui.global::<SpeedBridge>();
         let names: Vec<_> = slint::Model::iter(&b.get_speeds()).collect();
         let (items, bands, grips, here) = {
@@ -357,6 +428,7 @@ impl Controller {
                 item,
                 layer: -1,
                 label: label.into(),
+                ..TimelineGrip::default()
             };
             let (mut items, mut bands, mut grips) = (Vec::new(), Vec::new(), Vec::new());
             for (i, p) in ed.draft.speed_parts.iter().enumerate() {
@@ -380,7 +452,12 @@ impl Controller {
                 grips.push(grip(p.to, END, to_i32(i), END_TIP.into()));
             }
             for n in &ed.draft.moment_notes {
-                grips.push(grip(n.frame, NOTE, to_i32(n.frame), note_tip("", &n.text)));
+                let gone = n.gone_at(n.frame as i64, &pace, fps) as f64 / last;
+                grips.push(TimelineGrip {
+                    color: color(crate::overlay::NOTE_COLOR),
+                    until: if n.freeze { -1.0 } else { gone.min(1.0) as f32 },
+                    ..grip(n.frame, NOTE, to_i32(n.frame), note_tip("", &n.all_text()))
+                });
             }
             let speed = here.map_or(-1, |i| speed_index(ed.draft.speed_parts[i].speed));
             (items, bands, grips, speed)
@@ -416,6 +493,12 @@ impl Controller {
                 item,
                 layer: to_i32(i),
                 label: label.into(),
+                ..TimelineGrip::default()
+            };
+            let pace = if opts.paces {
+                p.pace(opts.timing)
+            } else {
+                Pace::default()
             };
             let who = |i: usize| super::notes_ui::run_name(p, i);
             let (mut items, mut bands, mut grips) = (Vec::new(), Vec::new(), Vec::new());
@@ -438,14 +521,20 @@ impl Controller {
                         here: false,
                     });
                     bands.push(band(norm(from), norm(to), speed, &names));
+                    say_once(&mut bands);
                     let tip = |t: &str| format!("{}: {t}", who(i));
                     grips.push(grip(from, START, i, to_i32(k), tip(START_TIP)));
                     grips.push(grip(to, END, i, to_i32(k), tip(END_TIP)));
                 }
             }
             for (at, i, n) in p.compared_notes(opts.timing) {
-                let tip = note_tip(&who(i), &n.text);
-                grips.push(grip(at, NOTE, i, to_i32(n.frame), tip));
+                let tip = note_tip(&who(i), &n.all_text());
+                let gone = norm(n.gone_at(at, &pace, p.master_fps()));
+                grips.push(TimelineGrip {
+                    color: rgb(p.layer_rgb(i)),
+                    until: if n.freeze { -1.0 } else { gone.min(1.0) as f32 },
+                    ..grip(at, NOTE, i, to_i32(n.frame), tip)
+                });
             }
             (items, bands, grips)
         };
@@ -488,6 +577,8 @@ impl Controller {
             }
         }
         b.set_compared_here(slowest);
+        let now = self.state.borrow().compare.master;
+        ui.global::<NotesBridge>().set_compared_now(to_i32(now));
     }
 }
 

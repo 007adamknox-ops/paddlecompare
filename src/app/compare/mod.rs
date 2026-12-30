@@ -153,6 +153,8 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
     on!(ctrl, bridge, on_forget_marks, |c| c.forget_marks());
     on!(ctrl, bridge, on_canvas_dragged, |c, x: f32, y: f32| c
         .tele_dragged(Pt::new(x, y)));
+    on!(ctrl, bridge, on_canvas_hovered, |c, x: f32, y: f32| c
+        .tele_hovered(Pt::new(x, y)));
     on!(ctrl, bridge, on_canvas_released, |c, x: f32, y: f32| c
         .tele_released(Pt::new(x, y)));
     on!(ctrl, bridge, on_set_sync_slot, |c, slot: i32| c

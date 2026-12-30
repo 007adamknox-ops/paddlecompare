@@ -41,6 +41,20 @@ pub struct MomentNote {
     /// `None` = at the bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Pt>,
+    /// More texts, each with a size and a place of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<NoteWords>,
+}
+
+/// One of the texts of a note.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NoteWords {
+    pub text: String,
+    /// As those of the note itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<NoteSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Pt>,
 }
 
 /// How large the text of a note is.
@@ -185,6 +199,16 @@ pub struct SeenNote<'a> {
     pub since: f64,
 }
 
+impl NotesPlaying {
+    /// As it is played by itself, at normal speed.
+    pub const AS_FILMED: Self = Self {
+        speed: 1.0,
+        paces: true,
+        freezes: true,
+        waited: 0.0,
+    };
+}
+
 impl MomentNote {
     /// All of it is drawn after this share of the time it shows.
     const DRAWN_BY: f64 = 0.7;
@@ -199,7 +223,54 @@ impl MomentNote {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.voice.is_none() && self.drawings.is_empty()
+        self.letters() == 0 && self.voice.is_none() && self.drawings.is_empty()
+    }
+
+    /// All its texts, the first one first. There is always one, maybe empty.
+    pub fn texts(&self) -> Vec<NoteWords> {
+        let first = NoteWords {
+            text: self.text.clone(),
+            size: self.size,
+            place: self.place,
+        };
+        std::iter::once(first).chain(self.more.clone()).collect()
+    }
+
+    /// The note with these texts instead.
+    pub fn with_texts(mut self, texts: Vec<NoteWords>) -> Self {
+        let mut texts = texts.into_iter();
+        let first = texts.next().unwrap_or_default();
+        (self.text, self.size, self.place) = (first.text, first.size, first.place);
+        self.more = texts.collect();
+        self
+    }
+
+    /// The note without empty texts, and without space around the others.
+    pub fn tidied(self) -> Self {
+        let mut texts = self.texts();
+        for t in &mut texts {
+            t.text = t.text.trim().to_owned();
+        }
+        // The first one stays if there is nothing else.
+        let first = texts.first().cloned();
+        texts.retain(|t| !t.text.is_empty());
+        if texts.is_empty() {
+            texts.extend(first);
+        }
+        self.with_texts(texts)
+    }
+
+    /// Everything that is written in it.
+    pub fn all_text(&self) -> String {
+        let texts = std::iter::once(&self.text).chain(self.more.iter().map(|t| &t.text));
+        let texts = texts.map(|t| t.trim()).filter(|t| !t.is_empty());
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    /// How many letters that is.
+    pub fn letters(&self) -> usize {
+        let texts = std::iter::once(&self.text).chain(self.more.iter().map(|t| &t.text));
+        texts.map(|t| t.trim().chars().count()).sum()
     }
 
     /// How long drawing all of it takes, in seconds.
@@ -237,7 +308,7 @@ impl MomentNote {
     /// How long it stays on screen if nothing else was chosen: as long as the
     /// voice speaks, else long enough to notice and read it. With something
     /// drawn, which takes `pen` seconds, there is time to look at that.
-    pub fn time_by_itself(text: &str, voice: Option<f64>, pen: f64) -> f64 {
+    pub fn time_by_itself(letters: usize, voice: Option<f64>, pen: f64) -> f64 {
         /// Letters read in a second, slowly.
         const READ: f64 = 14.0;
         /// For the finished drawing, in seconds.
@@ -249,10 +320,20 @@ impl MomentNote {
         } else {
             0.0
         };
-        let read = 1.5 + text.trim().chars().count() as f64 / READ;
+        let read = 1.5 + letters as f64 / READ;
         voice
             .unwrap_or_else(|| halves(read).clamp(3.0, 15.0))
             .max(looked)
+    }
+
+    /// The frame at which it is gone again if it comes at frame `at` of
+    /// something that goes on like `pace`.
+    pub fn gone_at(&self, at: i64, pace: &Pace, fps: FrameRate) -> i64 {
+        if self.freeze {
+            at + 1
+        } else {
+            pace.after(at, self.shown_for(), fps).max(at + 1)
+        }
     }
 
     /// How long it stays on screen, in seconds. Never less than it is spoken.
@@ -262,7 +343,7 @@ impl MomentNote {
             Some(s) => s
                 .clamp(NOTE_TIMES.0, NOTE_TIMES.1)
                 .max(voice.unwrap_or(0.0)),
-            None => Self::time_by_itself(&self.text, voice, self.pen_seconds()),
+            None => Self::time_by_itself(self.letters(), voice, self.pen_seconds()),
         }
     }
 }
@@ -338,6 +419,13 @@ pub fn notes_playing<'a>(
     shown
 }
 
+/// The picture stands still: nothing of these is still being drawn.
+pub fn all_there(seen: &mut [SeenNote]) {
+    for note in seen {
+        note.since = f64::INFINITY;
+    }
+}
+
 impl Project {
     /// The comparison frame at which `layer` comes to a note of its clip.
     pub(super) fn note_master(
@@ -368,35 +456,65 @@ impl Project {
         all
     }
 
-    /// The notes of `layer` at comparison frame `master`, where it shows
-    /// `sample`. While `playing` also those just gone by.
+    /// The notes of `layer` to be seen at comparison frame `master`, where it
+    /// shows `sample`: those of that moment, and those that came a little
+    /// before. Where the picture is `standing`, all of them is there.
     pub fn layer_notes(
         &self,
         layer: &ComparisonLayer,
         sample: &LayerSample,
         master: i64,
         timing: Timing,
-        playing: Option<NotesPlaying>,
+        how: NotesPlaying,
+        standing: bool,
     ) -> Vec<SeenNote<'_>> {
         let Some(clip) = self.clip(layer.clip_id) else {
             return Vec::new();
         };
-        let at = |n: &MomentNote| self.note_master(layer, n, timing);
-        if let Some(how) = playing {
-            let pace = match clip.kept_notes().next() {
-                Some(_) if how.paces => self.pace(timing),
-                _ => Pace::default(),
+        let pace = match clip.kept_notes().next() {
+            Some(_) if how.paces => self.pace(timing),
+            _ => Pace::default(),
+        };
+        let notes = clip.kept_notes().filter_map(|n| {
+            let here = standing && self.is_note_of(layer, n, sample, master, timing);
+            let at = if here {
+                master
+            } else {
+                self.note_master(layer, n, timing)?
             };
-            let notes = clip.kept_notes().filter_map(|n| Some((at(n)?, n)));
-            return notes_playing(notes, master, self.master_fps(), &pace, how);
+            Some((at, n))
+        });
+        let mut seen = notes_playing(notes, master, self.master_fps(), &pace, how);
+        if standing {
+            all_there(&mut seen);
         }
-        // Between clips of different frame rates, a note's own frame may
-        // never be shown: it is then at the comparison frame nearest to it.
-        let since = f64::INFINITY;
-        clip.kept_notes()
-            .filter(|n| (n.frame == sample.frame && !sample.held) || at(n) == Some(master))
-            .map(|note| SeenNote { note, since })
-            .collect()
+        seen
+    }
+
+    /// The note of exactly this moment.
+    pub fn note_here(
+        &self,
+        layer: &ComparisonLayer,
+        sample: &LayerSample,
+        master: i64,
+        timing: Timing,
+    ) -> Option<&MomentNote> {
+        let mut notes = self.clip(layer.clip_id)?.kept_notes();
+        notes.find(|n| self.is_note_of(layer, n, sample, master, timing))
+    }
+
+    /// Between clips of different frame rates, a note's own frame may never be
+    /// shown: it is then at the comparison frame nearest to it.
+    fn is_note_of(
+        &self,
+        layer: &ComparisonLayer,
+        note: &MomentNote,
+        sample: &LayerSample,
+        master: i64,
+        timing: Timing,
+    ) -> bool {
+        (note.frame == sample.frame && !sample.held)
+            || self.note_master(layer, note, timing) == Some(master)
     }
 }
 
@@ -938,30 +1056,29 @@ pub mod tests {
     }
 
     #[test]
-    fn a_note_shows_at_its_moment_and_a_little_longer_while_playing() {
-        const REAL: NotesPlaying = NotesPlaying {
-            speed: 1.0,
-            paces: true,
-            freezes: true,
-            waited: 0.0,
-        };
+    fn a_note_shows_from_its_moment_on_for_as_long_as_it_lasts() {
+        const REAL: NotesPlaying = NotesPlaying::AS_FILMED;
         let mut p = two_runs();
         p.clips[0].set_note(200, "at the last frame");
         p.clips[1].set_note(121, "between two frames of the first");
         let timing = Timing::default();
-        let seen = |i: usize, master, playing| {
+        let seen = |i: usize, master, standing| {
             let layer = &p.comparison[i];
             let sample = p.layer_sample(layer, master, timing).expect("sample");
-            p.layer_notes(layer, &sample, master, timing, playing).len()
+            let seen = p.layer_notes(layer, &sample, master, timing, REAL, standing);
+            assert!(seen.iter().all(|s| s.since.is_infinite() == standing));
+            seen.len()
         };
         for (_, i, note) in p.compared_notes(timing) {
             let at = p.note_master(&p.comparison[i], note, timing).expect("at");
-            let paused = [at - 1, at, at + 1].map(|m| seen(i, m, None));
-            assert_eq!(paused, [0, 1, 0], "layer {i}");
+            let gone = note.gone_at(at, &Pace::default(), p.master_fps());
             // Also where the clip has ended and its last frame is held.
             let last = at + (note.shown_for() * 25.0) as i64;
-            let playing = [at - 1, at, last - 1, last + 1].map(|m| seen(i, m, Some(REAL)));
-            assert_eq!(playing, [0, 1, 1, 0], "layer {i}");
+            assert!((last..=last + 1).contains(&gone));
+            for standing in [false, true] {
+                let shown = [at - 1, at, gone - 1, gone].map(|m| seen(i, m, standing));
+                assert_eq!(shown, [0, 1, 1, 0], "layer {i}");
+            }
         }
         // Written close together, only the latest are shown.
         let many: Vec<MomentNote> = (0..10)
@@ -980,17 +1097,14 @@ pub mod tests {
         let seen = |master, playing| {
             let layer = &p.comparison[0];
             let sample = p.layer_sample(layer, master, timing).expect("sample");
-            p.layer_notes(layer, &sample, master, timing, playing).len()
+            (p.layer_notes(layer, &sample, master, timing, playing, false)).len()
         };
         let plain = NotesPlaying {
             paces: false,
             ..REAL
         };
-        assert_eq!([50, 68, 69].map(|m| seen(m, Some(REAL))), [1, 1, 0]);
-        assert_eq!(
-            [50, 69, 124, 125].map(|m| seen(m, Some(plain))),
-            [1, 1, 1, 0]
-        );
+        assert_eq!([50, 68, 69].map(|m| seen(m, REAL)), [1, 1, 0]);
+        assert_eq!([50, 69, 124, 125].map(|m| seen(m, plain)), [1, 1, 1, 0]);
     }
 
     #[test]
@@ -1046,8 +1160,8 @@ pub mod tests {
             assert_eq!(pen.index(), i as i32);
         }
         // It is seen as long as somebody speaks, and the other way round.
-        assert_eq!(MomentNote::time_by_itself("", Some(9.0), 1.7), 9.0);
-        assert_eq!(MomentNote::time_by_itself("", Some(1.0), 1.7), 4.0);
+        assert_eq!(MomentNote::time_by_itself(0, Some(9.0), 1.7), 9.0);
+        assert_eq!(MomentNote::time_by_itself(0, Some(1.0), 1.7), 4.0);
     }
 
     #[test]

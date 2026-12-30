@@ -15,6 +15,8 @@ export component VideoCanvas inherits Rectangle {
     in property <[NoteArea]> notes;
     // Their text can be dragged somewhere else.
     in property <bool> notes-movable;
+    // How much of this is under something else, at the bottom.
+    in property <length> covered;
     callback note-moved(NoteText, float, float);
     in property <length> label-size: 12px;
     in property <float> line-width-scale: 1;
@@ -35,6 +37,8 @@ export component VideoCanvas inherits Rectangle {
     callback pressed(float, float);
     callback dragged(float, float);
     callback released(float, float);
+    // The pointer moves over the picture with no button held.
+    callback hovered(float, float);
     callback wipe-moved(float);
 
     // Zoom / pan (view-only: never changes the frame or overlay data).
@@ -153,6 +157,8 @@ export component VideoCanvas inherits Rectangle {
             } else if event.kind == PointerEventKind.move && panning {
                 pan-x = pan-start-x + (abs-x - grab-x);
                 pan-y = pan-start-y + (abs-y - grab-y);
+            } else if event.kind == PointerEventKind.move && !self.pressed {
+                root.hovered(nx, ny);
             } else if event.button == PointerEventButton.left {
                 if event.kind == PointerEventKind.down {
                     root.pressed(nx, ny);
@@ -189,6 +195,8 @@ export component VideoCanvas inherits Rectangle {
         visible: has-frame && show-overlays;
         areas: notes;
         least: root.label-size * 1.1;
+        // Less by the black bar below the picture.
+        covered: max(0px, root.covered - (root.height - self.height) / 2);
         movable: root.notes-movable && !crosshair;
         moved(note, x, y) => { root.note-moved(note, x, y); }
     }

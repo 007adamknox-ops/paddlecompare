@@ -41,6 +41,14 @@ export component SpeedPartButton inherits Rectangle {
             MenuItem { title: "The part ends here"; activated => { SpeedBridge.edge(false); root.refocus(); } }
             MenuItem { title: "Remove this part"; enabled: root.here >= 0; activated => { SpeedBridge.remove-here(); root.refocus(); } }
             MenuSeparator { }
+            Menu {
+                title: root.compared ? "All of the runs" : "Whole clip";
+                for name[i] in SpeedBridge.speeds: MenuItem {
+                    title: name == "1×" ? "1× (as filmed)" : "At " + name;
+                    activated => { SpeedBridge.whole(i); root.refocus(); }
+                }
+            }
+            MenuSeparator { }
             MenuItem {
                 title: tick(SpeedBridge.on) + "Use slow and fast parts";
                 activated => { SpeedBridge.on = !SpeedBridge.on; SpeedBridge.toggled(); root.refocus(); }

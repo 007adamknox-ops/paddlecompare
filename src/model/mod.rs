@@ -28,8 +28,8 @@ pub use banks::ClickedBanks;
 pub use calibration::{Calibration, Ruler, WorldMapper};
 pub use clip::{ClipCut, ClipId, CopyParts, HullKeyFrame};
 pub use coaching::{
-    MomentNote, NoteSize, NoteVoice, NotesPlaying, OfficialResult, OfficialStatus, PenPace,
-    SeenNote, TalkView, VoiceOver, notes_playing,
+    MomentNote, NoteSize, NoteVoice, NoteWords, NotesPlaying, OfficialResult, OfficialStatus,
+    PenPace, SeenNote, TalkView, VoiceOver, all_there, notes_playing,
 };
 #[cfg(feature = "ffmpeg")]
 pub use cut::VideoPart;

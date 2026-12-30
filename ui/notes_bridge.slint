@@ -16,6 +16,8 @@ export struct NoteItem {
     text: string,
     // Its voice, how long it shows and whether the video waits.
     about: string,
+    // Frame of the list's view at which it is gone from the video again.
+    until: int,
     // Not between In and Out of its clip any more: the comparison leaves it out.
     outside: bool,
 }
@@ -42,6 +44,8 @@ export struct NoteText {
     // Which note it is: its clip (0 = the one being cut) and frame there.
     clip: int,
     frame: int,
+    // Which of its texts.
+    part: int,
 }
 export struct NoteArea {
     x: float,
@@ -56,6 +60,22 @@ export global NotesBridge {
     // The notes of the clip in the Clip Editor, and of all compared clips.
     in property <[NoteItem]> clip-notes;
     in property <[NoteItem]> compared-notes;
+    // The frames shown in the Clip Editor and the comparison.
+    in property <int> clip-now: -1;
+    in property <int> compared-now: -1;
+    // The note under the pointer, in a list or on a timeline: it stands out in
+    // both. Its clip and frame, as in NoteItem.
+    in-out property <int> pointed-clip: -1;
+    in-out property <int> pointed-frame: -1;
+    public function point(clip: int, frame: int, on: bool) {
+        if on {
+            root.pointed-clip = clip;
+            root.pointed-frame = frame;
+        } else if root.pointed-clip == clip && root.pointed-frame == frame {
+            root.pointed-clip = -1;
+            root.pointed-frame = -1;
+        }
+    }
     // The clip in the Clip Editor has one at the frame shown.
     in property <bool> clip-note-here;
     // Goes to the moment of a note.
@@ -71,11 +91,19 @@ export global NotesBridge {
     in property <string> moment;
     in property <bool> changing;
     in-out property <string> text;
+    // A note can have several texts: how each begins, and which one is in the
+    // field. The others have so many letters together.
+    in property <[string]> texts;
+    in property <int> text-index;
+    in property <int> other-letters;
+    callback choose-text(int);
+    callback add-text();
+    callback remove-text();
     // The video waits while it shows, or goes on.
     in-out property <bool> freeze;
     // How long it shows; empty for as long as it takes to read or hear.
     in-out property <string> seconds;
-    pure callback time-by-itself(string, float, float) -> string;
+    pure callback time-by-itself(string, int, float, float) -> string;
     // Its voice: how long that is (0 = none), and one being recorded.
     in property <float> voice-seconds;
     in property <string> voice-length;
@@ -89,13 +117,13 @@ export global NotesBridge {
     callback stop-recording();
     callback listen();
     callback remove-voice();
-    // How large its text is: 0 as all notes, then small to very large. All
+    // How large the text in the field is: 0 as all notes, then small to very large. All
     // notes without a size of their own have the usual one (0 = small).
     in-out property <int> text-size;
     in-out property <int> usual-size: 1;
     in property <[string]> sizes: ["Small", "Medium", "Large", "Very large"];
     callback usual-size-chosen();
-    // Its text was dragged away from the bottom, and back there.
+    // That text was dragged away from the bottom, and back there.
     in property <bool> placed;
     callback text-moved(NoteText, float, float);
     callback to-bottom();

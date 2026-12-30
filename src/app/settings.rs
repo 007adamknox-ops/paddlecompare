@@ -329,7 +329,10 @@ fn push(ui: &AppWindow, v: &Settings) {
     a.set_ease_playback(v.ease_playback);
     s.set_auto_proxies(v.auto_proxies);
     s.set_proxy_limit_gb(v.proxy_limit_gb);
-    a.set_sound_on(v.play_sound);
+    if a.get_sound_on() != v.play_sound {
+        a.set_sound_on(v.play_sound);
+        c.set_export_sound(v.play_sound);
+    }
     s.set_video_volume(v.video_volume);
     s.set_voice_volume(v.voice_volume);
     set_volumes(v);

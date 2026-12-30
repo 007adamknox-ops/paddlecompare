@@ -95,6 +95,11 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         .canvas_pressed(c.canvas_point(x, y)));
     on!(ctrl, bridge, on_canvas_dragged, |c, x: f32, y: f32| c
         .canvas_dragged(c.canvas_point(x, y)));
+    on!(ctrl, bridge, on_canvas_hovered, |c, x: f32, y: f32| {
+        if c.note_pen() {
+            c.tele_hovered(Pt::new(x, y));
+        }
+    });
     on!(ctrl, bridge, on_canvas_released, |c, x: f32, y: f32| c
         .canvas_released(c.canvas_point(x, y)));
     on!(ctrl, bridge, on_scope_changed, |c| c.scope_changed());

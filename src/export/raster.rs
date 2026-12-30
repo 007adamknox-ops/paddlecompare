@@ -149,6 +149,12 @@ fn writable(font: &FontVec, text: &str) -> String {
         .collect()
 }
 
+/// The same with the lines it was written in.
+fn writable_lines(font: &FontVec, text: &str) -> String {
+    let lines: Vec<_> = text.lines().map(|l| writable(font, l)).collect();
+    lines.join("\n").trim().to_owned()
+}
+
 /// A note broken into lines.
 struct Laid {
     /// How far from the left each begins, which line it stands on, what it
@@ -211,7 +217,7 @@ fn draw_notes(
     let (top, height) = (area.y * h as f32, area.h * h as f32);
     let notes = notes.notes.iter().map(|note| VNote {
         who: writable(font, &note.who).trim().to_owned(),
-        text: writable(font, &note.text).trim().to_owned(),
+        text: writable_lines(font, &note.text),
         ..note.clone()
     });
     let notes = notes.filter(|note| !(note.who.is_empty() && note.text.is_empty()));
@@ -294,9 +300,20 @@ fn draw_notes(
     }
 }
 
-/// `text` in lines no wider than `room`, broken between words, or inside one
-/// that is too long by itself.
+/// `text` in lines no wider than `room`, broken where it was written so,
+/// between words, or inside one that is too long by itself.
 pub fn wrap(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        lines.extend(wrap_line(line, room, &measure));
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+fn wrap_line(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split_whitespace() {
         let line = lines.last_mut().expect("line");
@@ -380,6 +397,11 @@ mod tests {
         );
         assert_eq!(wrap("x", 0.0, by_letter), ["x"], "no room is no hang");
         assert_eq!(wrap("", 9.0, by_letter), [""]);
+        assert_eq!(
+            wrap("late here\n\nlean more", 9.0, by_letter),
+            ["late here", "", "lean more"],
+            "lines stay as they were written"
+        );
     }
 
     #[test]

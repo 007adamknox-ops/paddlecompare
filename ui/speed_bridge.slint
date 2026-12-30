@@ -38,6 +38,10 @@ export struct TimelineGrip {
     // As in the list.
     layer: int,
     label: string,
+    // A note: the colour of its run, and until when it shows (-1 = the video
+    // waits for it).
+    color: color,
+    until: float,
 }
 
 export global SpeedBridge {
@@ -59,6 +63,8 @@ export global SpeedBridge {
     // All of these are for the view on screen. A part from the playhead on; in
     // one that is there already it changes the speed.
     callback add(int);
+    // All of the clip, or of the compared runs, at this speed.
+    callback whole(int);
     // The nearest part starts (or ends) at the playhead.
     callback edge(bool);
     callback remove-here();

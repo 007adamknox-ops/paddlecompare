@@ -149,6 +149,7 @@ export component ClipEditor inherits Rectangle {
                         pressed(x, y) => { keys.focus(); EditorBridge.canvas-pressed(x, y); }
                         dragged(x, y) => { EditorBridge.canvas-dragged(x, y); }
                         released(x, y) => { EditorBridge.canvas-released(x, y); }
+                        hovered(x, y) => { EditorBridge.canvas-hovered(x, y); }
                     }
                     if EditorBridge.sources.length == 0: VerticalLayout {
                         y: parent.height / 2 + 24px;

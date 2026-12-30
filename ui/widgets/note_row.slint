@@ -1,4 +1,5 @@
-// A note in a list, with its time: a click goes to its moment.
+// A note in a list, with its time: a click goes to its moment. It has the
+// colour of its dot on the timeline.
 
 import { NoteItem, NotesBridge } from "../notes_bridge.slint";
 import { FocusRing } from "keys.slint";
@@ -12,14 +13,24 @@ export component NoteRow inherits Rectangle {
     property <string> named: (note.who != "" ? note.who + ", " : "") + note.time;
     property <string> place: note.outside ? "outside In and Out" : note.who;
 
-    background: Theme.bg1b;
+    // The video shows it just now.
+    property <int> now: note.layer < 0 ? NotesBridge.clip-now : NotesBridge.compared-now;
+    property <bool> here: now >= (note.layer < 0 ? note.frame : note.at) && now < note.until;
+    // The pointer is on it, here or on the timeline.
+    property <bool> pointed: NotesBridge.pointed-clip == note.clip && NotesBridge.pointed-frame == note.frame;
+    property <bool> over: touch.has-hover || pen.has-hover || cross.has-hover;
+    changed over => { NotesBridge.point(note.clip, note.frame, over); }
+
+    background: here ? Theme.bg3 : Theme.bg1b;
     border-radius: 5px;
+    border-width: pointed ? 2px : 0px;
+    border-color: note.color;
     clip: true;
-    if note.who != "": Rectangle { x: 0; width: 4px; background: note.color; }
+    Rectangle { x: 0; width: 4px; background: note.color; }
 
     HorizontalLayout {
         padding: 4px;
-        padding-left: note.who != "" ? 7px : 4px;
+        padding-left: 7px;
         spacing: 4px;
         Rectangle {
             horizontal-stretch: 1;
@@ -55,8 +66,8 @@ export component NoteRow inherits Rectangle {
             alignment: start;
             HorizontalLayout {
                 spacing: 4px;
-                ToolButton { min-height: 24px; icon: "✎"; label: "Change the note: " + root.named; tip: "Change this note"; clicked => { NotesBridge.change(note); } }
-                ToolButton { min-height: 24px; icon: "✕"; label: "Remove the note: " + root.named; tip: "Remove this note"; clicked => { NotesBridge.remove(note); root.refocus(); } }
+                pen := ToolButton { min-height: 24px; icon: "✎"; label: "Change the note: " + root.named; tip: "Change this note"; clicked => { NotesBridge.change(note); } }
+                cross := ToolButton { min-height: 24px; icon: "✕"; label: "Remove the note: " + root.named; tip: "Remove this note"; clicked => { NotesBridge.remove(note); root.refocus(); } }
             }
         }
     }

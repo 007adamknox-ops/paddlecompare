@@ -34,6 +34,8 @@ export component TheatreView inherits TouchArea {
     changed pointer => { if pointer.x != menu-from.x || pointer.y != menu-from.y { menu-open = false; } }
     // Up for a moment on entry too, so that it is found.
     property <bool> show-bar: true;
+    property <bool> writing: NotesBridge.writing == (editor ? 0 : 1);
+    property <length> field-height;
     property <duration> stays: 2.5s;
     // While a note is written, its field has the tools to draw in it.
     property <bool> tools: !editor && AppBridge.theatre-tools && NotesBridge.writing < 0;
@@ -89,6 +91,8 @@ export component TheatreView inherits TouchArea {
             notes: editor ? NotesBridge.clip-shown : NotesBridge.compared-shown;
             notes-movable: editor ? !EditorBridge.playing : !CompareBridge.playing && VoiceBridge.playing < 0;
             note-moved(note, x, y) => { NotesBridge.text-moved(note, x, y); }
+            // Notes stay in sight above the controls and their own field.
+            covered: writing ? field-height + panel.height + 8px : show-bar ? panel.height : 0px;
             show-overlays: editor ? EditorBridge.show-overlays : true;
             crosshair: editor ? EditorBridge.active-tool != EditorTool.none || NotesBridge.pen != TeleTool.none : CompareBridge.active-tele-tool != TeleTool.none;
             placeholder: "Nothing to show yet";
@@ -107,6 +111,9 @@ export component TheatreView inherits TouchArea {
             released(x, y) => {
                 if editor { EditorBridge.canvas-released(x, y); } else { CompareBridge.canvas-released(x, y); }
             }
+            hovered(x, y) => {
+                if editor { EditorBridge.canvas-hovered(x, y); } else { CompareBridge.canvas-hovered(x, y); }
+            }
             wipe-moved(p) => { CompareBridge.wipe-pos = p; CompareBridge.toggles-changed(); }
         }
 
@@ -118,7 +125,9 @@ export component TheatreView inherits TouchArea {
         }
         if !editor && (VoiceBridge.recording || VoiceBridge.playing >= 0): VoicePill { x: (parent.width - self.width) / 2; y: 10px; refocus => { keys.focus(); } }
 
-        if NotesBridge.writing == (editor ? 0 : 1): NoteField {
+        if writing: NoteField {
+            init => { field-height = self.height; }
+            changed height => { field-height = self.height; }
             // Above the controls.
             y: root.height - self.height - panel.height - 8px;
             width: min(680px, root.width - 20px);

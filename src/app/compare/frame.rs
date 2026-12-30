@@ -1491,10 +1491,11 @@ mod tests {
             show(&p, Layout::SideBySide, here, 10),
             [(0.0, 0.5, names(&["Bea"])), (0.5, 0.5, names(&["Cal"]))]
         );
-        // Off, or paused elsewhere, there are none; while playing they stay.
+        // They stay for as long as they last, also where the video is paused.
         let overlay = |notes, master| show(&p, Layout::Overlay, notes, master).len();
         assert_eq!(overlay(NotesShown::Off, 10), 0);
-        assert_eq!((overlay(here, 9), overlay(here, 11)), (0, 0));
+        let paused = [9, 11, 80, 90].map(|m| overlay(here, m));
+        assert_eq!(paused, [0, 1, 1, 0]);
         let playing = |speed, freezes| {
             NotesShown::Playing(NotesPlaying {
                 speed,
@@ -1516,6 +1517,7 @@ mod tests {
         let overlay = |notes, master| show(&p, Layout::Overlay, notes, master).len();
         assert_eq!(overlay(playing(1.0, true), 10), 1);
         assert_eq!(overlay(playing(1.0, true), 11), 0);
+        assert_eq!((overlay(here, 10), overlay(here, 11)), (1, 0));
         assert_eq!(overlay(playing(1.0, false), 11), 1, "it does not wait");
         // The same paddler twice: by the names of the clips.
         for (id, name) in [(b, "Run 1"), (c, "Run 2")] {

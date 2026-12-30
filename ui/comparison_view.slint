@@ -80,6 +80,7 @@ export component ComparisonView inherits Rectangle {
                             pressed(x, y) => { keys.focus(); CompareBridge.canvas-pressed(x, y); }
                             dragged(x, y) => { CompareBridge.canvas-dragged(x, y); }
                             released(x, y) => { CompareBridge.canvas-released(x, y); }
+                            hovered(x, y) => { CompareBridge.canvas-hovered(x, y); }
                             wipe-moved(p) => { CompareBridge.wipe-pos = p; CompareBridge.toggles-changed(); }
                         }
                         // Live chronometer / split-time HUD: no lines if it is off.

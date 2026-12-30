@@ -696,7 +696,8 @@ fn notes_pages(p: &Project, runs: &[Run], whole: bool) -> Vec<Page> {
             let text = |s: &str| text_width(s, 9.5);
             let voice = note.voice.as_ref();
             let voice = voice.map(|v| super::voice_ui::length(v.seconds));
-            let words = match (note.text.as_str(), voice) {
+            let written = note.all_text();
+            let words = match (written.as_str(), voice) {
                 (text, None) => text.to_owned(),
                 ("", Some(long)) => format!("Voice note, {long}"),
                 (text, Some(long)) => format!("{text} (with a voice note, {long})"),

@@ -61,6 +61,17 @@ pub enum TelestratorShape {
         b: Pt,
         color: [u8; 3],
     },
+    /// A bent arrow, a part of a circle: from its start to its end, as far
+    /// from the straight line between them as `via` is.
+    Arc {
+        from: Pt,
+        to: Pt,
+        via: Pt,
+        color: [u8; 3],
+        /// How much of it is drawn, `0..=1`.
+        #[serde(skip, default = "all_of_it")]
+        done: f32,
+    },
     /// A typed note pinned to a spot.
     Text {
         at: Pt,
@@ -78,6 +89,10 @@ pub enum TelestratorShape {
     },
 }
 
+fn all_of_it() -> f32 {
+    1.0
+}
+
 impl TelestratorShape {
     pub fn color(&self) -> [u8; 3] {
         match self {
@@ -87,6 +102,7 @@ impl TelestratorShape {
             | Self::Freehand { color, .. }
             | Self::Circle { color, .. }
             | Self::AngleProtractor { color, .. }
+            | Self::Arc { color, .. }
             | Self::Text { color, .. }
             | Self::Measure { color, .. } => *color,
         }
@@ -107,7 +123,10 @@ impl TelestratorShape {
             | Self::Arrow { to: end, .. }
             | Self::Measure { to: end, .. }
             | Self::Circle { edge: end, .. } => *end = to,
-            Self::Point { .. } | Self::AngleProtractor { .. } | Self::Text { .. } => return false,
+            Self::Point { .. }
+            | Self::AngleProtractor { .. }
+            | Self::Arc { .. }
+            | Self::Text { .. } => return false,
         }
         true
     }
@@ -118,6 +137,7 @@ impl TelestratorShape {
             Self::Freehand { points, .. } => points.len() < 2,
             Self::Line { from, to, .. }
             | Self::Arrow { from, to, .. }
+            | Self::Arc { from, to, .. }
             | Self::Measure { from, to, .. } => from == to,
             Self::Circle { center, edge, .. } => center == edge,
             Self::Text { text, .. } => text.is_empty(),
@@ -129,7 +149,7 @@ impl TelestratorShape {
     pub fn pen_seconds(&self) -> f64 {
         match self {
             Self::Point { .. } | Self::Text { .. } => 0.3,
-            Self::AngleProtractor { .. } => 1.0,
+            Self::AngleProtractor { .. } | Self::Arc { .. } => 1.0,
             Self::Freehand { points, .. } => {
                 let steps = points.windows(2);
                 let far = steps.map(|p| f64::from((p[1].x - p[0].x).hypot(p[1].y - p[0].y)));
@@ -189,6 +209,7 @@ impl TelestratorShape {
                     color: *color,
                 };
             }
+            Self::Arc { done: d, .. } => *d = done,
             Self::Point { .. } | Self::Text { .. } => {}
         }
         part
@@ -206,6 +227,11 @@ impl TelestratorShape {
             | Self::Measure { from, to, .. } => {
                 change(from);
                 change(to);
+            }
+            Self::Arc { from, to, via, .. } => {
+                change(from);
+                change(to);
+                change(via);
             }
             Self::Point { at, .. } | Self::Text { at, .. } => change(at),
             Self::Freehand { points, .. } => points.iter_mut().for_each(change),
@@ -286,6 +312,27 @@ mod tests {
             angle.part(0.75),
             TelestratorShape::Freehand { points, .. } if points[..2] == [a, b] && points.len() == 3
         ));
+    }
+
+    #[test]
+    fn an_arc_is_kept_whole() {
+        let arc = TelestratorShape::Arc {
+            from: Pt::new(0.2, 0.5),
+            to: Pt::new(0.8, 0.5),
+            via: Pt::new(0.5, 0.2),
+            color: [1, 2, 3],
+            done: 1.0,
+        };
+        let half = arc.part(0.5);
+        assert!(matches!(half, TelestratorShape::Arc { done: 0.5, .. }));
+        assert_eq!(arc.part(1.0), arc);
+        let text = serde_json::to_string(&half).expect("write");
+        assert!(text.contains(r#""kind":"arc""#) && !text.contains("done"));
+        assert_eq!(
+            serde_json::from_str::<TelestratorShape>(&text).expect("read"),
+            arc
+        );
+        assert!(!arc.is_trivial() && !arc.clone().drag_to(Pt::new(0.1, 0.1)));
     }
 
     #[test]

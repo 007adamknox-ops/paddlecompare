@@ -1,8 +1,8 @@
 // Export page: pictures, report and videos.
 
-import { Button, ComboBox, GroupBox } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, GroupBox } from "std-widgets.slint";
 import { CompareBridge } from "../bridge.slint";
-import { EvenButton, EvenTool, ToolButton } from "../widgets/tool_bar.slint";
+import { EvenButton, ToolButton } from "../widgets/tool_bar.slint";
 import { Theme } from "../theme.slint";
 import { Accent, ComparePage } from "shared.slint";
 import { ShapeBridge } from "../shape_bridge.slint";
@@ -24,24 +24,10 @@ export component ExportPage inherits ComparePage {
             HorizontalLayout {
                 spacing: 6px;
                 EvenButton { Tooltip { text: @markdown("Export the comparison as a video"); } text: "Video (MP4)…"; clicked => { CompareBridge.export-mp4(); } }
-                HorizontalLayout {
-                    min-width: 0px;
-                    preferred-width: 0px;
-                    horizontal-stretch: 1;
-                    spacing: 6px;
-                    Text { text: "Speed"; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 0; }
-                    for f in [1, 2, 4]: EvenTool {
-                        text: f == 1 ? "1×" : f == 2 ? "½×" : "¼×";
-                        tip: f == 1 ? "Export at normal speed" : f == 2 ? "Export at half speed (slow motion)" : "Export at quarter speed (slow motion)";
-                        accent: Accent.inspect;
-                        active: CompareBridge.export-slow == f;
-                        clicked => { CompareBridge.export-slow = f; }
-                    }
-                }
+                EvenButton { Tooltip { text: @markdown("Small 720p video for WhatsApp, Instagram or email (uses the In / Out range)"); } text: "For phones (MP4)…"; clicked => { CompareBridge.export-phone(); } }
             }
             HorizontalLayout {
                 spacing: 6px;
-                EvenButton { Tooltip { text: @markdown("Small 720p video for WhatsApp, Instagram or email (uses the In / Out range)"); } text: "For phones (MP4)…"; clicked => { CompareBridge.export-phone(); } }
                 EvenButton { Tooltip { text: @markdown("Short animated GIF (keep the In / Out range short). Needs the ffmpeg program"); } text: "GIF…"; clicked => { CompareBridge.export-gif(); } }
             }
             HorizontalLayout {
@@ -89,14 +75,10 @@ export component ExportPage inherits ComparePage {
                 text: "Batch: comparison + each layer…";
                 clicked => { CompareBridge.export-batch(); }
             }
-            if SpeedBridge.on && SpeedBridge.compared-parts.length > 0: Text {
-                text: "With the slow and fast parts of the clips. On the Coach page they can be switched off.";
-                color: Theme.muted;
-                font-size: 11px;
-                wrap: word-wrap;
-            }
-            if CompareBridge.export-slow > 1: Text {
-                text: "In slow motion the video has no sound of its own. Voice notes are still heard.";
+            Text {
+                text: SpeedBridge.on && SpeedBridge.compared-parts.length > 0
+                    ? "With the slow and fast parts of the clips, which have no sound of their own. On the Coach page they can be switched off."
+                    : "For a video in slow motion: Slow part ▾ under the video, then All of the runs.";
                 color: Theme.muted;
                 font-size: 11px;
                 wrap: word-wrap;
@@ -105,6 +87,15 @@ export component ExportPage inherits ComparePage {
     }
     if AppBridge.sound-available: GroupBox {
         title: "Sound";
-        Volumes { }
+        VerticalLayout {
+            spacing: 6px;
+            CheckBox {
+                Tooltip { text: @markdown("Off: videos you export here have no sound at all, neither that of the videos nor voices. It follows the sound button under the video"); }
+                text: "Sound in exported videos";
+                checked <=> CompareBridge.export-sound;
+                toggled => { root.refocus(); }
+            }
+            Volumes { }
+        }
     }
 }

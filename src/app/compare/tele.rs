@@ -23,6 +23,21 @@ pub struct TeleTarget {
     pub warp: Option<Warp>,
 }
 
+fn arc(from: Pt, to: Pt, via: Pt, color: [u8; 3]) -> TelestratorShape {
+    TelestratorShape::Arc {
+        from,
+        to,
+        via,
+        color,
+        done: 1.0,
+    }
+}
+
+/// Whether a second click is meant to be somewhere else than the first.
+fn is_apart(a: Pt, b: Pt) -> bool {
+    (a.x - b.x).abs() + (a.y - b.y).abs() > 0.01
+}
+
 impl Controller {
     // ── Telestrator ────────────────────────────────────────────────────────
 
@@ -159,6 +174,23 @@ impl Controller {
                         commit = Some(TelestratorShape::Text { at: p, text, color });
                     }
                 }
+                // From where to where, and how far it is bent.
+                TeleTool::Arc => match cmp.tele_points[..] {
+                    [from, to] => {
+                        commit = Some(arc(from, to, p, color));
+                        cmp.tele_points.clear();
+                        cmp.tele_draft = None;
+                    }
+                    [from] if is_apart(from, p) => {
+                        cmp.tele_points.push(p);
+                        cmp.tele_draft = Some(arc(from, p, p, color));
+                    }
+                    [_, ..] => {}
+                    [] => {
+                        cmp.tele_points.push(p);
+                        cmp.tele_draft = Some(arc(p, p, p, color));
+                    }
+                },
                 TeleTool::Protractor => {
                     cmp.tele_points.push(p);
                     match cmp.tele_points.as_slice() {
@@ -322,7 +354,34 @@ impl Controller {
         self.mark_dirty();
     }
 
+    /// The pointer is at `p`, with no button held: an arc that is begun goes
+    /// with it.
+    pub(in crate::app) fn tele_hovered(&self, p: Pt) {
+        if !matches!(
+            self.state.borrow().compare.tele_draft,
+            Some(TelestratorShape::Arc { .. })
+        ) {
+            return;
+        }
+        let p = self.tele_local(p);
+        {
+            let mut st = self.state.borrow_mut();
+            let cmp = &mut st.compare;
+            let color = cmp
+                .tele_draft
+                .as_ref()
+                .map_or(TELE_COLORS[0], |d| d.color());
+            cmp.tele_draft = match cmp.tele_points[..] {
+                [from] => Some(arc(from, p, p, color)),
+                [from, to] => Some(arc(from, to, p, color)),
+                _ => return,
+            };
+        }
+        self.refresh_note_view();
+    }
+
     pub(in crate::app) fn tele_dragged(&self, p: Pt) {
+        self.tele_hovered(p);
         let p = self.tele_local(p);
         {
             let mut st = self.state.borrow_mut();
@@ -355,11 +414,22 @@ impl Controller {
         Some((wb[0] - wa[0]).hypot(wb[1] - wa[1]))
     }
 
-    pub(in crate::app) fn tele_released(&self, _p: Pt) {
+    pub(in crate::app) fn tele_released(&self, p: Pt) {
+        let p = self.tele_local(p);
         let done = {
             let mut st = self.state.borrow_mut();
-            if !st.compare.tele_points.is_empty() {
-                return; // protractor still collecting clicks
+            let cmp = &mut st.compare;
+            if !cmp.tele_points.is_empty() {
+                // Still collecting clicks. An arc can be dragged to its end too.
+                if let (Some(TelestratorShape::Arc { .. }), [from]) =
+                    (&cmp.tele_draft, &cmp.tele_points[..])
+                    && is_apart(*from, p)
+                {
+                    cmp.tele_points.push(p);
+                    drop(st);
+                    self.update_tele_hint();
+                }
+                return;
             }
             st.compare.tele_draft.take()
         };
@@ -387,6 +457,9 @@ impl Controller {
             (TeleTool::Arrow, _) => "Arrow: drag from tail to head",
             (TeleTool::Freehand, _) => "Pen: drag to draw",
             (TeleTool::Circle, _) => "Circle: drag from centre to edge",
+            (TeleTool::Arc, 0) => "Arc: click where it starts",
+            (TeleTool::Arc, 1) => "Arc: click where it ends, with the arrow",
+            (TeleTool::Arc, _) => "Arc: move to bend it, then click",
             (TeleTool::Protractor, 0) => "Angle: click the first arm",
             (TeleTool::Protractor, 1) => "Angle: click the vertex",
             (TeleTool::Protractor, _) => "Angle: click the second arm",

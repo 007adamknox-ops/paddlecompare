@@ -102,6 +102,14 @@ pub struct Volumes {
     pub voices: f32,
 }
 
+impl Volumes {
+    /// No sound at all.
+    pub const MUTE: Self = Self {
+        videos: 0.0,
+        voices: 0.0,
+    };
+}
+
 impl Default for Volumes {
     fn default() -> Self {
         Self {
