@@ -18,6 +18,7 @@ export global Shapes {
         { tool: TeleTool.circle, key: "T", icon: "○", name: "Circle", tip: "Draw a circle: drag from the centre to the edge" },
         { tool: TeleTool.protractor, key: "Y", icon: "∠", name: "Angle", tip: "Measure an angle: click arm, vertex, then the other arm" },
         { tool: TeleTool.text, key: "U", icon: "T", name: "Text", tip: "Write a note on the video: type it, then click where it goes" },
+        { tool: TeleTool.arc, key: "I", icon: "⌒", name: "Arc", tip: "Draw a bent arrow: click where it starts and where it ends, then move to bend it and click" },
         { tool: TeleTool.measure, key: "M", icon: "↔", name: "Distance", tip: "Measure a distance: drag between two points. Shows metres when the camera spot has a speed calibration" },
     ];
     // Takes up the pen of a key, and says whether the key was one of them.
@@ -29,6 +30,7 @@ export global Shapes {
         if key == "t" || key == "T" { CompareBridge.select-tele-tool(TeleTool.circle); return true; }
         if key == "y" || key == "Y" { CompareBridge.select-tele-tool(TeleTool.protractor); return true; }
         if key == "u" || key == "U" { CompareBridge.select-tele-tool(TeleTool.text); return true; }
+        if key == "i" || key == "I" { CompareBridge.select-tele-tool(TeleTool.arc); return true; }
         if key == "m" || key == "M" { CompareBridge.select-tele-tool(TeleTool.measure); return true; }
         false
     }

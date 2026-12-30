@@ -18,8 +18,10 @@ use super::{
 /// spoken, for which the video waits, or that say how long they stay. v6:
 /// backgrounds that are matched, straightened videos, picture shapes. v7:
 /// slow and fast parts, notes with drawings, a size or a place of their own.
-pub const PROJECT_FORMAT_VERSION: u32 = 7;
-/// The newest ones that versions before 0.4.0, 0.3.0, 0.2.1 and 0.2.0 open.
+/// v8: arcs, notes with several texts.
+pub const PROJECT_FORMAT_VERSION: u32 = 8;
+/// The newest ones that versions before 0.5.0, 0.4.0, 0.3.0, 0.2.1 and 0.2.0 open.
+const BEFORE_ARCS: u32 = 7;
 const BEFORE_SPEEDS: u32 = 6;
 const BEFORE_BANKS: u32 = 5;
 const BEFORE_NOTE_TIMES: u32 = 4;
@@ -395,6 +397,7 @@ impl Project {
                     n.text = both.collect::<Vec<_>>().join("; ");
                     n.freeze |= next.freeze;
                     n.voice = n.voice.take().or_else(|| next.voice.take());
+                    n.more.append(&mut next.more);
                     if n.drawings.is_empty() {
                         n.pen = next.pen;
                     }
@@ -709,8 +712,10 @@ impl Project {
     /// The oldest version of the file format that knows everything in the
     /// project: an older one would open the file and lose the rest.
     pub fn version_needed(&self) -> u32 {
-        if self.has_speeds() {
+        if self.has_arcs() {
             PROJECT_FORMAT_VERSION
+        } else if self.has_speeds() {
+            BEFORE_ARCS
         } else if self.has_banks()
             || self.has_shapes()
             || self.sources.iter().any(|s| s.lens.is_some())
@@ -728,12 +733,23 @@ impl Project {
     /// The version of the app that opens it, or any after that.
     pub fn app_needed(&self) -> &'static str {
         match self.version_needed() {
-            PROJECT_FORMAT_VERSION => "0.4.0",
+            PROJECT_FORMAT_VERSION => "0.5.0",
+            BEFORE_ARCS => "0.4.0",
             BEFORE_SPEEDS => "0.3.0",
             BEFORE_BANKS => "0.2.1",
             BEFORE_NOTE_TIMES => "0.2.0",
             _ => "0.1.2",
         }
+    }
+
+    /// Whether there is anything in it that came with 0.5.0.
+    fn has_arcs(&self) -> bool {
+        let is_arc = |s: &super::TelestratorShape| matches!(s, super::TelestratorShape::Arc { .. });
+        let mut notes = self.clips.iter().flat_map(|c| &c.moment_notes);
+        let mut spoken = self.voice_overs.iter().flat_map(|v| &v.drawings);
+        self.annotations.iter().any(|a| is_arc(&a.shape))
+            || spoken.any(|d| is_arc(&d.drawing.shape))
+            || notes.any(|n| !n.more.is_empty() || n.drawings.iter().any(is_arc))
     }
 
     /// Whether there is anything in it that came with 0.4.0.

@@ -247,7 +247,7 @@ impl Controller {
     }
 
     /// Whether the pointer draws in the note being written in the Clip Editor.
-    fn note_pen(&self) -> bool {
+    pub(super) fn note_pen(&self) -> bool {
         self.current_tab() == 0
             && self.draws_in_note()
             && (self.ui.upgrade()).is_some_and(|ui| {

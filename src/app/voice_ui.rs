@@ -603,7 +603,7 @@ mod ffmpeg {
             };
             // As it is now, whatever is done while the file window is open.
             let project = self.state.borrow().project.clone();
-            let opts = self.export_opts();
+            let (opts, volumes) = (self.export_opts(), self.volumes());
             let name = file_stem(&talk.name);
             let (title, name) = if phone {
                 ("Export voice-over for phones", format!("{name}-phone.mp4"))
@@ -619,7 +619,8 @@ mod ffmpeg {
             } else {
                 ExportKind::Mp4(path)
             };
-            let job = talk_job(kind, project, talk, opts);
+            let mut job = talk_job(kind, project, talk, opts);
+            job.volumes = volumes;
             self.start_exports(vec![job], unasked).await;
         }
 

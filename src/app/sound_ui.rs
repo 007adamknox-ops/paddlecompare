@@ -45,6 +45,9 @@ pub(super) fn bind(ctrl: &Rc<Controller>, ui: &AppWindow) {
         let on =
             c.ui.upgrade()
                 .is_some_and(|ui| ui.global::<AppBridge>().get_sound_on());
+        // Who does not want to hear the videos does not want it in exports. It
+        // can be chosen apart from this on the Export page.
+        c.with_ui(|ui| ui.global::<crate::CompareBridge>().set_export_sound(on));
         if !on {
             c.sound.borrow_mut().take();
         }

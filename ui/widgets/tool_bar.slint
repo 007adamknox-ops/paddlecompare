@@ -16,6 +16,7 @@ export component ToolButton inherits Rectangle {
     in property <string> tip;        // hover description
     // What a screen reader says: the text, or this for buttons with only an icon.
     in property <string> label;
+    out property <bool> has-hover: touch.has-hover;
     callback clicked();
 
     accessible-role: button;

@@ -61,6 +61,18 @@ impl ClipCut {
         Some(at)
     }
 
+    /// All of it from In to Out has this speed, instead of the parts there were.
+    pub fn set_whole_speed(&mut self, speed: f64) {
+        self.speed_parts.clear();
+        if speed != 1.0 && self.in_frame < self.out_frame {
+            self.speed_parts.push(SpeedPart {
+                from: self.in_frame,
+                to: self.out_frame,
+                speed,
+            });
+        }
+    }
+
     /// Moves the start or the end of part `i` to `frame`, as far as the part
     /// itself, the ones beside it and In and Out allow.
     pub fn resize_speed_part(&mut self, i: usize, start: bool, frame: u64) {
@@ -152,6 +164,23 @@ impl Pace {
         out
     }
 
+    /// The first frame that comes `seconds` or more after frame `a`.
+    pub fn after(&self, a: i64, seconds: f64, fps: FrameRate) -> i64 {
+        // In frames at normal speed.
+        let mut left = seconds * fps.as_f64().max(1.0);
+        let mut at = a;
+        loop {
+            let speed = self.speed(at, 1.0);
+            match self.turn(at, false) {
+                Some(turn) if (turn - at) as f64 <= left * speed => {
+                    left -= (turn - at) as f64 / speed;
+                    at = turn;
+                }
+                _ => return at + (left * speed - 1e-6).ceil().max(0.0) as i64,
+            }
+        }
+    }
+
     /// How long playing from frame `a` to `b` takes, in seconds; negative if
     /// `b` is before `a`.
     pub fn seconds(&self, a: i64, b: i64, fps: FrameRate, chosen: f64) -> f64 {
@@ -222,6 +251,21 @@ mod tests {
     }
 
     #[test]
+    fn a_time_later_is_the_frame_that_comes_then() {
+        let fps = FrameRate::new(25, 1);
+        let pace = clip(&[(50, 100, 0.5), (100, 140, 4.0)]).pace();
+        for (a, seconds) in [(20, 0.5), (20, 3.0), (49, 4.04), (60, 9.0), (120, 0.1)] {
+            let to = pace.after(a, seconds, fps);
+            let takes = |b| pace.seconds(a, b, fps, 1.0);
+            assert!(
+                takes(to) >= seconds - 1e-6 && takes(to - 1) < seconds,
+                "{a}, {seconds}: {to}"
+            );
+        }
+        assert_eq!(Pace::default().after(10, 2.0, fps), 60);
+    }
+
+    #[test]
     fn parts_never_lie_over_each_other() {
         let mut c = clip(&[(50, 100, 0.5)]);
         assert_eq!(c.add_speed_part(60, 10, 0.25), None, "there is one");
@@ -240,6 +284,17 @@ mod tests {
         c.resize_speed_part(0, true, 90);
         assert_eq!(places(&c), [(49, 50), (50, 51), (70, 200)]);
         c.resize_speed_part(7, true, 90);
+        // All of it at once, and back.
+        let mut all = c.clone();
+        all.set_whole_speed(0.5);
+        let whole = SpeedPart {
+            from: all.in_frame,
+            to: all.out_frame,
+            speed: 0.5,
+        };
+        assert_eq!(all.speed_parts, [whole]);
+        all.set_whole_speed(1.0);
+        assert!(all.speed_parts.is_empty());
     }
 
     #[test]

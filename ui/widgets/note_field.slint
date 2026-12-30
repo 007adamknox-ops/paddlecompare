@@ -1,11 +1,11 @@
 // Writing a note at the moment shown, and drawing in it: a small field under
 // the video.
 
-import { Button, ComboBox, LineEdit } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, TextEdit } from "std-widgets.slint";
 import { CompareBridge, TeleTool } from "../bridge.slint";
 import { NoteRun, NotesBridge } from "../notes_bridge.slint";
 import { VoiceBridge } from "../voice_bridge.slint";
-import { FocusRing } from "keys.slint";
+import { FocusRing, Shortcut } from "keys.slint";
 import { ToolButton } from "tool_bar.slint";
 import { LevelMeter } from "voice_pill.slint";
 import { Theme } from "../theme.slint";
@@ -108,7 +108,7 @@ export component NoteField inherits Rectangle {
                 vertical-alignment: center;
             }
             Text {
-                text: NotesBridge.changing ? "Enter saves, also an empty one to remove it · Esc leaves it" : "Enter saves · Esc leaves it";
+                text: Shortcut.ctrl("Enter") + (NotesBridge.changing ? " saves, also an empty one to remove it" : " saves") + " · Enter: new line · Esc leaves it";
                 color: Theme.muted;
                 font-size: 11px;
                 horizontal-alignment: right;
@@ -129,22 +129,41 @@ export component NoteField inherits Rectangle {
                 clicked => { NotesBridge.choose-run(i); }
             }
         }
+        // One of several texts goes into the field.
+        if NotesBridge.texts.length > 1: HorizontalLayout {
+            spacing: 4px;
+            for name[i] in NotesBridge.texts: ToolButton {
+                property <bool> chosen: i == NotesBridge.text-index;
+                min-height: 26px;
+                text: name;
+                label: "Text \{i + 1}: " + name;
+                tip: "Change this text of the note. Drag it on the video to move it";
+                active: chosen;
+                clicked => { NotesBridge.choose-text(i); }
+            }
+            ToolButton { min-height: 26px; icon: "✕"; label: "Remove this text of the note"; tip: "Remove the text that is in the field"; clicked => { NotesBridge.remove-text(); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
         HorizontalLayout {
             spacing: 6px;
-            field := LineEdit {
+            field := TextEdit {
+                height: 62px;
                 accessible-label: "Text of the note";
                 placeholder-text: "e.g. Late on the left stroke";
                 text <=> NotesBridge.text;
                 edited => { NotesBridge.edited(); }
-                accepted => { NotesBridge.done(); }
                 key-pressed(event) => {
                     if event.text == Key.Escape { NotesBridge.leave(); return accept; }
+                    if event.text == Key.Return && event.modifiers.control { NotesBridge.done(); return accept; }
                     reject
                 }
                 init => { root.write(); }
             }
-            Button { text: "Cancel"; clicked => { NotesBridge.leave(); } }
-            Button { text: "Save note"; primary: true; clicked => { NotesBridge.done(); } }
+            VerticalLayout {
+                spacing: 4px;
+                Button { text: "Save note"; primary: true; clicked => { NotesBridge.done(); } }
+                Button { text: "Cancel"; clicked => { NotesBridge.leave(); } }
+            }
         }
         if VoiceBridge.available: HorizontalLayout {
             spacing: 6px;
@@ -216,6 +235,7 @@ export component NoteField inherits Rectangle {
             PenButton { shape: TeleTool.circle; icon: "○"; label: "Draw a circle in the note"; tip: "Circle: drag on the video from the centre to the edge"; }
             PenButton { shape: TeleTool.point; icon: "•"; label: "Draw a point in the note"; tip: "Point: click on the video"; }
             PenButton { shape: TeleTool.protractor; icon: "∠"; label: "Draw an angle in the note"; tip: "Angle: click one arm, the vertex, then the other arm"; }
+            PenButton { shape: TeleTool.arc; icon: "⌒"; label: "Draw an arc in the note"; tip: "Arc with an arrow: click where it starts and where it ends, then move to bend it and click"; }
             for c[i] in CompareBridge.tele-colors: Rectangle {
                 width: 20px;
                 accessible-role: radio-button;
@@ -239,12 +259,13 @@ export component NoteField inherits Rectangle {
             Small { text: "Text"; }
             ComboBox {
                 accessible-label: "Size of this note's text";
-                Tooltip { text: @markdown("How large the text of this note is. The usual size of all notes is on the Coach page and in Settings"); }
+                Tooltip { text: @markdown("How large this text of the note is. The usual size of all notes is on the Coach page and in Settings"); }
                 width: 118px;
                 model: ["As usual", NotesBridge.sizes[0], NotesBridge.sizes[1], NotesBridge.sizes[2], NotesBridge.sizes[3]];
                 current-index <=> NotesBridge.text-size;
                 selected => { NotesBridge.edited(); }
             }
+            if NotesBridge.texts.length < 10: ToolButton { min-height: 26px; text: "+ Text"; label: "Another text in the note"; tip: "Another text in this note, with a size and a place of its own"; clicked => { NotesBridge.add-text(); } }
             if NotesBridge.placed: ToolButton { min-height: 26px; icon: "⤓"; label: "Put the text back at the bottom"; tip: "Put the text back at the bottom of the picture. Drag it on the video to move it"; clicked => { NotesBridge.to-bottom(); } }
         }
         HorizontalLayout {
@@ -280,7 +301,7 @@ export component NoteField inherits Rectangle {
                 width: 78px;
                 horizontal-stretch: 0;
                 accessible-label: "Seconds on screen, empty for automatic";
-                placeholder-text: "auto " + NotesBridge.time-by-itself(NotesBridge.text, NotesBridge.voice-seconds, NotesBridge.drawing-seconds);
+                placeholder-text: "auto " + NotesBridge.time-by-itself(NotesBridge.text, NotesBridge.other-letters, NotesBridge.voice-seconds, NotesBridge.drawing-seconds);
                 text <=> NotesBridge.seconds;
                 accepted => { NotesBridge.done(); }
                 key-pressed(event) => {

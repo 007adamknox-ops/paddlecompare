@@ -103,7 +103,7 @@ impl App {
                 const KEYS: [&str; 24] = ["i", "o", "x", "p", "s", "b", "a", "g", "j", "k", "l", " ", "+", "-", ".", ",", "?", "[", "]", "1", "2", "z", "m", "r"];
                 match d.below(30) {
                     24 => self.key(Key::Escape),
-                    25 => self.key(Key::Return),
+                    25 => self.save_note(),
                     26 => self.key(Key::LeftArrow),
                     27 => self.key(Key::RightArrow),
                     28 => self.key(Key::Delete),

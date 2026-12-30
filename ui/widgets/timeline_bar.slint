@@ -5,6 +5,7 @@
 
 import { TimelineTick } from "../bridge.slint";
 import { TimelineBand, TimelineGrip } from "../speed_bridge.slint";
+import { NotesBridge } from "../notes_bridge.slint";
 import { FocusRing } from "keys.slint";
 import { Theme } from "../theme.slint";
 
@@ -176,17 +177,30 @@ export component TimelineBar inherits Rectangle {
             y: area.height - self.height;
             background: b.slow ? #2f8fffb0 : #ff8a2fb0;
             border-radius: 2px;
-            clip: true;
-            // Not between two ends that are close together.
-            Text {
-                visible: parent.width > self.preferred-width + 24px;
-                text: b.label;
-                color: white;
-                font-size: 10px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        }
+        // Over all of them, but not between two ends that are close together.
+        for b in bands: Text {
+            x: area.to-x(max(0, b.from));
+            width: max(2px, (min(1, b.to) - max(0, b.from)) * root.zoom * area.width);
+            height: 12px;
+            y: area.height - self.height;
+            visible: self.width > self.preferred-width + 24px;
+            text: b.label;
+            color: white;
+            font-size: 10px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        // For how long the notes show, those of several runs below each other.
+        for g in grips: Rectangle {
+            visible: g.kind == 0 && g.until > g.pos;
+            x: area.to-x(g.pos);
+            width: max(0px, (g.until - g.pos) * root.zoom * area.width);
+            y: 1px + mod(max(0, g.layer), 4) * 3px;
+            height: 3px;
+            background: g.color.with-alpha(0.75);
         }
 
         playhead := Rectangle {
@@ -223,21 +237,24 @@ export component TimelineBar inherits Rectangle {
             property <float> at: g.pos + drag;
             property <float> drag;
             property <bool> note: g.kind == 0;
+            property <bool> pointed: note && NotesBridge.pointed-clip == g.clip && NotesBridge.pointed-frame == g.item;
+            property <bool> marked: hold.has-hover || hold.pressed || pointed;
             visible: hold.pressed || (g.pos >= root.from && g.pos <= root.from + root.span);
             x: area.to-x(at) - self.width / 2 + (g.kind == 1 ? 3px : g.kind == 2 ? -3px : 0px);
             y: note ? 0px : area.height - self.height;
             width: note ? 14px : 12px;
             height: note ? 15px : 16px;
             Rectangle {
-                width: note ? 10px : 6px;
-                height: note ? 12px : 16px;
+                width: note ? (pointed ? 14px : 10px) : 6px;
+                height: note ? (pointed ? 15px : 12px) : 16px;
                 y: note ? 0px : (parent.height - self.height) / 2;
                 border-radius: note ? 3px : 2px;
-                background: note ? #e36bff : white;
-                border-width: hold.has-hover || hold.pressed ? 2px : 1px;
-                border-color: hold.has-hover || hold.pressed ? (note ? white : #4a8cff) : #00000090;
+                background: note ? g.color : white;
+                border-width: marked ? 2px : 1px;
+                border-color: marked ? (note ? Theme.text-strong : #4a8cff) : #00000090;
             }
             hold := TouchArea {
+                changed has-hover => { if note { NotesBridge.point(g.clip, g.item, self.has-hover); } }
                 enabled: root.enabled;
                 mouse-cursor: ew-resize;
                 moved => {

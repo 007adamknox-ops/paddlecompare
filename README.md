@@ -76,7 +76,7 @@ comparison.
 **Coaching**
 - Draw lines, arrows, circles, angles, distances and text on the video
 - Notes at any moment, written, spoken or drawn, which can freeze the video
-- Notes in the size you like: drag the text on the video, and the note along the timeline
+- Notes in the size you like, with one or several texts: drag each text on the video, and the note along the timeline
 - Voice-over: talk and draw while the video plays, then send it as a video
 
 **Export and share**

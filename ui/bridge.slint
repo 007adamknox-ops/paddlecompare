@@ -62,7 +62,7 @@ export enum EditorTool {
 }
 
 // Overlay & Compare coaching telestrator shapes.
-export enum TeleTool { none, line, point, arrow, freehand, circle, protractor, text, measure }
+export enum TeleTool { none, line, point, arrow, freehand, circle, protractor, text, measure, arc }
 
 // Bars (1000 × 1000 viewbox paths) per frame type, and a caption.
 export struct FrameStrip {
@@ -261,6 +261,8 @@ export global EditorBridge {
     callback canvas-pressed(float, float);
     callback canvas-dragged(float, float);
     callback canvas-released(float, float);
+    // Without a button held.
+    callback canvas-hovered(float, float);
 
     // Transport (positions normalised over the whole source)
     in property <float> position;
@@ -560,6 +562,8 @@ export global CompareBridge {
     callback canvas-pressed(float, float);
     callback canvas-dragged(float, float);
     callback canvas-released(float, float);
+    // Without a button held.
+    callback canvas-hovered(float, float);
 
     // Layout: 0 overlay, 1 side by side, 2 top / bottom, 3 grid
     in-out property <int> layout;
@@ -685,7 +689,8 @@ export global CompareBridge {
     callback export-phone();
     callback export-gif();
     callback export-report();
-    in-out property <int> export-slow: 1;   // MP4 slow-motion factor (1, 2, 4)
+    // Videos are written with sound. Follows the sound button of the player.
+    in-out property <bool> export-sound: true;
     // Video export range: In/Out set at the playhead.
     in property <string> export-range-label: "Whole comparison";
     in property <bool> export-range-set;

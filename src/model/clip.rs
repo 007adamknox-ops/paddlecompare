@@ -278,7 +278,11 @@ impl ClipCut {
             v.seconds = v.seconds.clamp(0.0, super::NoteVoice::LONGEST);
         }
         for n in &mut self.moment_notes {
-            n.place = n.place.filter(|p| p.x.is_finite() && p.y.is_finite());
+            let sound = |p: &super::Pt| p.x.is_finite() && p.y.is_finite();
+            n.place = n.place.filter(sound);
+            for t in &mut n.more {
+                t.place = t.place.filter(sound);
+            }
         }
         super::speed::repair(&mut self.speed_parts);
         *self != before
@@ -347,8 +351,8 @@ impl ClipCut {
 
     /// Puts a remark in place of the one at its frame; an empty one takes it
     /// away.
-    pub fn put_note(&mut self, mut note: MomentNote) {
-        note.text = note.text.trim().to_owned();
+    pub fn put_note(&mut self, note: MomentNote) {
+        let note = note.tidied();
         let at = self
             .moment_notes
             .binary_search_by_key(&note.frame, |n| n.frame);

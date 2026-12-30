@@ -84,6 +84,7 @@ The pop-out viewer has these keys too, except `B` and `A`: notes are written in 
 | `T` | Circle |
 | `Y` | Angle protractor |
 | `U` | Text note |
+| `I` | Arc (a bent arrow) |
 | `M` | Distance (metres when calibrated) |
 | `[` / `]` | Loop from / to here |
 | `Esc` | Put the pen down |

@@ -65,6 +65,9 @@ export component NoteCaptions inherits Rectangle {
     in property <length> least: 13px;
     // They can be dragged somewhere else.
     in property <bool> movable;
+    // How much something else covers at the bottom. Those without a place of
+    // their own stay above it.
+    in property <length> covered;
     // Where the middle of a note is now, in its area (0..1).
     callback moved(NoteText, float, float);
 
@@ -78,7 +81,7 @@ export component NoteCaptions inherits Rectangle {
         VerticalLayout {
             alignment: end;
             spacing: 0.3 * size;
-            padding-bottom: 0.6 * size;
+            padding-bottom: 0.6 * size + max(0px, parent.y + parent.height - (root.height - root.covered));
             for note in area.notes: line := HorizontalLayout {
                 alignment: center;
                 padding-left: 0.03 * area.w * root.width;

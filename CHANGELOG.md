@@ -2,6 +2,37 @@
 
 What changed for people who use PaddleCompare, newest first.
 
+## 0.5.0 (not published yet)
+
+What coaches asked for after trying 0.4.0.
+
+### New
+
+- **Several texts in one note.** **+ Text** adds another one, with a size and a place of
+  its own. `Enter` begins a new line; `Ctrl+Enter` or **Save note** saves the note.
+- **Arc.** A bent arrow, for example for the line round a gate: click where it starts,
+  click where it ends, bend it, and click again. For notes and for drawings (key `I`).
+- **Sound in exported videos** can be switched off on the *Export* page. It follows the
+  sound button under the video.
+- **One speed for the whole clip**, or for all runs, in **Slow part ▾**.
+
+### Changed
+
+- While you drag the playhead or stand still, a note shows for as long as it lasts, and
+  not only on its first frame. A thin bar on the timeline shows how long that is.
+- The dots of notes on the timeline have the same colours as the list. Hold the pointer
+  over a note to see its dot, or over a dot to see its note.
+- In theatre mode, notes stay above the bar at the bottom while it shows.
+- The speeds 1×, ½× and ¼× are gone from the *Export* page: **Slow part ▾ → All of the
+  runs** does the same, and you see it before you export.
+
+### Fixed
+
+- Videos were exported with sound although the sound was switched off.
+
+Projects with an arc, or with several texts in a note, need this version. All others open
+as before.
+
 ## 0.4.0 (28 December 2026)
 
 Seven things a coach asked for after trying 0.3.0.

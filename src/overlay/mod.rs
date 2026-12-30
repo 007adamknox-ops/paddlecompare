@@ -82,6 +82,8 @@ pub struct VNote {
     /// frame.
     pub clip: Option<ClipId>,
     pub frame: u64,
+    /// Which of its texts.
+    pub part: usize,
 }
 
 /// Notes in a part of the picture (normalised), at its bottom unless they have
@@ -269,7 +271,23 @@ impl Scene {
         if len < 1.0 {
             return;
         }
-        let (ux, uy) = ((tx - fx) / len, (ty - fy) / len);
+        self.arrow_head([fx, fy], [tx, ty], len, color, width, (w, h));
+    }
+
+    /// The head of an arrow `len` pixels long that comes to `tip` from the
+    /// direction of `back`.
+    fn arrow_head(
+        &mut self,
+        back: [f64; 2],
+        tip: [f64; 2],
+        len: f64,
+        color: Rgba,
+        width: f32,
+        (w, h): (f64, f64),
+    ) {
+        let ([fx, fy], [tx, ty]) = (back, tip);
+        let far = (tx - fx).hypot(ty - fy).max(1e-6);
+        let (ux, uy) = ((tx - fx) / far, (ty - fy) / far);
         let head = (len * 0.25).min(h * 0.03);
         let wing = |sign: f64| {
             // Rotate the reversed direction by ±28°.
@@ -277,7 +295,45 @@ impl Scene {
             let (rx, ry) = (-ux * c + uy * s, -uy * c - ux * s);
             Pt::from_px([tx + rx * head, ty + ry * head], w, h)
         };
+        let to = Pt::from_px(tip, w, h);
         self.polyline(vec![wing(1.0), to, wing(-1.0)], color, width, false);
+    }
+
+    /// `done` (0 to 1) of a part of a circle with an arrow at its end. See
+    /// [`arc_points`].
+    pub fn arc(&mut self, ends: [Pt; 3], done: f64, color: Rgba, width: f32, (w, h): (f64, f64)) {
+        let [from, via, to] = ends.map(|p| p.to_px(w, h));
+        let mut points = arc_points(from, via, to);
+        let apart = |a: [f64; 2], b: [f64; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+        let whole: f64 = points.windows(2).map(|p| apart(p[0], p[1])).sum();
+        let len = whole * done;
+        if len < 1.0 {
+            return;
+        }
+        // Up to where it is drawn.
+        let mut left = len;
+        let end = points.windows(2).position(|p| {
+            let step = apart(p[0], p[1]);
+            let last = left <= step;
+            if !last {
+                left -= step;
+            }
+            last
+        });
+        if let Some(i) = end {
+            let (a, b) = (points[i], points[i + 1]);
+            let t = left / apart(a, b).max(1e-6);
+            points.truncate(i + 1);
+            points.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+        let tip = points[points.len() - 1];
+        // Where the curve is as far back as the head is long.
+        let head = (len * 0.25).min(h * 0.03);
+        let back = points.iter().rev().find(|p| apart(**p, tip) >= head);
+        let back = back.copied().unwrap_or(points[0]);
+        let line = points.iter().map(|p| Pt::from_px(*p, w, h)).collect();
+        self.polyline(line, color, width, false);
+        self.arrow_head(back, tip, len, color, width, (w, h));
     }
 
     /// Pixel-space circle (round on screen regardless of aspect ratio).
@@ -311,6 +367,47 @@ impl Scene {
             .collect();
         self.polyline(pts, color, width, false);
     }
+}
+
+/// Points along the part of a circle from `from` to `to`, in pixels. Its
+/// middle is as far from the straight line between them as `via` is, and on
+/// the same side.
+fn arc_points(from: [f64; 2], via: [f64; 2], to: [f64; 2]) -> Vec<[f64; 2]> {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let chord = dx.hypot(dy);
+    if chord < 1e-6 {
+        return vec![from, to];
+    }
+    // Along the line, and across it.
+    let ((ux, uy), (nx, ny)) = ((dx / chord, dy / chord), (-dy / chord, dx / chord));
+    let mid = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
+    let bend = (via[0] - mid[0]) * nx + (via[1] - mid[1]) * ny;
+    if bend.abs() < 0.01 * chord {
+        return vec![from, to];
+    }
+    // The circle through both ends and the middle of the arc.
+    let half = chord / 2.0;
+    let radius = (half * half + bend * bend) / (2.0 * bend.abs());
+    let off = (bend.abs() - radius) * bend.signum();
+    let sweep = 2.0 * (half / radius).clamp(-1.0, 1.0).asin();
+    let sweep = if bend.abs() > half {
+        std::f64::consts::TAU - sweep
+    } else {
+        sweep
+    };
+    let steps = (sweep / 0.06).ceil().max(8.0) as usize;
+    let mut points: Vec<[f64; 2]> = (0..=steps)
+        .map(|i| {
+            let a = (i as f64 / steps as f64 - 0.5) * sweep;
+            let (along, across) = (radius * a.sin(), radius * a.cos() * bend.signum() + off);
+            [
+                mid[0] + ux * along + nx * across,
+                mid[1] + uy * along + ny * across,
+            ]
+        })
+        .collect();
+    (points[0], points[steps]) = (from, to);
+    points
 }
 
 /// Liang–Barsky: the part of segment `a→b` inside the unit square, as
@@ -794,6 +891,13 @@ pub fn annotation_scene<'a>(
                 let [ex, ey] = edge.to_px(w, h);
                 s.circle(*center, (ex - cx).hypot(ey - cy), c, 3.0, w, h);
             }
+            TelestratorShape::Arc {
+                from,
+                to,
+                via,
+                done,
+                ..
+            } => s.arc([*from, *via, *to], f64::from(*done), c, 3.0, (w, h)),
             TelestratorShape::Text { at, text, .. } => s.label(*at, text.clone(), c),
             TelestratorShape::Measure {
                 from, to, meters, ..
@@ -861,6 +965,47 @@ pub fn hud_scene(lines: &[(String, [u8; 3])]) -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arc_is_a_part_of_a_circle_with_an_arrow_at_its_end() {
+        let (from, to) = ([100.0, 300.0], [500.0, 300.0]);
+        for (via, top) in [([300.0, 200.0], 200.0), ([350.0, 750.0], 750.0)] {
+            let all = arc_points(from, via, to);
+            assert_eq!((all[0], all[all.len() - 1]), (from, to));
+            let far = |p: &[f64; 2]| (p[1] - 300.0).abs();
+            let most = all.iter().max_by(|a, b| far(a).total_cmp(&far(b)));
+            let most = most.expect("points");
+            assert!((most[1] - top).abs() < 1.0, "{most:?}");
+            // Round: every point is as far from the middle of the circle.
+            let sag = f64::abs(top - 300.0);
+            let radius = (200.0 * 200.0 + sag * sag) / (2.0 * sag);
+            let middle = [300.0, top + radius * (300.0 - top).signum()];
+            for p in &all {
+                let r = (p[0] - middle[0]).hypot(p[1] - middle[1]);
+                assert!((r - radius).abs() < 0.01, "{p:?}: {r}, not {radius}");
+            }
+        }
+        // Not bent, or not anywhere: a straight line.
+        assert_eq!(arc_points(from, [900.0, 300.0], to), [from, to]);
+        assert_eq!(arc_points(from, [0.0, 0.0], from), [from, from]);
+
+        let (w, h) = (1000.0, 500.0);
+        let ends = [Pt::new(0.1, 0.6), Pt::new(0.3, 0.4), Pt::new(0.5, 0.6)];
+        let drawn = |done| {
+            let mut s = Scene::default();
+            s.arc(ends, done, [255; 4], 3.0, (w, h));
+            s
+        };
+        assert!(drawn(0.0).paths.is_empty());
+        let (half, all) = (drawn(0.5), drawn(1.0));
+        assert_eq!((half.paths.len(), all.paths.len()), (2, 2));
+        let tip = |s: &Scene| s.paths[1].points[1];
+        assert!((tip(&half).x - 0.3).abs() < 0.01 && (tip(&half).y - 0.4).abs() < 0.01);
+        assert_eq!(tip(&all), ends[2]);
+        // The head points the way the curve goes: down to the right.
+        let wings = [all.paths[1].points[0], all.paths[1].points[2]];
+        assert!(wings.iter().all(|p| p.x < 0.505 && p.y < 0.6));
+    }
 
     #[test]
     fn clipping_keeps_tile_drawings_inside_their_tile() {
